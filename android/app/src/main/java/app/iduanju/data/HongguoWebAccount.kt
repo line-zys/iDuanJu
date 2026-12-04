@@ -504,7 +504,7 @@ class HongguoWebAccount(ctx: Context) {
     }
 
     /** 递归（深度 ≤3）找第一个满足条件的字符串，兼容接口把剧名/封面塞进嵌套对象的情况。 */
-    private fun deepFind(o: JSONObject, hints: List<String>, ok: (String) -> Boolean, depth: Int = 0): String? {
+    private fun deepFind(o: JSONObject, hints: List<String>, depth: Int = 0, ok: (String) -> Boolean): String? {
         if (depth > 3) return null
         val keys = o.keys()
         while (keys.hasNext()) {
@@ -514,9 +514,9 @@ class HongguoWebAccount(ctx: Context) {
                     val s = v.trim()
                     if (hints.any { k.lowercase().contains(it) } && ok(s)) return s
                 }
-                is JSONObject -> deepFind(v, hints, ok, depth + 1)?.let { return it }
+                is JSONObject -> deepFind(v, hints, depth + 1, ok)?.let { return it }
                 is org.json.JSONArray -> for (i in 0 until minOf(v.length(), 4)) {
-                    v.optJSONObject(i)?.let { child -> deepFind(child, hints, ok, depth + 1)?.let { return it } }
+                    v.optJSONObject(i)?.let { child -> deepFind(child, hints, depth + 1, ok)?.let { return it } }
                 }
             }
         }

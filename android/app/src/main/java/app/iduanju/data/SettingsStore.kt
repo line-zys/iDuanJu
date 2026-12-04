@@ -405,7 +405,7 @@ class SettingsStore(ctx: Context) {
     // ── 离线下载（设备本地设置，不进 WebDAV 同步白名单） ─────────────────────────
     /** 下载画质：1080p / 720p / 540p / best（最高可用）。默认 1080p，实际取不到时自动回退到可用最高。 */
     var downloadQuality: String
-        get() = sp.getString("dl.quality", "1080p").let { if (it in setOf("1080p", "720p", "540p", "best")) it else "1080p" }
+        get() = (sp.getString("dl.quality", "1080p") ?: "1080p").let { if (it in setOf("1080p", "720p", "540p", "best")) it else "1080p" }
         set(v) { sp.edit().putString("dl.quality", if (v in setOf("1080p", "720p", "540p", "best")) v else "1080p").apply() }
 
     var downloadConcurrency: Int
