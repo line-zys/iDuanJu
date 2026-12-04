@@ -19,7 +19,7 @@ jobs:
   apk:
     name: Build installable APK
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -29,6 +29,12 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      # Chaquopy 用同一个小版本号编译/嵌入 Python（与上游 package.yml 一致）
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
 
       # ubuntu-24.04 runner 自带 Android SDK：直接用，别让 setup-android 重下 cmdline-tools
       - name: Configure Android SDK
@@ -65,7 +71,7 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug -Pidj.python=true --no-daemon --stacktrace
 
       - name: Build release APK
         working-directory: android
@@ -73,7 +79,12 @@ jobs:
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          ./gradlew :app:assembleRelease --no-daemon --stacktrace
+          # 与上游 package.yml 一致：Chaquopy 首次拉 wheels 可能抖动，失败重试 3 次
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleRelease -Pidj.python=true --no-daemon --stacktrace && exit 0
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
 
       - name: Collect APKs
         shell: bash
