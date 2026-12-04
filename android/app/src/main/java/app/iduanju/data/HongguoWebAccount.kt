@@ -471,38 +471,6 @@ class HongguoWebAccount(ctx: Context) {
         }
     }
 
-    /**
-     * 云端历史缺元数据时，用详情接口补全剧名/封面：并发 4、单条 8s 超时、最多 48 条，
-     * 失败就让 UI 的 displayTitle/displayCover 兜底，不再显示纯数字 ID。
-     */
-    private suspend fun enrichHistoryMeta(items: List<WatchProgress>): List<WatchProgress> {
-        val missing = items
-            .filter { it.title.isBlank() || it.title == it.seriesId || it.cover.isBlank() }
-            .distinctBy { it.seriesId }
-            .take(48)
-        if (missing.isEmpty()) return items
-        val found = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
-        for (chunk in missing.chunked(4)) {
-            coroutineScope {
-                chunk.map { p ->
-                    async(Dispatchers.IO) {
-                        runCatching {
-                            val d = withTimeoutOrNull(8_000L) { app.iduanju.data.Catalog.load(p.seriesId) }
-                            if (d != null && d.title.isNotBlank()) found[p.seriesId] = d.title to d.cover
-                        }
-                    }
-                }.forEach { it.await() }
-            }
-        }
-        return items.map { p ->
-            val hit = found[p.seriesId] ?: return@map p
-            p.copy(
-                title = p.title.trim().takeIf { it.isNotEmpty() && it != p.seriesId } ?: hit.first,
-                cover = p.cover.trim().takeIf { it.isNotEmpty() } ?: hit.second,
-            )
-        }
-    }
-
     /** 递归（深度 ≤3）找第一个满足条件的字符串，兼容接口把剧名/封面塞进嵌套对象的情况。 */
     private fun deepFind(o: JSONObject, hints: List<String>, depth: Int = 0, ok: (String) -> Boolean): String? {
         if (depth > 3) return null
@@ -523,7 +491,7 @@ class HongguoWebAccount(ctx: Context) {
         return null
     }
 
-    private fun parseCloudHistoryItems(raw: String): List<WatchProgress> {
+    internal fun parseCloudHistoryItems(raw: String): List<WatchProgress> {
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
         val dataObj = root.optJSONObject("data")
         val arr = root.optJSONArray("items")
@@ -533,8 +501,9 @@ class HongguoWebAccount(ctx: Context) {
             ?: dataObj?.optJSONArray("list")
             ?: dataObj?.optJSONArray("history")
             ?: return emptyList()
+        val total = minOf(arr.length(), 200)
         val out = ArrayList<WatchProgress>()
-        for (i in 0 until arr.length()) {
+        for (i in 0 until total) {
             val o = arr.optJSONObject(i) ?: continue
             val sid = listOf("seriesId", "series_id", "book_id", "bookId").firstNotNullOfOrNull { o.optString(it).trim().takeIf { v -> v.isNotEmpty() } } ?: continue
             if (!sid.all { it.isDigit() }) continue
@@ -564,11 +533,7 @@ class HongguoWebAccount(ctx: Context) {
             val updRaw = listOf("updatedAtMs", "read_timestamp_ms", "update_time_ms", "read_time").firstNotNullOfOrNull { o.optString(it).toLongOrNull() } ?: 0L
             val sec = if (posRaw > 1000.0) posRaw / 1000.0 else posRaw
             val dur = if (durRaw > 1000.0) durRaw / 1000.0 else durRaw
-            val updatedAt = when {
-                updRaw > 1_000_000_000_000L -> updRaw
-                updRaw > 1_000_000_000L -> updRaw * 1000L
-                else -> System.currentTimeMillis()
-            }
+            val updatedAt = LibraryStore.cloudHistoryTimestampMs(updRaw, i, total)
             out += WatchProgress(sid, title, cover, (ep - 1).coerceAtLeast(0), ep, sec.coerceAtLeast(0.0), dur.coerceAtLeast(0.0), updatedAt)
         }
         return out
