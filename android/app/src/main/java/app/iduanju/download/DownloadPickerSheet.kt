@@ -90,7 +90,7 @@ fun DownloadPickerSheet(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("缓存选集", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        Text("下载选集", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                         Text(
                             "共 ${episodes.size} 集 · 已下载 ${episodes.count { existing[it.ep]?.completed == true }} 集",
                             color = c.secondary, fontSize = 11.sp,

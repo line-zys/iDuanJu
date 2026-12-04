@@ -27,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
 import app.iduanju.data.WatchProgress
+import app.iduanju.data.displayCover
+import app.iduanju.data.displayTitle
 import app.iduanju.ui.LocalNavigate
 import app.iduanju.ui.components.*
 import app.iduanju.ui.home.rootBottomInset
@@ -489,17 +491,17 @@ private fun ContinueCover(p: WatchProgress, onOpen: (String) -> Unit, onRemove: 
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
     Box(modifier.width(112.dp)) {
-        Column(Modifier.pressLongClick(label = "${p.title}，${p.resumeLabel}", longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
+        Column(Modifier.pressLongClick(label = "${p.displayTitle()}，${p.resumeLabel}", longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(112.dp, 150.dp).clip(PosterShape).background(c.glass)) {
-                AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                AsyncImage(p.displayCover(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.matchParentSize().background(CoverScrim))
                 Column(Modifier.align(Alignment.BottomCenter).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(p.resumeLabel, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     GlassProgressBar({ p.fraction }, height = 3.dp, colors = IdjDarkColors)
                 }
             }
-            Text(p.title, color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(p.displayTitle(), color = c.text, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true) { menu = false; onRemove(p.seriesId) }

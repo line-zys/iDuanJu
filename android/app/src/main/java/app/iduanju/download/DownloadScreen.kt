@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -110,7 +111,7 @@ fun DownloadScreen(onBack: () -> Unit) {
 
         Column(Modifier.fillMaxSize().background(c.bg)) {
             Row(
-                Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 10.dp, bottom = 4.dp),
+                Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(
@@ -202,7 +203,7 @@ fun DownloadScreen(onBack: () -> Unit) {
                     GlassButton("清空失败", tone = ButtonTone.Glass) { DownloadScheduler.clearFailed() }
                 }
                 if (active.isEmpty()) {
-                    EmptyState("还没有下载任务", note = "去剧集详情页点「缓存」选择要下载的集数")
+                    EmptyState("还没有下载任务", note = "去剧集详情页点「下载」选择要缓存的集数")
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
                         items(active, key = { it.seriesId }) { group ->

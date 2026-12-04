@@ -791,3 +791,21 @@ class LibraryStore(ctx: Context) {
         }
     }
 }
+
+/**
+ * 红果云端历史有时只回 seriesId：展示层统一兜底，绝不把纯数字 ID 当剧名、也不留黑框封面。
+ * 详情接口补全（HongguoWebAccount.enrichHistoryMeta）成功后，这里自然走真实标题。
+ */
+fun WatchProgress.displayTitle(): String {
+    val t = title.trim()
+    if (t.isNotEmpty() && t != seriesId) return t
+    val peek = runCatching { Catalog.peekTitle(seriesId) }.getOrNull().orEmpty().trim()
+    if (peek.isNotEmpty() && peek != seriesId) return peek
+    return "红果短剧 · ${seriesId.takeLast(4)}"
+}
+
+fun WatchProgress.displayCover(): String {
+    val c = cover.trim()
+    if (c.isNotEmpty()) return c
+    return runCatching { Catalog.peekCover(seriesId) }.getOrNull().orEmpty()
+}

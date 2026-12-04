@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.SwapVert
@@ -330,6 +332,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                         PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { play(seriesId, startEp) }
                                     }
                                     Heart(seriesId, dd, 48.dp)
+                                    DownloadButton(48.dp) { cacheSheetOpen = true }
                                     ShareButton(dd.title, 48.dp)
                                 }
                             }
@@ -379,6 +382,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                             resumeFraction = resumeFraction,
                             startEp = startEp,
                             onPlay = play,
+                            onDownload = { cacheSheetOpen = true },
                         )
                         if (dd.nestedItems.isNotEmpty()) {
                             RichNestedListSection(
@@ -806,6 +810,19 @@ private fun ShareButton(title: String, size: Dp) {
     }
 }
 
+@Composable
+private fun DownloadButton(size: Dp, onClick: () -> Unit) {
+    val c = IdjThemeColors
+    Box(
+        Modifier.size(size)
+            .ymControlSurface(CircleShape, floating = false)
+            .pressClick(label = "下载") { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(Icons.Filled.Download, null, Modifier.size(19.dp), tint = c.text)
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TabletPortraitHero(
@@ -815,6 +832,7 @@ private fun TabletPortraitHero(
     resumeFraction: Float,
     startEp: Int,
     onPlay: (String, Int) -> Unit,
+    onDownload: () -> Unit = {},
 ) {
     val c = IdjThemeColors
     val go = app.iduanju.ui.LocalNavigate.current
@@ -915,6 +933,7 @@ private fun TabletPortraitHero(
                         PrimaryPlayButton(playTitle, resumeFraction, d.episodes.isNotEmpty(), Modifier.weight(1f), height = 50.dp) { onPlay(sid, startEp) }
                     }
                     Heart(sid, d, 50.dp)
+                    DownloadButton(50.dp, onDownload)
                     ShareButton(d.title, 50.dp)
                 }
             }
@@ -970,6 +989,7 @@ private fun DetailBody(
                 PrimaryPlayButton(playTitle, resumeFraction, eps.isNotEmpty(), Modifier.weight(1f), height = 48.dp) { onPlay(sid, startEp) }
             }
             Heart(sid, d, 48.dp)
+            onCache?.let { DownloadButton(48.dp, it) }
             ShareButton(d.title, 48.dp)
         }
     }
@@ -1260,7 +1280,7 @@ private fun EpisodeSection(
         inset = inset,
         modifier = Modifier.padding(top = 20.dp),
     ) {
-        onCache?.let { MoreLink("缓存", onClick = it) }
+        onCache?.let { MoreLink("下载", Icons.Rounded.Download, it) }
         if (usePreviewDrawer) {
             MoreLink("全部选集", onClick = onOpenAllEpisodes)
         } else if (eps.size > 1) {

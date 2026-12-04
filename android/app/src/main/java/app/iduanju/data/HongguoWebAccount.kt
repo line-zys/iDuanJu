@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -460,9 +463,43 @@ class HongguoWebAccount(ctx: Context) {
             }
         }.getOrDefault(emptyList())
         if (parsed.isNotEmpty()) {
+            // 云端历史常常只回 seriesId：先用详情接口补剧名/封面，再合并，避免界面出现纯数字和黑框。
+            val enriched = enrichHistoryMeta(parsed)
             withContext(Dispatchers.Main + NonCancellable) {
-                app.iduanju.IdjApp.instance.library.mergeCloudWatchHistory(parsed)
+                app.iduanju.IdjApp.instance.library.mergeCloudWatchHistory(enriched)
             }
+        }
+    }
+
+    /**
+     * 云端历史缺元数据时，用详情接口补全剧名/封面：并发 4、单条 8s 超时、最多 48 条，
+     * 失败就让 UI 的 displayTitle/displayCover 兜底，不再显示纯数字 ID。
+     */
+    private suspend fun enrichHistoryMeta(items: List<WatchProgress>): List<WatchProgress> {
+        val missing = items
+            .filter { it.title.isBlank() || it.title == it.seriesId || it.cover.isBlank() }
+            .distinctBy { it.seriesId }
+            .take(48)
+        if (missing.isEmpty()) return items
+        val found = java.util.concurrent.ConcurrentHashMap<String, Pair<String, String>>()
+        for (chunk in missing.chunked(4)) {
+            coroutineScope {
+                chunk.map { p ->
+                    async(Dispatchers.IO) {
+                        runCatching {
+                            val d = withTimeoutOrNull(8_000L) { app.iduanju.data.Catalog.load(p.seriesId) }
+                            if (d != null && d.title.isNotBlank()) found[p.seriesId] = d.title to d.cover
+                        }
+                    }
+                }.forEach { it.await() }
+            }
+        }
+        return items.map { p ->
+            val hit = found[p.seriesId] ?: return@map p
+            p.copy(
+                title = p.title.trim().takeIf { it.isNotEmpty() && it != p.seriesId } ?: hit.first,
+                cover = p.cover.trim().takeIf { it.isNotEmpty() } ?: hit.second,
+            )
         }
     }
 
@@ -481,8 +518,19 @@ class HongguoWebAccount(ctx: Context) {
             val o = arr.optJSONObject(i) ?: continue
             val sid = listOf("seriesId", "series_id", "book_id", "bookId").firstNotNullOfOrNull { o.optString(it).trim().takeIf { v -> v.isNotEmpty() } } ?: continue
             if (!sid.all { it.isDigit() }) continue
-            val title = listOf("seriesTitle", "series_name", "book_name", "title").firstNotNullOfOrNull { o.optString(it).trim().takeIf { v -> v.isNotEmpty() } }.orEmpty()
-            val cover = listOf("seriesCover", "series_cover", "thumb_url", "cover").firstNotNullOfOrNull { o.optString(it).trim().takeIf { v -> v.isNotEmpty() } }.orEmpty()
+            val nested = o.optJSONObject("book") ?: o.optJSONObject("video") ?: o.optJSONObject("series") ?: o.optJSONObject("data")
+            fun field(vararg keys: String): String = keys.firstNotNullOfOrNull { k ->
+                o.optString(k).trim().takeIf { v -> v.isNotEmpty() }
+                    ?: nested?.optString(k)?.trim()?.takeIf { v -> v.isNotEmpty() }
+            }.orEmpty()
+            val title = field(
+                "seriesTitle", "series_name", "book_name", "bookName", "video_name", "videoName",
+                "drama_name", "dramaName", "series_name_cn", "name", "title",
+            )
+            val cover = field(
+                "seriesCover", "series_cover", "thumb_url", "thumbUrl", "cover_url", "coverUrl",
+                "video_cover", "videoCover", "book_cover", "poster", "poster_url", "image", "cover",
+            )
             val ep = listOf("episode", "vid_index", "episode_number", "ep").firstNotNullOfOrNull { o.optString(it).toIntOrNull() }?.coerceAtLeast(1) ?: 1
             val posRaw = listOf("positionMs", "current_play_position", "play_position", "progress_ms").firstNotNullOfOrNull { o.optString(it).toDoubleOrNull() } ?: 0.0
             val durRaw = listOf("durationMs", "duration_ms", "duration").firstNotNullOfOrNull { o.optString(it).toDoubleOrNull() } ?: 0.0
