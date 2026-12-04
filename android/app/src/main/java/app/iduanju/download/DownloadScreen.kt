@@ -314,7 +314,10 @@ private fun ActiveGroupCard(
             Column(Modifier.padding(top = 8.dp)) {
                 group.episodes.sortedBy { it.ep }.forEach { ep ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("第${ep.ep}集", color = c.text, fontSize = 12.sp, modifier = Modifier.width(64.dp))
+                        Text(
+                            "第${ep.ep}集" + (ep.quality?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                            color = c.text, fontSize = 12.sp, modifier = Modifier.width(120.dp),
+                        )
                         Text(
                             when (ep.status) {
                                 DlStatus.DONE -> "已完成"
@@ -397,7 +400,10 @@ private fun DoneGroupCard(
             Column(Modifier.padding(top = 8.dp)) {
                 group.doneEpisodes.forEach { ep ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("第${ep.ep}集", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            "第${ep.ep}集" + (ep.quality?.takeIf { it.isNotBlank() }?.let { " · $it" } ?: ""),
+                            color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f),
+                        )
                         Text(DownloadRoots.formatBytes(ep.sizeBytes), color = c.secondary, fontSize = 11.sp)
                         Icon(
                             Icons.Rounded.PlayArrow, "播放",

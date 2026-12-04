@@ -59,7 +59,8 @@ object DownloadEngine {
                 sizeBytes = out.size,
                 localUri = out.uri,
                 kind = out.kind,
-                quality = stream.quality,
+                quality = stream.quality?.takeIf { it.isNotBlank() }
+                    ?: stream.height.takeIf { it > 0 }?.let { "${it}p" },
                 durationMs = out.durationMs,
                 root = out.root,
                 error = null,
@@ -72,38 +73,50 @@ object DownloadEngine {
     private suspend fun pickStream(item: DlEpisode, force: Boolean): HGStream {
         val resolved = EpisodeCache.resolve(HGEpisode(item.ep, item.vid), force).await()
         if (resolved.streams.isEmpty()) throw IOException(resolved.err ?: "该集没有可用播放地址")
-        // 加密流放最后：能直取明文就不走解密链路。
-        val plain = resolved.streams.filter { it.kind != HGStreamKind.mp4Cenc }
-        val ordered = (if (plain.isNotEmpty()) plain else resolved.streams)
-        return pickByQuality(ordered, runCatching { IdjApp.instance.settings.downloadQuality }.getOrDefault("1080p"))
+        // 不预先剔除加密流：红果等源的 1080p 往往就是 CENC，先按画质挑，明文只作为同画质的次要偏好。
+        val pref = runCatching { IdjApp.instance.settings.downloadQuality }.getOrDefault("1080p")
+        val picked = pickByQuality(resolved.streams, pref)
+        android.util.Log.i(
+            "IDJ-DL",
+            "pick ep=${item.ep} pref=$pref -> quality=${picked.quality} ${picked.width}x${picked.height} " +
+                "kind=${picked.kind} bitrate=${picked.bitrate} candidates=" +
+                resolved.streams.joinToString(",") { "${it.quality}/${it.width}x${it.height}/${it.kind}" },
+        )
+        return picked
     }
 
     /**
-     * 下载画质：优先精确命中（1080p），没有就取不高于目标里最高的，再没有就取全量最高，
-     * 任何片源都不会因为「没有 1080」直接失败。
+     * 下载画质：先按分辨率/名称精确命中（1080p），同画质时明文优先于 CENC；
+     * 没有目标就取不高于目标里最高的，再没有就取全量最高——任何片源都不会因为「没有 1080」失败。
      */
     private fun pickByQuality(streams: List<HGStream>, pref: String): HGStream {
         if (streams.isEmpty()) throw IOException("该集没有可用播放地址")
-        if (pref == "best") return streams.maxByOrNull { it.height.coerceAtLeast(bitrateHeight(it)) } ?: streams.first()
-        val target = when (pref) {
-            "1080p" -> 1080
-            "720p" -> 720
-            "540p" -> 540
-            else -> 1080
+        val target = if (pref == "best") 0 else pref.removeSuffix("p").toIntOrNull() ?: 1080
+        data class Cand(val s: HGStream, val h: Int, val clear: Boolean)
+        val all = streams.map { s ->
+            Cand(s, s.height.takeIf { it > 0 } ?: qualityHeight(s).takeIf { it > 0 } ?: bitrateHeight(s), s.kind != HGStreamKind.mp4Cenc)
+        }.sortedWith(
+            compareByDescending<Cand> { it.h }
+                .thenByDescending { it.clear }
+                .thenByDescending { it.s.bitrate }
+        )
+        if (target <= 0) return all.first().s
+        val exact = all.filter { it.h > 0 && kotlin.math.abs(it.h - target) <= 120 }
+        if (exact.isNotEmpty()) return exact.first().s
+        val byName = all.firstOrNull { c ->
+            val hay = (c.s.quality.orEmpty() + " " + c.s.streamId).lowercase()
+            hay.contains(target.toString())
         }
-        val labelled = streams.filter { it.height > 0 || !it.quality.isNullOrBlank() }
-        val byHeight = labelled.filter { it.height > 0 }
-        val exact = byHeight.filter { kotlin.math.abs(it.height - target) <= 120 }.maxByOrNull { it.height }
-        if (exact != null) return exact
-        val byName = labelled.firstOrNull { s ->
-            val q = s.quality.orEmpty()
-            q.contains(target.toString()) || q.contains("${target}p", true) || q.contains("${target}P")
-        }
-        if (byName != null) return byName
-        // 目标以下最高（720 片源下选 720，绝不因为要 1080 而失败）。
-        val below = byHeight.filter { it.height < target }.maxByOrNull { it.height }
-        if (below != null) return below
-        return streams.maxByOrNull { it.height.coerceAtLeast(bitrateHeight(it)) } ?: streams.first()
+        if (byName != null) return byName.s
+        val below = all.filter { it.h in 1 until target }
+        if (below.isNotEmpty()) return below.first().s
+        return all.first().s
+    }
+
+    /** quality 形如 "1080p" / "蓝光1080"；streamId 里也常带分辨率。 */
+    private fun qualityHeight(s: HGStream): Int {
+        val hay = (s.quality.orEmpty() + " " + s.streamId).lowercase()
+        return Regex("(\\d{3,4})").find(hay)?.groupValues?.get(1)?.toIntOrNull() ?: 0
     }
 
     private fun bitrateHeight(s: HGStream): Int = when {
@@ -235,7 +248,9 @@ object DownloadEngine {
         var mediaText = master
         var mediaUrl = stream.url
         if (master.contains("#EXT-X-STREAM-INF")) {
-            val variant = runCatching { app.iduanju.core.hls.HLSLocal.bestVariant(master, base) }.getOrNull()
+            val pref = runCatching { IdjApp.instance.settings.downloadQuality }.getOrDefault("1080p")
+            val variant = pickVariant(master, base, pref)
+            android.util.Log.i("IDJ-DL", "hls ep=${item.ep} target=$pref picked=${variant ?: "none"}")
             if (!variant.isNullOrBlank()) {
                 mediaUrl = variant
                 mediaText = fetchText(stream, mediaUrl)
@@ -325,6 +340,27 @@ object DownloadEngine {
         val total = dir.listFiles()?.sumOf { it.length() } ?: 0L
         onProgress(Progress(1f, total, 0))
         return Quad(File(dir, "index.m3u8").absolutePath, File(dir, "index.m3u8").absolutePath, total, "hls", DownloadRoots.ROOT_PRIVATE)
+    }
+
+    /** master playlist 按目标分辨率选变体；没有目标就取最高分辨率 / 最高带宽。 */
+    private fun pickVariant(text: String, base: URI, pref: String): String? {
+        data class Variant(val url: String, val h: Int, val bw: Long)
+        val lines = text.lines().map { it.trim() }
+        val list = ArrayList<Variant>()
+        for ((i, l) in lines.withIndex()) {
+            if (!l.uppercase().startsWith("#EXT-X-STREAM-INF")) continue
+            val h = Regex("RESOLUTION=\\d+x(\\d+)", RegexOption.IGNORE_CASE)
+                .find(l)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+            val bw = Regex("BANDWIDTH=(\\d+)").find(l)?.groupValues?.getOrNull(1)?.toLongOrNull() ?: 0L
+            val u = lines.drop(i + 1).firstOrNull { it.isNotEmpty() && !it.startsWith("#") } ?: continue
+            list.add(Variant(resolve(base, u), h, bw))
+        }
+        if (list.isEmpty()) return null
+        val target = if (pref == "best") 0 else pref.removeSuffix("p").toIntOrNull() ?: 1080
+        if (target <= 0) return (list.maxByOrNull { it.h } ?: list.maxByOrNull { it.bw })?.url
+        list.filter { it.h in (target - 120)..(target + 120) }.maxByOrNull { it.h }?.let { return it.url }
+        list.filter { it.h in 1 until target }.maxByOrNull { it.h }?.let { return it.url }
+        return (list.maxByOrNull { it.h } ?: list.maxByOrNull { it.bw })?.url
     }
 
     private fun parseMedia(text: String, baseUrl: String): Triple<List<Seg>, KeyInfo?, Long> {
