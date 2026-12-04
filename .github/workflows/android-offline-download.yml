@@ -6,6 +6,8 @@ on:
   push:
     branches:
       - feat/android-offline-download
+    paths:
+      - 'android/**'
   workflow_dispatch:
 
 permissions:

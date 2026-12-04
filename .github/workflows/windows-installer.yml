@@ -1,0 +1,83 @@
+name: windows-installer
+
+# 把 desktop/ 的 Flutter Windows 便携目录打成标准安装包（Inno Setup），
+# 产物：iDuanJu-Setup.exe（可选桌面快捷方式 / 开始菜单 / 卸载），同时保留原 portable zip。
+on:
+  push:
+    branches:
+      - feat/android-offline-download
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/windows-installer.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Build Windows installer
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/rust
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Build portable Windows app
+        shell: pwsh
+        run: .\desktop\scripts\build_windows.ps1 -OutDir "$env:RUNNER_TEMP\dist-windows"
+
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            Write-Host "Inno Setup not preinstalled, installing via Chocolatey..."
+            choco install innosetup --no-progress -y
+          }
+          if (-not (Test-Path $iscc)) { throw "ISCC.exe not found after install" }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          Write-Host "Inno Setup compiler: $iscc"
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path .\desktop\pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+          Write-Host "Desktop version: $ver"
+          & "$env:ISCC" ".\desktop\installer.iss" "/DMyOutputDir=$env:RUNNER_TEMP\dist-windows" "/DMyAppVersion=$ver"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
+          Get-ChildItem "$env:RUNNER_TEMP\dist-windows" | Select-Object Name, Length
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: iduanju-windows-setup
+          path: ${{ runner.temp }}/dist-windows/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: iduanju-windows-portable
+          path: ${{ runner.temp }}/dist-windows/*.zip
+          if-no-files-found: warn
+          retention-days: 30
