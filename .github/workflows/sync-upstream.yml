@@ -100,8 +100,8 @@ jobs:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -x
-          gh workflow run android-offline-download.yml --ref feat/android-offline-download
-          gh workflow run windows-installer.yml --ref feat/android-offline-download || true
+          gh workflow run android-offline-download.yml --repo "$GITHUB_REPOSITORY" --ref feat/android-offline-download
+          gh workflow run windows-installer.yml --repo "$GITHUB_REPOSITORY" --ref feat/android-offline-download || true
 
       - name: Report merge conflict
         if: steps.merge.outputs.conflict == 'true'
@@ -136,10 +136,10 @@ jobs:
           } > /tmp/issue.md
           # 冲突信息同时写进 Actions Summary，Issue 权限/功能不可用时也不会让工作流变红
           cat /tmp/issue.md >> "$GITHUB_STEP_SUMMARY"
-          EXISTING=$(gh issue list --search "上游同步冲突 in:title" --state open --json number --jq '.[0].number' 2>/dev/null || true)
+          EXISTING=$(gh issue list --repo "$GITHUB_REPOSITORY" --search "上游同步冲突 in:title" --state open --json number --jq '.[0].number' 2>/dev/null || true)
           if [ -n "$EXISTING" ]; then
-            gh issue comment "$EXISTING" --body-file /tmp/issue.md || echo "::warning::评论 Issue 失败（检查仓库 Issues 是否启用）"
+            gh issue comment "$EXISTING" --repo "$GITHUB_REPOSITORY" --body-file /tmp/issue.md || echo "::warning::评论 Issue 失败（检查仓库 Issues 是否启用）"
           else
-            gh issue create --title "上游同步冲突 $(date -u +%Y-%m-%d)" --body-file /tmp/issue.md \
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "上游同步冲突 $(date -u +%Y-%m-%d)" --body-file /tmp/issue.md \
               || echo "::warning::创建 Issue 失败（检查 Settings → Features → Issues 是否启用）"
           fi
