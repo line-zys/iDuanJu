@@ -18,7 +18,8 @@ data class AppRelease(
     val versionName get() = version.joinToString(".")
 
     companion object {
-        const val REPO = "my-name-is-alan/iDuanJu"
+        /** 更新源：本仓库（fork）的 Releases；tag 规则 `v<x.y.z[.build]>-android` + 一个 .apk 附件。 */
+        const val REPO = "line-zys/iDuanJu"
         const val API = "https://api.github.com/repos/$REPO/releases?per_page=30"
 
         /** "v1.5.4-android" / "1.5.4-android" / "1.5.4" → [1, 5, 4]; null if there is no leading numeric version. */

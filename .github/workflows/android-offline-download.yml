@@ -11,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-offline-${{ github.ref }}
@@ -68,6 +68,22 @@ jobs:
             echo "未配置签名 Secret，release 会自动退回到 debug 签名（仍可直接安装）。"
           fi
 
+      # 每次构建生成递增版本：v<base>.<run_number>-android，App 内更新器才认得出「比本机新」
+      - name: Stamp build version
+        shell: bash
+        working-directory: android
+        run: |
+          BASE=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts | head -1)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          BUILD="${GITHUB_RUN_NUMBER}"
+          NAME="${BASE}.${BUILD}-android"
+          NEWCODE=$((CODE * 1000 + BUILD))
+          sed -i "s/versionCode = .*/versionCode = ${NEWCODE}/" app/build.gradle.kts
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NAME}\"/" app/build.gradle.kts
+          echo "APP_VERSION_NAME=${NAME}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=${NEWCODE}" >> "$GITHUB_ENV"
+          grep -nE "versionCode|versionName" app/build.gradle.kts | head -3
+
       - name: Build debug APK
         working-directory: android
         shell: bash
@@ -115,6 +131,26 @@ jobs:
             android/app/build/outputs/apk/release/*.apk
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION_NAME }}
+          name: i短剧 ${{ env.APP_VERSION_NAME }}
+          make_latest: true
+          fail_on_unmatched_files: true
+          body: |
+            Android 自动构建（含离线下载 + Chaquopy Python 运行时）。
+
+            - 版本：`${{ env.APP_VERSION_NAME }}`（versionCode `${{ env.APP_VERSION_CODE }}`）
+            - 提交：`${{ github.sha }}`
+            - 构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - 安装：下载下方 `.apk` 直接覆盖安装（无 Secret 时为 debug 签名）
+          files: |
+            android/app/build/outputs/apk/release/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Upload build reports
         if: failure()

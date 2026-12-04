@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: windows-installer-${{ github.ref }}
@@ -57,12 +57,17 @@ jobs:
           "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Inno Setup compiler: $iscc"
 
-      - name: Compile installer
+      - name: Read desktop version
         shell: pwsh
         run: |
           $ver = (Select-String -Path .\desktop\pubspec.yaml -Pattern '^version:\s*([^+\s]+)').Matches[0].Groups[1].Value
+          "DESKTOP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           Write-Host "Desktop version: $ver"
-          & "$env:ISCC" ".\desktop\installer.iss" "/DMyOutputDir=$env:RUNNER_TEMP\dist-windows" "/DMyAppVersion=$ver"
+
+      - name: Compile installer
+        shell: pwsh
+        run: |
+          & "$env:ISCC" ".\desktop\installer.iss" "/DMyOutputDir=$env:RUNNER_TEMP\dist-windows" "/DMyAppVersion=$env:DESKTOP_VERSION"
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
           Get-ChildItem "$env:RUNNER_TEMP\dist-windows" | Select-Object Name, Length
 
@@ -81,3 +86,23 @@ jobs:
           path: ${{ runner.temp }}/dist-windows/*.zip
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Publish Windows release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.DESKTOP_VERSION }}-windows
+          name: i短剧 ${{ env.DESKTOP_VERSION }} · Windows
+          make_latest: false
+          fail_on_unmatched_files: false
+          body: |
+            Windows 安装包（Inno Setup）与便携 zip。
+
+            - 版本：`${{ env.DESKTOP_VERSION }}`
+            - 提交：`${{ github.sha }}`
+            - 构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+          files: |
+            ${{ runner.temp }}/dist-windows/*.exe
+            ${{ runner.temp }}/dist-windows/*.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
