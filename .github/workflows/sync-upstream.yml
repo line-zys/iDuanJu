@@ -132,9 +132,12 @@ jobs:
             echo
             echo "构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
           } > /tmp/issue.md
+          # 冲突信息同时写进 Actions Summary，Issue 权限/功能不可用时也不会让工作流变红
+          cat /tmp/issue.md >> "$GITHUB_STEP_SUMMARY"
           EXISTING=$(gh issue list --search "上游同步冲突 in:title" --state open --json number --jq '.[0].number' 2>/dev/null || true)
           if [ -n "$EXISTING" ]; then
-            gh issue comment "$EXISTING" --body-file /tmp/issue.md
+            gh issue comment "$EXISTING" --body-file /tmp/issue.md || echo "::warning::评论 Issue 失败（检查仓库 Issues 是否启用）"
           else
-            gh issue create --title "上游同步冲突 $(date -u +%Y-%m-%d)" --body-file /tmp/issue.md
+            gh issue create --title "上游同步冲突 $(date -u +%Y-%m-%d)" --body-file /tmp/issue.md \
+              || echo "::warning::创建 Issue 失败（检查 Settings → Features → Issues 是否启用）"
           fi
