@@ -134,6 +134,10 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                     relatedSeries = (1..3).map { HGSeries(seriesId = if (it == 1) seriesId else "sample-$it", title = "本地系列样例 $it", episodeCount = 48) },
                     cast = (1..5).map { app.iduanju.core.hongguo.HGCelebrity(id = "sample-$it", name = "样例演员 $it", role = "饰 样例") },
                 )
+            } else if (app.iduanju.download.OfflineGate.isOn()) {
+                // 离线模式：完全不碰网络，只用本机索引拼详情。
+                d = app.iduanju.download.DownloadStore.localDetail(seriesId)
+                if (d == null) err = "离线模式下没有找到本机缓存"
             } else {
                 val base = app.iduanju.data.Catalog.load(seriesId)
                 d = base
@@ -146,7 +150,13 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             throw e
         } catch (e: Exception) {
             kotlinx.coroutines.currentCoroutineContext().ensureActive()
-            err = e.message ?: "加载失败"
+            val local = app.iduanju.download.DownloadStore.localDetail(seriesId)
+            if (local != null) {
+                d = local
+                err = null
+            } else {
+                err = if (app.iduanju.download.OfflineGate.isOn()) "离线模式下没有找到本机缓存" else (e.message ?: "加载失败")
+            }
         }
     }
     val metrics = LocalLayoutMetrics.current
@@ -192,6 +202,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     }
     val pinned by remember(pinThresholdPx) { derivedStateOf { scroll.value > pinThresholdPx } }
     var episodeDrawerOpen by remember { mutableStateOf(false) }
+    var cacheSheetOpen by remember(seriesId) { mutableStateOf(false) }
     val predictiveBackProgress = remember { Animatable(0f) }
     PredictiveBackHandler(enabled = !episodeDrawerOpen) { progressFlow ->
         try {
@@ -340,6 +351,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                     onPlay = play,
                                     onOpenSeries = onOpenSeries,
                                     onOpenAllEpisodes = { episodeDrawerOpen = true },
+                                    onCache = { cacheSheetOpen = true },
                                     playTitle = playTitle,
                                     resumeFraction = resumeFraction,
                                     startEp = startEp,
@@ -400,6 +412,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 inset = 24.dp,
                                 epCols = 10,
                                 groupSize = epGroupSize,
+                                onCache = { cacheSheetOpen = true },
                             )
                         }
                         if (dd.relatedSeries.size > 1) {
@@ -439,6 +452,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                                 onPlay = play,
                                 onOpenSeries = onOpenSeries,
                                 onOpenAllEpisodes = { episodeDrawerOpen = true },
+                                onCache = { cacheSheetOpen = true },
                                 playTitle = playTitle,
                                 resumeFraction = resumeFraction,
                                 startEp = startEp,
@@ -543,6 +557,17 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
                 }
             }
         }
+    }
+
+    val sheetDetail = d
+    if (cacheSheetOpen && sheetDetail != null && eps.isNotEmpty()) {
+        app.iduanju.download.DownloadPickerSheet(
+            seriesId = seriesId,
+            seriesTitle = sheetDetail.title,
+            cover = sheetDetail.cover,
+            episodes = eps,
+            onDismiss = { cacheSheetOpen = false },
+        )
     }
 }
 
@@ -929,6 +954,7 @@ private fun DetailBody(
     resumeFraction: Float,
     startEp: Int,
     showActions: Boolean = true,
+    onCache: (() -> Unit)? = null,
     onActions: (Float) -> Unit,
 ) {
     val c = IdjThemeColors
@@ -1000,7 +1026,7 @@ private fun DetailBody(
         if (d.desc.isNotEmpty()) Intro(d.desc)
 
         val epCols = when (LocalLayoutMetrics.current.tier) { SizeTier.Compact -> 6; SizeTier.Medium -> 8; SizeTier.Expanded -> 10 }
-        EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30)
+        EpisodeSection(d, sid, resume, eps, lineIndex, onLine, picker, onPlay, onOpenAllEpisodes, inset = 20.dp, epCols = epCols, groupSize = 30, onCache = onCache)
     }
     if (d.relatedSeries.size > 1) RelatedShelf(d.relatedSeries, d.seriesId, onOpenSeries)
     if (d.cast.isNotEmpty()) CastShelf(d.cast, seriesId = sid, inset = 20.dp)
@@ -1207,6 +1233,7 @@ private fun EpisodeSection(
     inset: Dp = 20.dp,
     epCols: Int = 6,
     groupSize: Int = 30,
+    onCache: (() -> Unit)? = null,
 ) {
     if (d.isLive) { ChannelSection(eps, sid, resume, picker, onPlay, inset, epCols); return }
     if (d.lines.size > 1) {
@@ -1233,6 +1260,7 @@ private fun EpisodeSection(
         inset = inset,
         modifier = Modifier.padding(top = 20.dp),
     ) {
+        onCache?.let { MoreLink("缓存", onClick = it) }
         if (usePreviewDrawer) {
             MoreLink("全部选集", onClick = onOpenAllEpisodes)
         } else if (eps.size > 1) {

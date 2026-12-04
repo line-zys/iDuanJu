@@ -83,6 +83,8 @@ class IdjApp : Application(), coil.ImageLoaderFactory {
         lxMusicStore = app.iduanju.music.LXMusicSourceStore(this)
         musicFreeStore = app.iduanju.music.MusicFreePluginStore(this)
         musicPlayer = app.iduanju.music.MusicPlayerController(this, musicStore)
+        app.iduanju.download.OfflineGate.set(settings.offlineMode)
+        Thread({ runCatching { app.iduanju.download.DownloadScheduler.attach(this) } }, "idj-download-init").start()
         // idj1 novel plugins: core engine asks the app for a plugin instance; the reader's progress writes push
         // to the site's official bookshelf through the shared PluginAccountManager (SPEC_ZH §6.6).
         app.iduanju.core.plugin.PluginNovelBridge.resolver = { id ->

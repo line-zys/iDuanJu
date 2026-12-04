@@ -234,7 +234,12 @@ internal object PlayerSources {
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
             RoutingDataSource(
-                files = { lan || runCatching { File(it.path.orEmpty()).canonicalPath.startsWith(EpisodeCache.folder) }.getOrDefault(false) },
+                files = {
+                    lan || runCatching {
+                        val p = File(it.path.orEmpty()).canonicalPath
+                        p.startsWith(EpisodeCache.folder) || app.iduanju.download.DownloadStore.isLocalUri(it)
+                    }.getOrDefault(false)
+                },
                 local = { local.createDataSource() },
                 http = {
                     val c = if (live) null else MediaHeadCache.get()

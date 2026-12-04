@@ -187,7 +187,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 trailing = if (loggedMusic > 0) "已登 $loggedMusic · $totalMusicSrc 源" else "$totalMusicSrc 源",
             ) { go("music/settings") }
             RowDivider()
-            LinkRow("下载管理", ProfileIcons.download, trailing = "暂未支持") { notify("Android 版暂不支持离线下载") }
+            LinkRow("下载管理", ProfileIcons.download, trailing = "离线缓存") { go("downloads") }
         }
     }
 

@@ -402,6 +402,26 @@ class SettingsStore(ctx: Context) {
         get() = sp.getInt("playbackCacheMB", 600).coerceIn(100, 2000)
         set(v) { sp.edit().putInt("playbackCacheMB", v.coerceIn(100, 2000)).apply() }
 
+    // ── 离线下载（设备本地设置，不进 WebDAV 同步白名单） ─────────────────────────
+    var downloadConcurrency: Int
+        get() = sp.getInt("dl.concurrency", 6).let { if (it in intArrayOf(1, 6, 8, 10)) it else 6 }
+        set(v) { sp.edit().putInt("dl.concurrency", if (v in intArrayOf(1, 6, 8, 10)) v else 6).apply() }
+
+    var downloadTreeUri: String
+        get() = sp.getString("dl.treeUri", "").orEmpty()
+        set(v) { sp.edit().putString("dl.treeUri", v).apply() }
+
+    var downloadDirLabel: String
+        get() = sp.getString("dl.dirLabel", "").orEmpty()
+        set(v) { sp.edit().putString("dl.dirLabel", v).apply() }
+
+    var offlineMode: Boolean
+        get() = sp.getBoolean("dl.offline", false)
+        set(v) {
+            sp.edit().putBoolean("dl.offline", v).apply()
+            app.iduanju.download.OfflineGate.set(v)
+        }
+
     var danmakuArea: Float
         get() = sp.getFloat("danmakuArea", 1f / 3f)
         set(v) { sp.edit().putFloat("danmakuArea", v).apply() }

@@ -1,0 +1,471 @@
+package app.iduanju.download
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import app.iduanju.IdjApp
+import app.iduanju.core.hongguo.HGEpisode
+import app.iduanju.core.hongguo.HGStream
+import app.iduanju.core.hongguo.HGStreamKind
+import app.iduanju.ui.player.CencFile
+import app.iduanju.ui.player.CencStore
+import app.iduanju.ui.player.EpisodeCache
+import app.iduanju.ui.player.MediaKind
+import app.iduanju.ui.player.MediaKinds
+import app.iduanju.ui.player.PlayerHttp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.security.MessageDigest
+import java.util.Locale
+import javax.crypto.Cipher
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * 下载内核：一次只负责一集 —— 解析取流 → 按容器分派（MP4 / HLS / CENC）→ 落到公共媒体目录。
+ * 断点续传统一落 `cacheDir/idj-dl/<key>.part`；地址带时效，HTTP 403/404 会重新解析一次再续传。
+ */
+object DownloadEngine {
+    data class Progress(val fraction: Float, val bytes: Long, val speed: Long)
+
+    private const val UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
+    private const val CHUNK = 64 * 1024
+
+    suspend fun run(ctx: Context, item: DlEpisode, onProgress: (Progress) -> Unit): DlEpisode =
+        withContext(Dispatchers.IO) {
+            val stream = pickStream(item, force = false)
+            val kind = decideKind(stream)
+            val out = when (kind) {
+                HGStreamKind.mp4Cenc -> downloadCenc(ctx, item, stream, onProgress)
+                HGStreamKind.hls -> try {
+                    downloadHls(ctx, item, stream, onProgress)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // HLS 合并失败但分片在手上：退成本地播放列表，至少能离线看。
+                    downloadHlsFallback(ctx, item, stream, onProgress)
+                }
+                HGStreamKind.mp4Clear -> downloadProgressive(ctx, item, stream, onProgress)
+            }
+            item.copy(
+                status = DlStatus.DONE,
+                progress = 1f,
+                speed = 0,
+                sizeBytes = out.size,
+                localUri = out.uri,
+                kind = out.kind,
+                quality = stream.quality,
+                durationMs = out.durationMs,
+                root = out.root,
+                error = null,
+                updatedAt = System.currentTimeMillis(),
+            )
+        }
+
+    // ── 取流 ─────────────────────────────────────────────────────────────────────────────────────────────
+
+    private suspend fun pickStream(item: DlEpisode, force: Boolean): HGStream {
+        val resolved = EpisodeCache.resolve(HGEpisode(item.ep, item.vid), force).await()
+        if (resolved.streams.isEmpty()) throw IOException(resolved.err ?: "该集没有可用播放地址")
+        val prefer = runCatching { IdjApp.instance.library.preferredQuality(item.seriesId) }.getOrNull()
+        // 加密流放最后：能直取明文就不走解密链路。
+        val ordered = resolved.streams.sortedBy { it.kind == HGStreamKind.mp4Cenc }
+        return ordered.firstOrNull { !prefer.isNullOrBlank() && it.quality == prefer }
+            ?: ordered.first()
+    }
+
+    private fun decideKind(s: HGStream): HGStreamKind {
+        if (s.kind == HGStreamKind.mp4Cenc && s.key.isNotEmpty()) return HGStreamKind.mp4Cenc
+        val guess = runCatching { MediaKinds.guess(s.url, s.format, s.kind) }.getOrNull()
+        return if (guess == MediaKind.Hls) HGStreamKind.hls else HGStreamKind.mp4Clear
+    }
+
+    private fun localStream(item: DlEpisode): HGStream {
+        val resolved = runCatching {
+            val d = EpisodeCache.peekResolved(HGEpisode(item.ep, item.vid))
+            d?.streams?.firstOrNull()
+        }.getOrNull()
+        return resolved ?: HGStream(streamId = "local", quality = item.quality, url = "")
+    }
+
+    // ── 直链 MP4 / FLV / TS ────────────────────────────────────────────────────────────────────────────
+
+    private suspend fun downloadProgressive(
+        ctx: Context,
+        item: DlEpisode,
+        stream: HGStream,
+        onProgress: (Progress) -> Unit,
+    ): Quad {
+        val part = File(ctx.cacheDir, "idj-dl/${tag(item)}.part").apply { parentFile?.mkdirs() }
+        var source = stream
+        var attempt = 0
+        while (true) {
+            try {
+                fetchInto(ctx, source, part, item, onProgress)
+                break
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // 地址过期：重新解析一次，已下好的字节继续用。
+                if (attempt++ < 1 && isExpired(e)) {
+                    source = pickStream(item, force = true)
+                    continue
+                }
+                throw e
+            }
+        }
+        val duration = readDuration(ctx, part.absolutePath)
+        val sink = DownloadRoots.openSink(
+            ctx,
+            item.seriesTitle,
+            DownloadRoots.episodeFileName(item.ep),
+            "video/mp4",
+            IdjApp.instance.settings.downloadTreeUri.takeIf { it.isNotBlank() },
+        )
+        try {
+            sink.writeFrom(part)
+            sink.finish()
+        } catch (e: Exception) {
+            sink.abort()
+            throw e
+        }
+        val size = part.length()
+        part.delete()
+        return Quad(sink.uri.toString(), part.absolutePath, size, "mp4", sink.root, duration)
+    }
+
+    private fun fetchInto(ctx: Context, stream: HGStream, part: File, item: DlEpisode, onProgress: (Progress) -> Unit) {
+        val client = PlayerHttp.client(true)
+        val headers = PlayerHttp.safe(stream.headers)
+        var offset = if (part.isFile) part.length() else 0L
+        val builder = Request.Builder().url(stream.url)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        if (headers.keys.none { it.equals("user-agent", true) }) builder.header("User-Agent", UA)
+        if (offset > 0) builder.header("Range", "bytes=$offset-")
+        val call = client.newCall(builder.build())
+        call.execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("下载失败 HTTP ${resp.code}")
+            val body = resp.body ?: throw IOException("下载失败：响应为空")
+            val append = resp.code == 206
+            if (!append) offset = 0L
+            val total = when {
+                append -> contentRangeTotal(resp.header("Content-Range")) ?: (offset + body.contentLength())
+                else -> body.contentLength().takeIf { it > 0 } ?: stream.size.toLong()
+            }
+            var written = offset
+            var lastTick = 0L
+            var lastBytes = written
+            java.io.FileOutputStream(part, append).use { out ->
+                val buf = ByteArray(CHUNK)
+                body.byteStream().use { input ->
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        out.write(buf, 0, n)
+                        written += n
+                        val now = System.currentTimeMillis()
+                        if (now - lastTick >= 320) {
+                            val speed = if (lastTick == 0L) 0L else ((written - lastBytes) * 1000 / (now - lastTick))
+                            lastTick = now
+                            lastBytes = written
+                            val fraction = if (total > 0) (written.toFloat() / total).coerceIn(0f, 0.99f) else 0f
+                            onProgress(Progress(fraction, written, speed))
+                        }
+                    }
+                }
+            }
+            if (total > 0 && written < total) throw IOException("下载中断：$written/$total")
+        }
+    }
+
+    // ── HLS ──────────────────────────────────────────────────────────────────────────────────────────
+
+    private class Seg(val url: String, val range: Long, val length: Long)
+    private class KeyInfo(val method: String, val uri: String, val iv: ByteArray?)
+
+    private suspend fun downloadHls(
+        ctx: Context,
+        item: DlEpisode,
+        stream: HGStream,
+        onProgress: (Progress) -> Unit,
+    ): Quad {
+        val base = URI(stream.url)
+        val master = fetchText(stream)
+        var mediaText = master
+        var mediaUrl = stream.url
+        if (master.contains("#EXT-X-STREAM-INF")) {
+            val variant = runCatching { app.iduanju.core.hls.HLSLocal.bestVariant(master, base) }.getOrNull()
+            if (!variant.isNullOrBlank()) {
+                mediaUrl = variant
+                mediaText = fetchText(stream, mediaUrl)
+            }
+        }
+        val dir = File(ctx.cacheDir, "idj-dl/${tag(item)}").apply { mkdirs() }
+        val parsed = parseMedia(mediaText, mediaUrl)
+        if (parsed.first.isEmpty()) throw IOException("播放列表没有分片")
+        val keyBytes = parsed.second?.let { k -> if (k.method.equals("AES-128", true)) fetchKey(stream, k.uri) else null }
+        if (keyBytes != null) File(dir, "key.bin").writeBytes(keyBytes)
+
+        var done = 0
+        var lastTick = 0L
+        var lastBytes = 0L
+        var bytes = 0L
+        val pieces = ArrayList<File>(parsed.first.size)
+        for ((i, seg) in parsed.first.withIndex()) {
+            val f = File(dir, "seg_%05d.ts".format(i))
+            pieces.add(f)
+            if (f.isFile && f.length() == seg.length.coerceAtLeast(0L) && f.length() > 0) {
+                done++
+                bytes += f.length()
+                continue
+            }
+            val tmp = File(dir, f.name + ".part")
+            fetchTo(stream, seg, tmp)
+            bytes += tmp.length()
+            if (keyBytes != null) decrypt(tmp, f, keyBytes, parsed.second?.iv, parsed.third + i)
+            else if (!tmp.renameTo(f)) { tmp.copyTo(f, overwrite = true); tmp.delete() }
+            done++
+            val now = System.currentTimeMillis()
+            val speed = if (lastTick == 0L) 0L else ((bytes - lastBytes) * 1000 / (now - lastTick))
+            lastTick = now; lastBytes = bytes
+            onProgress(Progress((done.toFloat() / parsed.first.size) * 0.95f, bytes, speed))
+        }
+
+        // 首选：重封装成单个 MP4，第三方播放器直接可播。
+        val merged = File(dir, "merged.mp4")
+        val ok = runCatching { HlsRemuxer.remux(pieces, merged) }.getOrDefault(false)
+        if (ok && merged.isFile && merged.length() > 0) {
+            val sink = DownloadRoots.openSink(
+                ctx, item.seriesTitle, DownloadRoots.episodeFileName(item.ep), "video/mp4",
+                IdjApp.instance.settings.downloadTreeUri.takeIf { it.isNotBlank() },
+            )
+            try {
+                sink.writeFrom(merged)
+                sink.finish()
+            } catch (e: Exception) {
+                sink.abort()
+                throw e
+            }
+            val size = merged.length()
+            val duration = readDuration(ctx, merged.absolutePath)
+            dir.deleteRecursively()
+            return Quad(sink.uri.toString(), merged.absolutePath, size, "mp4", sink.root, duration)
+        }
+        throw IOException("分片无法封装为 MP4")
+    }
+
+    /** 合并失败时退成本地 m3u8（私有目录，只保证本 App 离线播放）。 */
+    private suspend fun downloadHlsFallback(
+        ctx: Context,
+        item: DlEpisode,
+        stream: HGStream,
+        onProgress: (Progress) -> Unit,
+    ): Quad {
+        val cacheDir = File(ctx.cacheDir, "idj-dl/${tag(item)}")
+        val segments = cacheDir.listFiles()?.filter { it.name.startsWith("seg_") }?.sortedBy { it.name }.orEmpty()
+        if (segments.isEmpty()) throw IOException("没有可用的分片")
+        val dir = File(ctx.filesDir, "downloads/hls/${tag(item)}").apply { mkdirs() }
+        segments.forEach { it.copyTo(File(dir, it.name), overwrite = true) }
+        val keyName: String? = File(cacheDir, "key.bin").takeIf { it.isFile }?.let { k ->
+            k.copyTo(File(dir, "key.bin"), overwrite = true).name
+        }
+        val text = buildString {
+            appendLine("#EXTM3U")
+            appendLine("#EXT-X-VERSION:3")
+            appendLine("#EXT-X-TARGETDURATION:10")
+            appendLine("#EXT-X-MEDIA-SEQUENCE:0")
+            appendLine("#EXT-X-PLAYLIST-TYPE:VOD")
+            keyName?.let { appendLine("#EXT-X-KEY:METHOD=AES-128,URI=\"$it\"") }
+            segments.forEach { appendLine(it.name) }
+            appendLine("#EXT-X-ENDLIST")
+        }
+        File(dir, "index.m3u8").writeText(text)
+        cacheDir.deleteRecursively()
+        val total = dir.listFiles()?.sumOf { it.length() } ?: 0L
+        onProgress(Progress(1f, total, 0))
+        return Quad(File(dir, "index.m3u8").absolutePath, File(dir, "index.m3u8").absolutePath, total, "hls", DownloadRoots.ROOT_PRIVATE)
+    }
+
+    private fun parseMedia(text: String, baseUrl: String): Triple<List<Seg>, KeyInfo?, Long> {
+        val base = URI(baseUrl)
+        val segs = ArrayList<Seg>()
+        var key: KeyInfo? = null
+        var seq = 0L
+        var pendingRange = -1L
+        var pendingLen = 0L
+        for (raw in text.lineSequence()) {
+            val line = raw.trim()
+            if (line.isEmpty()) continue
+            when {
+                line.startsWith("#EXT-X-MEDIA-SEQUENCE:") -> seq = line.substringAfter(':').trim().toLongOrNull() ?: 0L
+                line.startsWith("#EXT-X-KEY:") -> {
+                    val attrs = line.substringAfter(':')
+                    val method = attr(attrs, "METHOD") ?: ""
+                    val uri = attr(attrs, "URI") ?: ""
+                    val ivHex = attr(attrs, "IV")?.removePrefix("0x")?.removePrefix("0X")
+                    val iv = ivHex?.let { hex(it) }
+                    key = if (method.equals("NONE", true)) null else KeyInfo(method, resolve(base, uri), iv)
+                }
+                line.startsWith("#EXT-X-BYTERANGE:") -> {
+                    val v = line.substringAfter(':')
+                    pendingLen = v.substringBefore('@').trim().toLongOrNull() ?: 0L
+                    pendingRange = v.substringAfter('@', "").trim().toLongOrNull() ?: -1L
+                }
+                line.startsWith("#") -> Unit
+                else -> {
+                    val url = resolve(base, line)
+                    val start = if (pendingRange >= 0) pendingRange else 0L
+                    segs.add(Seg(url, start, pendingLen))
+                    pendingRange = -1L
+                    pendingLen = 0L
+                }
+            }
+        }
+        return Triple(segs, key, seq)
+    }
+
+    private fun attr(s: String, name: String): String? {
+        val m = Regex("$name\\s*=\\s*\"([^\"]*)\"").find(s) ?: return null
+        return m.groupValues.getOrNull(1)
+    }
+
+    private fun resolve(base: URI, ref: String): String = runCatching { base.resolve(URI(ref.replace(" ", "%20"))).toString() }.getOrDefault(ref)
+
+    private fun fetchText(stream: HGStream, url: String = stream.url): String {
+        val b = Request.Builder().url(url)
+        PlayerHttp.safe(stream.headers).forEach { (k, v) -> b.header(k, v) }
+        if (stream.headers.keys.none { it.equals("user-agent", true) }) b.header("User-Agent", UA)
+        PlayerHttp.client(true).newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("播放列表 HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: throw IOException("播放列表为空")
+            return String(bytes, Charsets.UTF_8)
+        }
+    }
+
+    private fun fetchKey(stream: HGStream, url: String): ByteArray {
+        val b = Request.Builder().url(url)
+        PlayerHttp.safe(stream.headers).forEach { (k, v) -> b.header(k, v) }
+        PlayerHttp.client(true).newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("解密 key HTTP ${resp.code}")
+            val bytes = resp.body?.bytes() ?: throw IOException("解密 key 为空")
+            if (bytes.size != 16) throw IOException("解密 key 长度异常")
+            return bytes
+        }
+    }
+
+    private fun fetchTo(stream: HGStream, seg: Seg, dest: File) {
+        val b = Request.Builder().url(seg.url)
+        PlayerHttp.safe(stream.headers).forEach { (k, v) -> b.header(k, v) }
+        if (seg.length > 0) b.header("Range", "bytes=${seg.range}-${seg.range + seg.length - 1}")
+        PlayerHttp.client(true).newCall(b.build()).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("分片 HTTP ${resp.code}")
+            val input = resp.body?.byteStream() ?: throw IOException("分片为空")
+            input.use { src -> dest.outputStream().use { out -> src.copyTo(out, CHUNK) } }
+        }
+    }
+
+    private fun decrypt(src: File, dest: File, key: ByteArray, iv: ByteArray?, sequence: Long) {
+        val spec = SecretKeySpec(key, "AES")
+        val ivBytes = iv ?: ByteArray(16).also { b -> var s = sequence; for (i in 15 downTo 0) { b[i] = (s and 0xff).toByte(); s = s shr 8 } }
+        val cipher = Cipher.getInstance("AES/CBC/PKCS5Padding")
+        cipher.init(Cipher.DECRYPT_MODE, spec, IvParameterSpec(ivBytes))
+        val plain = runCatching { cipher.doFinal(src.readBytes()) }.getOrElse {
+            // 有些切片不补 padding，退回 NoPadding 并手工裁掉尾部。
+            val c2 = Cipher.getInstance("AES/CBC/NoPadding")
+            c2.init(Cipher.DECRYPT_MODE, spec, IvParameterSpec(ivBytes))
+            c2.doFinal(src.readBytes())
+        }
+        dest.writeBytes(plain)
+        src.delete()
+    }
+
+    // ── CENC（红果加密流）：复用播放器的分段解密内核 ───────────────────────────────────────────────────
+
+    private suspend fun downloadCenc(
+        ctx: Context,
+        item: DlEpisode,
+        stream: HGStream,
+        onProgress: (Progress) -> Unit,
+    ): Quad {
+        val id = tag(item)
+        val target = File(ctx.cacheDir, "idj-dl/cenc/$id.mp4").apply { parentFile?.mkdirs() }
+        val urls = listOfNotNull(stream.url, stream.backupURL?.takeIf { it.isNotBlank() && it != stream.url })
+        val file = CencStore.open(id, urls) {
+            CencFile(id, urls, PlayerHttp.safe(stream.headers), stream.key, target) {}
+        }
+        file.prefetch(Long.MAX_VALUE)
+        val expected = stream.size.toLong().takeIf { it > 0 } ?: 0L
+        var last = -1L
+        while (!file.complete && !file.isFailed) {
+            val len = target.length()
+            if (len != last) {
+                last = len
+                val fraction = if (expected > 0) (len.toFloat() / expected).coerceIn(0f, 0.99f) else 0.35f
+                onProgress(Progress(fraction, len, 0))
+            }
+            delay(400)
+        }
+        if (!file.complete) throw IOException("加密流下载失败")
+        val sink = DownloadRoots.openSink(
+            ctx, item.seriesTitle, DownloadRoots.episodeFileName(item.ep), "video/mp4",
+            IdjApp.instance.settings.downloadTreeUri.takeIf { it.isNotBlank() },
+        )
+        try {
+            sink.writeFrom(target)
+            sink.finish()
+        } catch (e: Exception) {
+            sink.abort()
+            throw e
+        }
+        val size = target.length()
+        val duration = readDuration(ctx, target.absolutePath)
+        CencStore.remove(id)
+        target.delete()
+        return Quad(sink.uri.toString(), target.absolutePath, size, "mp4", sink.root, duration)
+    }
+
+    // ── 工具 ─────────────────────────────────────────────────────────────────────────────────────────
+
+    private data class Quad(
+        val uri: String,
+        val path: String,
+        val size: Long,
+        val kind: String,
+        val root: String,
+        val durationMs: Long = 0L,
+    )
+
+    private fun tag(item: DlEpisode): String = md5("${item.seriesId}|${item.ep}|${item.vid}").take(16)
+
+    private fun md5(s: String): String = MessageDigest.getInstance("MD5")
+        .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
+
+    private fun hex(s: String): ByteArray? = runCatching {
+        ByteArray(s.length / 2) { i -> s.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
+    }.getOrNull()
+
+    private fun contentRangeTotal(header: String?): Long? {
+        if (header.isNullOrBlank()) return null
+        return header.substringAfterLast('/').trim().toLongOrNull()
+    }
+
+    private fun isExpired(e: Exception): Boolean {
+        val msg = e.message.orEmpty()
+        return msg.contains("403") || msg.contains("404") || msg.contains("410") || msg.contains("401")
+    }
+
+    private fun readDuration(ctx: Context, path: String): Long = runCatching {
+        val r = MediaMetadataRetriever()
+        try {
+            r.setDataSource(path)
+            (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION) ?: "0").toLongOrNull() ?: 0L
+        } finally {
+            runCatching { r.release() }
+        }
+    }.getOrDefault(0L)
+}

@@ -496,6 +496,18 @@ class PlayerSession internal constructor(
             if (live && switching) delay(220)
             try {
                 if (fixture) { playFixture(); return@launch }
+                // 离线缓存优先：命中本地文件就直接播，不再取流。
+                val downloaded = app.iduanju.download.DownloadStore.localPlayable(seriesId, ep.ep)
+                if (downloaded != null) {
+                    reused = true
+                    openedAt = System.currentTimeMillis()
+                    play(ep, downloaded, startAt)
+                    return@launch
+                }
+                if (app.iduanju.download.OfflineGate.isOn()) {
+                    fail("该集未缓存")
+                    return@launch
+                }
                 val prefer = if (channelList) null else lib.preferredQuality(seriesId)
                 val quick = if (forced == null && !forceResolve && !forceSniff && !channelList)
                     EpisodeCache.peek(ep.vid)?.takeIf { prefer == null || it.quality == prefer } else null
@@ -530,6 +542,14 @@ class PlayerSession internal constructor(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 android.util.Log.w("IDJ", "Player media load failed", e)
+                // SAF/公共媒体库的 content:// 个别机型不认：复制到私有目录再播一次。
+                val localCopy = playable?.takeIf { it.uri.startsWith("content://") }
+                    ?.let { app.iduanju.download.DownloadStore.copyLocalFallback(seriesId, ep.ep) }
+                if (localCopy != null) {
+                    openedAt = System.currentTimeMillis()
+                    play(ep, localCopy, startAt)
+                    return@launch
+                }
                 if (!refreshed && !channelList && (reused || app.iduanju.data.Catalog.isHongguo(seriesId))) {
                     refreshed = true
                     EpisodeCache.forget(ep)
