@@ -463,11 +463,11 @@ class HongguoWebAccount(ctx: Context) {
             }
         }.getOrDefault(emptyList())
         if (parsed.isNotEmpty()) {
-            // 云端历史常常只回 seriesId：先用详情接口补剧名/封面，再合并，避免界面出现纯数字和黑框。
-            val enriched = enrichHistoryMeta(parsed)
+            // 先合并，界面立刻有记录；缺剧名/封面的交给后台限流补全（不阻塞同步）。
             withContext(Dispatchers.Main + NonCancellable) {
-                app.iduanju.IdjApp.instance.library.mergeCloudWatchHistory(enriched)
+                app.iduanju.IdjApp.instance.library.mergeCloudWatchHistory(parsed)
             }
+            app.iduanju.data.HistoryMetaEnricher.enrichAsync(parsed)
         }
     }
 
@@ -503,6 +503,26 @@ class HongguoWebAccount(ctx: Context) {
         }
     }
 
+    /** 递归（深度 ≤3）找第一个满足条件的字符串，兼容接口把剧名/封面塞进嵌套对象的情况。 */
+    private fun deepFind(o: JSONObject, hints: List<String>, ok: (String) -> Boolean, depth: Int = 0): String? {
+        if (depth > 3) return null
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            when (val v = o.opt(k)) {
+                is String -> {
+                    val s = v.trim()
+                    if (hints.any { k.lowercase().contains(it) } && ok(s)) return s
+                }
+                is JSONObject -> deepFind(v, hints, ok, depth + 1)?.let { return it }
+                is org.json.JSONArray -> for (i in 0 until minOf(v.length(), 4)) {
+                    v.optJSONObject(i)?.let { child -> deepFind(child, hints, ok, depth + 1)?.let { return it } }
+                }
+            }
+        }
+        return null
+    }
+
     private fun parseCloudHistoryItems(raw: String): List<WatchProgress> {
         val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
         val dataObj = root.optJSONObject("data")
@@ -526,11 +546,18 @@ class HongguoWebAccount(ctx: Context) {
             val title = field(
                 "seriesTitle", "series_name", "book_name", "bookName", "video_name", "videoName",
                 "drama_name", "dramaName", "series_name_cn", "name", "title",
-            )
+            ).ifBlank {
+                // 字段名猜不到时，按语义递归找「看起来像剧名」的字符串（非纯数字、长度合理）。
+                deepFind(o, listOf("title", "name", "book", "series", "drama", "video")) { s ->
+                    s.isNotEmpty() && s.length <= 60 && !app.iduanju.data.looksLikeSeriesId(s)
+                }.orEmpty()
+            }
             val cover = field(
                 "seriesCover", "series_cover", "thumb_url", "thumbUrl", "cover_url", "coverUrl",
                 "video_cover", "videoCover", "book_cover", "poster", "poster_url", "image", "cover",
-            )
+            ).ifBlank {
+                deepFind(o, listOf("cover", "thumb", "poster", "image", "pic")) { it.startsWith("http") }.orEmpty()
+            }
             val ep = listOf("episode", "vid_index", "episode_number", "ep").firstNotNullOfOrNull { o.optString(it).toIntOrNull() }?.coerceAtLeast(1) ?: 1
             val posRaw = listOf("positionMs", "current_play_position", "play_position", "progress_ms").firstNotNullOfOrNull { o.optString(it).toDoubleOrNull() } ?: 0.0
             val durRaw = listOf("durationMs", "duration_ms", "duration").firstNotNullOfOrNull { o.optString(it).toDoubleOrNull() } ?: 0.0

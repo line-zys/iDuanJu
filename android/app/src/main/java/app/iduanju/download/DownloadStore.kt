@@ -164,6 +164,21 @@ object DownloadStore {
         }.getOrNull()
     }
 
+    /** 删除一集：先删本地媒体（MediaStore 行 / 公共文件），再删索引。 */
+    fun deleteLocalFile(item: DlEpisode): Boolean {
+        val raw = item.localUri ?: return false
+        return runCatching {
+            val uri = Uri.parse(raw)
+            when (uri.scheme?.lowercase()) {
+                "content" -> {
+                    ctx.contentResolver.delete(uri, null, null)
+                    true
+                }
+                else -> File(uri.path ?: return false).delete()
+            }
+        }.getOrDefault(false)
+    }
+
     /** 离线浏览用：有缓存记录的剧集 id 列表。 */
     fun cachedSeriesIds(): List<String> = series().map { it.seriesId }
 

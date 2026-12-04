@@ -85,7 +85,20 @@ object DownloadScheduler {
 
     fun remove(key: String) {
         synchronized(lock) { jobs[key]?.cancel() }
+        DownloadStore.findKey(key)?.let { runCatching { DownloadStore.deleteLocalFile(it) } }
         DownloadStore.remove(key)
+        NotificationCenter.refresh()
+    }
+
+    /** 多选删除：停止任务 → 删本地媒体 → 删索引，全部删空后卡片自然消失。 */
+    fun removeSelected(keys: Collection<String>) {
+        keys.forEach { key ->
+            synchronized(lock) { jobs[key]?.cancel() }
+            DownloadStore.findKey(key)?.let { item ->
+                runCatching { DownloadStore.deleteLocalFile(item) }
+                DownloadStore.remove(key)
+            }
+        }
         NotificationCenter.refresh()
     }
 

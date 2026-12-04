@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.iduanju.IdjApp
 import app.iduanju.core.hongguo.HGEpisode
 import app.iduanju.ui.components.ButtonTone
 import app.iduanju.ui.components.GlassButton
@@ -61,6 +62,8 @@ fun DownloadPickerSheet(
         downloads.filter { it.seriesId == seriesId }.associateBy { it.ep }
     }
     var selected by remember(seriesId) { mutableStateOf<Set<Int>>(emptySet()) }
+    val settings = IdjApp.instance.settings
+    var quality by remember { mutableStateOf(settings.downloadQuality) }
 
     val available = remember(episodes, existing) { episodes.filter { existing[it.ep]?.completed != true } }
     val segments = remember(episodes.size) {
@@ -100,7 +103,21 @@ fun DownloadPickerSheet(
                 }
 
                 Row(
-                    Modifier.fillMaxWidth().padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                    Modifier.fillMaxWidth().padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("画质", color = c.secondary, fontSize = 11.sp)
+                    listOf("1080p" to "1080p", "720p" to "720p", "540p" to "540p", "best" to "最高").forEach { (value, label) ->
+                        ToneChip(label, quality == value, small = true) {
+                            quality = value
+                            settings.downloadQuality = value
+                        }
+                    }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     segments.forEach { (start, end) ->

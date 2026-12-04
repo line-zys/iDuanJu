@@ -72,11 +72,47 @@ object DownloadEngine {
     private suspend fun pickStream(item: DlEpisode, force: Boolean): HGStream {
         val resolved = EpisodeCache.resolve(HGEpisode(item.ep, item.vid), force).await()
         if (resolved.streams.isEmpty()) throw IOException(resolved.err ?: "该集没有可用播放地址")
-        val prefer = runCatching { IdjApp.instance.library.preferredQuality(item.seriesId) }.getOrNull()
         // 加密流放最后：能直取明文就不走解密链路。
-        val ordered = resolved.streams.sortedBy { it.kind == HGStreamKind.mp4Cenc }
-        return ordered.firstOrNull { !prefer.isNullOrBlank() && it.quality == prefer }
-            ?: ordered.first()
+        val plain = resolved.streams.filter { it.kind != HGStreamKind.mp4Cenc }
+        val ordered = (if (plain.isNotEmpty()) plain else resolved.streams)
+        return pickByQuality(ordered, runCatching { IdjApp.instance.settings.downloadQuality }.getOrDefault("1080p"))
+    }
+
+    /**
+     * 下载画质：优先精确命中（1080p），没有就取不高于目标里最高的，再没有就取全量最高，
+     * 任何片源都不会因为「没有 1080」直接失败。
+     */
+    private fun pickByQuality(streams: List<HGStream>, pref: String): HGStream {
+        if (streams.isEmpty()) throw IOException("该集没有可用播放地址")
+        if (pref == "best") return streams.maxByOrNull { it.height.coerceAtLeast(bitrateHeight(it)) } ?: streams.first()
+        val target = when (pref) {
+            "1080p" -> 1080
+            "720p" -> 720
+            "540p" -> 540
+            else -> 1080
+        }
+        val labelled = streams.filter { it.height > 0 || !it.quality.isNullOrBlank() }
+        val byHeight = labelled.filter { it.height > 0 }
+        val exact = byHeight.filter { kotlin.math.abs(it.height - target) <= 120 }.maxByOrNull { it.height }
+        if (exact != null) return exact
+        val byName = labelled.firstOrNull { s ->
+            val q = s.quality.orEmpty()
+            q.contains(target.toString()) || q.contains("${target}p", true) || q.contains("${target}P")
+        }
+        if (byName != null) return byName
+        // 目标以下最高（720 片源下选 720，绝不因为要 1080 而失败）。
+        val below = byHeight.filter { it.height < target }.maxByOrNull { it.height }
+        if (below != null) return below
+        return streams.maxByOrNull { it.height.coerceAtLeast(bitrateHeight(it)) } ?: streams.first()
+    }
+
+    private fun bitrateHeight(s: HGStream): Int = when {
+        s.bitrate >= 6_000_000 -> 2160
+        s.bitrate >= 3_000_000 -> 1440
+        s.bitrate >= 1_500_000 -> 1080
+        s.bitrate >= 800_000 -> 720
+        s.bitrate >= 400_000 -> 540
+        else -> 0
     }
 
     private fun decideKind(s: HGStream): HGStreamKind {

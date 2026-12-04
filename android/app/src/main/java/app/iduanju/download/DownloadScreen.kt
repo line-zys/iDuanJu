@@ -3,9 +3,10 @@ package app.iduanju.download
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,14 +21,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -48,13 +49,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import app.iduanju.IdjApp
+import app.iduanju.core.hongguo.HGEpisode
+import app.iduanju.data.Catalog
 import app.iduanju.ui.LocalNavigate
 import app.iduanju.ui.Routes
 import app.iduanju.ui.components.ButtonTone
@@ -65,10 +69,13 @@ import app.iduanju.ui.theme.IdjTheme
 import app.iduanju.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 
+private val QUALITIES = listOf("1080p" to "1080p", "720p" to "720p", "540p" to "540p", "best" to "最高")
+
 /**
- * 下载管理：顶部设置区（并发 / 目录 / 离线模式）+ 下载中 / 已完成两个 Tab。
- * 数据全部来自 [DownloadStore]，操作全部下发给 [DownloadScheduler]。
+ * 下载管理：顶部设置区（并发 / 画质 / 目录 / 离线模式）+ 下载中 / 已完成两个 Tab。
+ * 卡片点击展开单集，长按弹出「选择删除 / 补全缺集」。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadScreen(onBack: () -> Unit) {
     IdjTheme {
@@ -83,6 +90,10 @@ fun DownloadScreen(onBack: () -> Unit) {
         var dirLabel by remember { mutableStateOf(DownloadRoots.displayPath(ctx, settings.downloadTreeUri)) }
         var freeBytes by remember { mutableStateOf(DownloadRoots.freeBytes(ctx, settings.downloadTreeUri)) }
         var concurrency by remember { mutableIntStateOf(settings.downloadConcurrency) }
+        var quality by remember { mutableStateOf(settings.downloadQuality) }
+        var menuSeries by remember { mutableStateOf<DlSeries?>(null) }
+        var deleteSeries by remember { mutableStateOf<DlSeries?>(null) }
+        var completeSeries by remember { mutableStateOf<DlSeries?>(null) }
 
         LaunchedEffect(Unit) { DownloadScheduler.attach(ctx) }
 
@@ -139,14 +150,21 @@ fun DownloadScreen(onBack: () -> Unit) {
                             }
                         }
                     }
+                    Text("下载画质", color = c.secondary, fontSize = 12.sp)
+                    Row(Modifier.padding(vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        QUALITIES.forEach { (value, label) ->
+                            ToneChip(label, quality == value, small = true) {
+                                quality = value
+                                settings.downloadQuality = value
+                            }
+                        }
+                    }
+                    Text("没有目标画质时自动回退到片源最高可用", color = c.secondary, fontSize = 10.sp)
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text("下载目录", color = c.text, fontSize = 13.sp)
                             Text(dirLabel, color = c.secondary, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                "剩余 ${DownloadRoots.formatBytes(freeBytes)} · 每次打开 App 重新计算",
-                                color = c.secondary, fontSize = 11.sp,
-                            )
+                            Text("剩余 ${DownloadRoots.formatBytes(freeBytes)}", color = c.secondary, fontSize = 11.sp)
                         }
                         GlassButton("选择", tone = ButtonTone.Glass) { pickDir.launch(null) }
                     }
@@ -184,12 +202,12 @@ fun DownloadScreen(onBack: () -> Unit) {
                 )
             }
 
-            TabRow(
-                selectedTabIndex = tab,
-                containerColor = c.bg,
-                contentColor = c.text,
-            ) {
-                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("下载中 ${active.count { g -> g.episodes.any { it.status == DlStatus.RUNNING } }}") })
+            TabRow(selectedTabIndex = tab, containerColor = c.bg, contentColor = c.text) {
+                Tab(
+                    selected = tab == 0,
+                    onClick = { tab = 0 },
+                    text = { Text("下载中 ${active.count { g -> g.episodes.any { it.status == DlStatus.RUNNING } }}") },
+                )
                 Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("已完成 ${done.size}") })
             }
 
@@ -207,7 +225,12 @@ fun DownloadScreen(onBack: () -> Unit) {
                 } else {
                     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp)) {
                         items(active, key = { it.seriesId }) { group ->
-                            ActiveGroupCard(group) { ep -> go(Routes.player(group.seriesId, ep)) }
+                            ActiveGroupCard(
+                                group = group,
+                                onClick = { },
+                                onPlay = { ep -> go(Routes.player(group.seriesId, ep)) },
+                                onLongClick = { menuSeries = group },
+                            )
                         }
                     }
                 }
@@ -220,24 +243,48 @@ fun DownloadScreen(onBack: () -> Unit) {
                             DoneGroupCard(
                                 group = group,
                                 onPlay = { ep -> go(Routes.player(group.seriesId, ep)) },
-                                onDelete = { DownloadScheduler.removeSeries(group.seriesId) },
+                                onLongClick = { menuSeries = group },
                             )
                         }
                     }
                 }
             }
         }
+
+        menuSeries?.let { g ->
+            SeriesMenuDialog(
+                group = g,
+                onDelete = { deleteSeries = g; menuSeries = null },
+                onComplete = { completeSeries = g; menuSeries = null },
+                onDismiss = { menuSeries = null },
+            )
+        }
+        deleteSeries?.let { g ->
+            DeleteEpisodesDialog(group = g, onDismiss = { deleteSeries = null })
+        }
+        completeSeries?.let { g ->
+            CompleteMissingDialog(group = g, onDismiss = { completeSeries = null })
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ActiveGroupCard(group: DlSeries, onPlay: (Int) -> Unit) {
+private fun ActiveGroupCard(
+    group: DlSeries,
+    onClick: () -> Unit,
+    onPlay: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
     val c = IdjThemeColors
     var expanded by remember(group.seriesId) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 12.dp)
             .clip(RoundedCornerShape(16.dp)).background(c.card)
-            .clickable { expanded = !expanded }
+            .combinedClickable(
+                onClick = { expanded = !expanded; onClick() },
+                onLongClick = onLongClick,
+            )
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -249,8 +296,7 @@ private fun ActiveGroupCard(group: DlSeries, onPlay: (Int) -> Unit) {
             Column(Modifier.weight(1f)) {
                 Text(group.title, color = c.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "已完成 ${group.completed}/${group.total} 集" +
-                        if (group.failed > 0) " · 失败 ${group.failed}" else "",
+                    "已完成 ${group.completed}/${group.total} 集" + if (group.failed > 0) " · 失败 ${group.failed}" else "",
                     color = c.secondary, fontSize = 11.sp,
                 )
                 Text(
@@ -289,15 +335,18 @@ private fun ActiveGroupCard(group: DlSeries, onPlay: (Int) -> Unit) {
                         )
                         if (ep.status == DlStatus.DONE) {
                             Icon(
-                                Icons.Rounded.PlayArrow, "播放", Modifier.size(30.dp).clickable { onPlay(ep.ep) }.padding(6.dp), tint = c.text,
+                                Icons.Rounded.PlayArrow, "播放",
+                                Modifier.size(30.dp).clickable { onPlay(ep.ep) }.padding(6.dp), tint = c.text,
                             )
                         } else if (ep.status == DlStatus.FAILED) {
                             Icon(
-                                Icons.Rounded.Refresh, "重试", Modifier.size(30.dp).clickable { DownloadScheduler.retry(ep.key) }.padding(6.dp), tint = c.accent,
+                                Icons.Rounded.Refresh, "重试",
+                                Modifier.size(30.dp).clickable { DownloadScheduler.retry(ep.key) }.padding(6.dp), tint = c.accent,
                             )
                         }
                         Icon(
-                            Icons.Rounded.Delete, "删除", Modifier.size(30.dp).clickable { DownloadScheduler.remove(ep.key) }.padding(6.dp), tint = c.secondary,
+                            Icons.Rounded.Delete, "删除",
+                            Modifier.size(30.dp).clickable { DownloadScheduler.remove(ep.key) }.padding(6.dp), tint = c.secondary,
                         )
                     }
                 }
@@ -306,14 +355,22 @@ private fun ActiveGroupCard(group: DlSeries, onPlay: (Int) -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun DoneGroupCard(group: DlSeries, onPlay: (Int) -> Unit, onDelete: () -> Unit) {
+private fun DoneGroupCard(
+    group: DlSeries,
+    onPlay: (Int) -> Unit,
+    onLongClick: () -> Unit,
+) {
     val c = IdjThemeColors
     var expanded by remember(group.seriesId) { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 12.dp)
             .clip(RoundedCornerShape(16.dp)).background(c.card)
-            .clickable { expanded = !expanded }
+            .combinedClickable(
+                onClick = { expanded = !expanded },
+                onLongClick = onLongClick,
+            )
             .padding(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -335,11 +392,6 @@ private fun DoneGroupCard(group: DlSeries, onPlay: (Int) -> Unit, onDelete: () -
                 Modifier.size(40.dp).clickable { group.doneEpisodes.firstOrNull()?.let { onPlay(it.ep) } }.padding(9.dp),
                 tint = c.accent,
             )
-            Icon(
-                Icons.Rounded.Delete, "删除整部",
-                Modifier.size(40.dp).clickable { onDelete() }.padding(9.dp),
-                tint = c.secondary,
-            )
         }
         if (expanded) {
             Column(Modifier.padding(top = 8.dp)) {
@@ -348,10 +400,167 @@ private fun DoneGroupCard(group: DlSeries, onPlay: (Int) -> Unit, onDelete: () -
                         Text("第${ep.ep}集", color = c.text, fontSize = 12.sp, modifier = Modifier.weight(1f))
                         Text(DownloadRoots.formatBytes(ep.sizeBytes), color = c.secondary, fontSize = 11.sp)
                         Icon(
-                            Icons.Rounded.PlayArrow, "播放", Modifier.size(30.dp).clickable { onPlay(ep.ep) }.padding(6.dp), tint = c.text,
+                            Icons.Rounded.PlayArrow, "播放",
+                            Modifier.size(30.dp).clickable { onPlay(ep.ep) }.padding(6.dp), tint = c.text,
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SeriesMenuDialog(
+    group: DlSeries,
+    onDelete: () -> Unit,
+    onComplete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val c = IdjThemeColors
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(c.sheet)
+                    .padding(16.dp),
+            ) {
+                Text(group.title, color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("已缓存 ${group.completed} 集 · ${DownloadRoots.formatBytes(group.bytes)}", color = c.secondary, fontSize = 11.sp)
+                Spacer(Modifier.height(12.dp))
+                GlassButton("选择删除", tone = ButtonTone.Danger, modifier = Modifier.fillMaxWidth()) { onDelete() }
+                Spacer(Modifier.height(8.dp))
+                GlassButton("补全缺集", tone = ButtonTone.Glass, modifier = Modifier.fillMaxWidth()) { onComplete() }
+                Spacer(Modifier.height(8.dp))
+                GlassButton("取消", tone = ButtonTone.Plain, modifier = Modifier.fillMaxWidth()) { onDismiss() }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeleteEpisodesDialog(group: DlSeries, onDismiss: () -> Unit) {
+    val c = IdjThemeColors
+    val candidates = remember(group.episodes) { group.episodes.filter { it.localUri != null }.sortedBy { it.ep } }
+    var selected by remember(group.seriesId) { mutableStateOf<Set<Int>>(emptySet()) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth().heightIn(max = 600.dp)
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(c.sheet)
+                    .padding(16.dp),
+            ) {
+                Text("选择删除 · ${group.title}", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Text("共 ${candidates.size} 集本地文件，删除后同时清理系统媒体库", color = c.secondary, fontSize = 11.sp)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    GlassButton("全选", tone = ButtonTone.Glass) { selected = candidates.map { it.ep }.toSet() }
+                    GlassButton("反选", tone = ButtonTone.Glass) { selected = candidates.map { it.ep }.toSet() - selected }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier.fillMaxWidth().height(300.dp).padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(candidates, key = { it.ep }) { ep ->
+                        val on = ep.ep in selected
+                        Box(
+                            Modifier.height(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (on) c.danger.copy(alpha = 0.85f) else c.glass)
+                                .clickable { selected = if (on) selected - ep.ep else selected + ep.ep },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text("${ep.ep}", color = if (on) androidx.compose.ui.graphics.Color.White else c.text, fontSize = 13.sp)
+                        }
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("已选 ${selected.size} 集", color = c.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    GlassButton(
+                        if (selected.isEmpty()) "取消" else "删除（${selected.size}）",
+                        tone = if (selected.isEmpty()) ButtonTone.Plain else ButtonTone.Danger,
+                    ) {
+                        if (selected.isEmpty()) {
+                            onDismiss()
+                        } else {
+                            val keys = group.episodes.filter { it.ep in selected }.map { it.key }
+                            DownloadScheduler.removeSelected(keys)
+                            onDismiss()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompleteMissingDialog(group: DlSeries, onDismiss: () -> Unit) {
+    val c = IdjThemeColors
+    var busy by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var title by remember { mutableStateOf(group.title) }
+    var missing by remember { mutableStateOf<List<HGEpisode>>(emptyList()) }
+    LaunchedEffect(group.seriesId) {
+        busy = true
+        error = null
+        val detail = runCatching { Catalog.load(group.seriesId) }.getOrNull()
+        if (detail == null) {
+            error = "获取剧集列表失败，检查网络后再试"
+            busy = false
+            return@LaunchedEffect
+        }
+        val all = detail.episodes.ifEmpty { (1..detail.totalEps).map { HGEpisode(it, "") } }
+        val have = DownloadStore.all().filter { it.seriesId == group.seriesId }.map { it.ep }.toSet()
+        missing = all.filter { it.ep !in have && it.vid.isNotBlank() }.sortedBy { it.ep }
+        title = detail.title.ifBlank { group.title }
+        busy = false
+    }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                    .background(c.sheet)
+                    .padding(16.dp),
+            ) {
+                Text("补全缺集 · $title", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                Spacer(Modifier.height(8.dp))
+                val err = error
+                when {
+                    busy -> Text("正在读取剧集列表…", color = c.secondary, fontSize = 12.sp)
+                    err != null -> Text(err, color = c.danger, fontSize = 12.sp)
+                    missing.isEmpty() -> Text("没有缺集，本地已完整（共 ${group.total} 集记录）", color = c.ok, fontSize = 12.sp)
+                    else -> {
+                        Text("缺少 ${missing.size} 集", color = c.text, fontSize = 13.sp)
+                        Text(
+                            missing.take(30).joinToString("、") { "第${it.ep}集" } + if (missing.size > 30) "…" else "",
+                            color = c.secondary, fontSize = 11.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (!busy && err == null && missing.isNotEmpty()) {
+                    GlassButton("全部加入下载（${missing.size}）", tone = ButtonTone.Primary, modifier = Modifier.fillMaxWidth()) {
+                        DownloadScheduler.enqueue(
+                            missing.map { ep ->
+                                DlEpisode(
+                                    seriesId = group.seriesId,
+                                    ep = ep.ep,
+                                    vid = ep.vid,
+                                    seriesTitle = title,
+                                    cover = group.cover,
+                                )
+                            }
+                        )
+                        onDismiss()
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                GlassButton("关闭", tone = ButtonTone.Plain, modifier = Modifier.fillMaxWidth()) { onDismiss() }
             }
         }
     }
