@@ -27,6 +27,8 @@ jobs:
         with:
           fetch-depth: 0
           ref: feat/android-offline-download
+          # fork 仓库的 GITHUB_TOKEN 无法建 Issue，这里用配置了 repo+workflow 权限的 SYNC_TOKEN
+          token: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
 
       - name: Configure git
         run: |
@@ -95,7 +97,7 @@ jobs:
       - name: Trigger builds
         if: steps.merge.outputs.changed == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -x
           gh workflow run android-offline-download.yml --ref feat/android-offline-download
@@ -104,7 +106,7 @@ jobs:
       - name: Report merge conflict
         if: steps.merge.outputs.conflict == 'true'
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           set -e
           FILES=$(cat /tmp/conflict_files.txt 2>/dev/null | head -40)
