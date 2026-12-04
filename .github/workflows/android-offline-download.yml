@@ -1,0 +1,164 @@
+name: android-offline-download
+
+# 只做一件事：把 Android 端离线下载分支编译成可直接安装的 APK。
+# push 到开发分支、或在 Actions 页面手动 Run workflow 都会触发。
+on:
+  push:
+    branches:
+      - feat/android-offline-download
+    paths:
+      - 'android/**'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-offline-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build installable APK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Chaquopy 用同一个小版本号编译/嵌入 Python（与上游 package.yml 一致）
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      # ubuntu-24.04 runner 自带 Android SDK：直接用，别让 setup-android 重下 cmdline-tools
+      - name: Configure Android SDK
+        shell: bash
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
+          echo "ANDROID_SDK_ROOT=${SDK}" >> "${GITHUB_ENV}"
+          echo "ANDROID_HOME=${SDK}" >> "${GITHUB_ENV}"
+          echo "SDK root: ${SDK}"
+          ls "${SDK}/platforms" 2>/dev/null || true
+          ls "${SDK}/build-tools" 2>/dev/null || true
+
+      - name: Set up Gradle (with cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Restore optional signing key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "${KEYSTORE}" ]; then
+            printf '%s' "${KEYSTORE}" | base64 --decode > "${RUNNER_TEMP}/iduanju.jks"
+            echo "ANDROID_KEYSTORE_PATH=${RUNNER_TEMP}/iduanju.jks" >> "${GITHUB_ENV}"
+            echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
+            echo "使用仓库 Secret 中的正式签名。"
+          else
+            echo "未配置签名 Secret，release 会自动退回到 debug 签名（仍可直接安装）。"
+          fi
+
+      # 每次构建生成递增版本：v<base>.<run_number>-android，App 内更新器才认得出「比本机新」
+      - name: Stamp build version
+        shell: bash
+        working-directory: android
+        run: |
+          BASE=$(grep -oP 'versionName = "\K[0-9.]+' app/build.gradle.kts | head -1)
+          CODE=$(grep -oP 'versionCode = \K[0-9]+' app/build.gradle.kts | head -1)
+          BUILD="${GITHUB_RUN_NUMBER}"
+          NAME="${BASE}.${BUILD}-android"
+          NEWCODE=$((CODE * 1000 + BUILD))
+          sed -i "s/versionCode = .*/versionCode = ${NEWCODE}/" app/build.gradle.kts
+          sed -i "s/versionName = \"[^\"]*\"/versionName = \"${NAME}\"/" app/build.gradle.kts
+          echo "APP_VERSION_NAME=${NAME}" >> "$GITHUB_ENV"
+          echo "APP_VERSION_CODE=${NEWCODE}" >> "$GITHUB_ENV"
+          grep -nE "versionCode|versionName" app/build.gradle.kts | head -3
+
+      - name: Build debug APK
+        working-directory: android
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug -Pidj.python=true --no-daemon --stacktrace
+
+      - name: Build release APK
+        working-directory: android
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          # 与上游 package.yml 一致：Chaquopy 首次拉 wheels 可能抖动，失败重试 3 次
+          for attempt in 1 2 3; do
+            ./gradlew :app:assembleRelease -Pidj.python=true --no-daemon --stacktrace && exit 0
+            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            sleep $((attempt * 20))
+          done
+
+      - name: Collect APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/apk"
+          find android/app/build/outputs/apk -name '*.apk' -type f -print -exec cp {} "${RUNNER_TEMP}/apk/" \;
+          ls -lh "${RUNNER_TEMP}/apk"
+
+      - name: Upload debug APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iduanju-debug-apk
+          path: |
+            android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Upload release APK
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iduanju-release-apk
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: warn
+          retention-days: 30
+
+      - name: Publish GitHub Release
+        if: success()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.APP_VERSION_NAME }}
+          name: i短剧 ${{ env.APP_VERSION_NAME }}
+          make_latest: true
+          fail_on_unmatched_files: true
+          body: |
+            Android 自动构建（含离线下载 + Chaquopy Python 运行时）。
+
+            - 版本：`${{ env.APP_VERSION_NAME }}`（versionCode `${{ env.APP_VERSION_CODE }}`）
+            - 提交：`${{ github.sha }}`
+            - 构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
+            - 安装：下载下方 `.apk` 直接覆盖安装（无 Secret 时为 debug 签名）
+          files: |
+            android/app/build/outputs/apk/release/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload build reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-build-reports
+          path: |
+            android/app/build/reports/**
+            android/build/reports/**
+          if-no-files-found: ignore
+          retention-days: 7

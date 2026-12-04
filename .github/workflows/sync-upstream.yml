@@ -1,0 +1,140 @@
+name: sync-upstream
+
+# 每天把上游 my-name-is-alan/iDuanJu 的 main 合并进 feat/android-offline-download，
+# 顺手把本仓库 main 同步成上游镜像；合并成功则显式触发出包工作流，冲突则中止并开 Issue。
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Merge upstream and rebuild
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: feat/android-offline-download
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/my-name-is-alan/iDuanJu.git 2>/dev/null \
+            || git remote set-url upstream https://github.com/my-name-is-alan/iDuanJu.git
+
+      - name: Fetch upstream
+        run: |
+          git fetch origin --prune
+          git fetch upstream main --no-tags
+
+      - name: Sync main mirror
+        run: |
+          set -e
+          git checkout -B main origin/main
+          if ! git merge --ff-only upstream/main; then
+            git merge --no-edit upstream/main
+          fi
+          # main 也需要有这些工作流文件，workflow_dispatch（gh workflow run）才能被触发
+          mkdir -p .github/workflows
+          git checkout feat/android-offline-download -- \
+            .github/workflows/android-offline-download.yml \
+            .github/workflows/windows-installer.yml \
+            .github/workflows/sync-upstream.yml
+          git add .github/workflows
+          if ! git diff --cached --quiet; then
+            git commit -m "ci: 在 main 注册出包/同步工作流（供 workflow_dispatch 触发）"
+            git push origin main
+          else
+            git push origin main || true
+          fi
+
+      - name: Merge upstream into feature branch
+        id: merge
+        run: |
+          set +e
+          git checkout feat/android-offline-download
+          BEFORE=$(git rev-parse HEAD)
+          git merge --no-edit upstream/main
+          RC=$?
+          if [ "$RC" -ne 0 ]; then
+            echo "合并冲突，已记录冲突文件并中止。"
+            git diff --name-only --diff-filter=U | tee /tmp/conflict_files.txt
+            git merge --abort
+            echo "conflict=true" >> "$GITHUB_OUTPUT"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          AFTER=$(git rev-parse HEAD)
+          echo "conflict=false" >> "$GITHUB_OUTPUT"
+          if [ "$BEFORE" = "$AFTER" ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "上游无新提交，跳过出包。"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "已合并上游：$BEFORE -> $AFTER"
+          fi
+
+      - name: Push merged branch
+        if: steps.merge.outputs.changed == 'true'
+        run: git push origin feat/android-offline-download
+
+      # GITHUB_TOKEN 触发的 push 不会触发其它 on: push 工作流，这里显式派发
+      - name: Trigger builds
+        if: steps.merge.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -x
+          gh workflow run android-offline-download.yml --ref feat/android-offline-download
+          gh workflow run windows-installer.yml --ref feat/android-offline-download || true
+
+      - name: Report merge conflict
+        if: steps.merge.outputs.conflict == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          FILES=$(cat /tmp/conflict_files.txt 2>/dev/null | head -40)
+          if [ -z "$FILES" ]; then FILES="(无法读取冲突文件列表，请本地复现)"; fi
+          {
+            echo "自动同步上游 \`my-name-is-alan/iDuanJu\` 时发生合并冲突，已自动中止合并，分支保持干净、没有强推。"
+            echo
+            echo "## 冲突文件"
+            echo
+            echo '```'
+            echo "$FILES"
+            echo '```'
+            echo
+            echo "## 手动处理"
+            echo
+            echo '```bash'
+            echo "git remote add upstream https://github.com/my-name-is-alan/iDuanJu.git 2>/dev/null || true"
+            echo "git fetch upstream main"
+            echo "git checkout feat/android-offline-download"
+            echo "git merge upstream/main"
+            echo "# 解决冲突后"
+            echo "git push origin feat/android-offline-download"
+            echo "# 或手动触发：gh workflow run android-offline-download.yml --ref feat/android-offline-download"
+            echo '```'
+            echo
+            echo "构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+          } > /tmp/issue.md
+          EXISTING=$(gh issue list --search "上游同步冲突 in:title" --state open --json number --jq '.[0].number' 2>/dev/null || true)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body-file /tmp/issue.md
+          else
+            gh issue create --title "上游同步冲突 $(date -u +%Y-%m-%d)" --body-file /tmp/issue.md
+          fi
