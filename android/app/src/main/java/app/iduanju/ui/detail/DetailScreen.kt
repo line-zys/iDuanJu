@@ -73,6 +73,10 @@ import app.iduanju.data.WatchProgress
 import app.iduanju.ui.components.*
 import app.iduanju.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Dimension
+import coil.size.Scale
+import coil.size.Size
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -1234,15 +1238,35 @@ private fun RichDetailBlocksSection(
                     )
                 }
                 is HGDetailBlock.Image -> {
+                    val context = LocalContext.current
+                    // URL-scoped: a reused block must not inherit the previous image's height.
+                    var imageAspectRatio by remember(block.url) { mutableFloatStateOf(1f) }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Box(
-                            Modifier.fillMaxWidth().aspectRatio(16f / 10f)
+                        BoxWithConstraints(
+                            Modifier.fillMaxWidth().aspectRatio(imageAspectRatio)
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(c.glass)
                                 .border(0.6.dp, c.hairline, RoundedCornerShape(12.dp))
                                 .pressClick(0.99f, label = block.caption ?: "查看大图") { lightboxUrl = block.url },
                         ) {
-                            AsyncImage(block.url, block.caption, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            val widthPx = with(LocalDensity.current) { maxWidth.roundToPx() }.coerceAtLeast(1)
+                            val request = remember(context, block.url, widthPx) {
+                                // Bound decode width, not height, so tall images keep their detail.
+                                ImageRequest.Builder(context).data(block.url)
+                                    .size(Size(Dimension.Pixels(widthPx), Dimension.Undefined))
+                                    .scale(Scale.FIT)
+                                    .build()
+                            }
+                            AsyncImage(
+                                request, block.caption, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                                onSuccess = { state ->
+                                    val size = state.painter.intrinsicSize
+                                    if (size.width > 0f && size.height > 0f) {
+                                        val ratio = size.width / size.height
+                                        if (ratio.isFinite() && ratio > 0f) imageAspectRatio = ratio
+                                    }
+                                },
+                            )
                         }
                         if (!block.caption.isNullOrBlank()) {
                             Text(block.caption!!, color = c.tertiary, fontSize = 12.sp)
@@ -1668,16 +1692,6 @@ private fun SwitchSourceSheet(
     var searchedCount by remember(currentSid, currentTitle) { mutableIntStateOf(0) }
     var candidates by remember(currentSid, currentTitle) { mutableStateOf<List<SwitchSourceCandidate>>(emptyList()) }
 
-    fun matchTier(itemTitle: String, targetNorm: String): Int {
-        if (targetNorm.isEmpty()) return 2
-        val candNorm = app.iduanju.core.util.SearchResultGrouper.normalizeTitle(itemTitle)
-        if (candNorm == targetNorm) return 0
-        if (minOf(candNorm.length, targetNorm.length) >= 2 &&
-            (candNorm.contains(targetNorm) || targetNorm.contains(candNorm))
-        ) return 1
-        return 2
-    }
-
     LaunchedEffect(currentSid, currentTitle, sources) {
         val q = currentTitle.trim()
         if (q.isEmpty() || sources.isEmpty()) {
@@ -1687,7 +1701,6 @@ private fun SwitchSourceSheet(
         }
         loading = true
         searchedCount = 0
-        val targetNorm = app.iduanju.core.util.SearchResultGrouper.normalizeTitle(q)
         val collected = java.util.Collections.synchronizedList(ArrayList<SwitchSourceCandidate>())
         val seen = java.util.Collections.synchronizedSet(HashSet<String>())
 
@@ -1720,18 +1733,20 @@ private fun SwitchSourceSheet(
 
                         for (it in items) {
                             if (it.seriesId != currentSid && seen.add(it.seriesId)) {
-                                collected += SwitchSourceCandidate(
-                                    sourceKey = srcKey,
-                                    sourceLabel = srcLabel,
-                                    series = it,
-                                    tier = matchTier(it.title, targetNorm),
-                                )
+                                val tier = app.iduanju.core.util.SearchResultGrouper.switchSourceMatchTier(it.title, q)
+                                if (tier <= 2) {
+                                    collected += SwitchSourceCandidate(
+                                        sourceKey = srcKey,
+                                        sourceLabel = srcLabel,
+                                        series = it,
+                                        tier = tier,
+                                    )
+                                }
                             }
                         }
                         val snap = synchronized(collected) { collected.toList() }
                             .sortedWith(compareBy<SwitchSourceCandidate> { it.tier }.thenByDescending { it.series.episodeCount })
-                        val exactOrSub = snap.filter { it.tier <= 1 }
-                        val display = (if (exactOrSub.isNotEmpty()) exactOrSub else snap).take(24)
+                        val display = snap.take(24)
                         withContext(Dispatchers.Main) {
                             searchedCount += 1
                             candidates = display
@@ -1770,7 +1785,7 @@ private fun SwitchSourceSheet(
                 }
             } else if (candidates.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 32.dp), contentAlignment = Alignment.Center) {
-                    Text("已搜索 ${sources.size} 个已启用片源，未找到「$currentTitle」的其他源", color = c.secondary, fontSize = 13.sp)
+                    Text("已搜索 ${sources.size} 个已启用片源，未找到「$currentTitle」的相关片源", color = c.secondary, fontSize = 13.sp)
                 }
             } else {
                 candidates.forEach { cand ->
