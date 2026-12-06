@@ -8,6 +8,8 @@ on:
       - feat/android-offline-download
     paths:
       - 'android/**'
+      # 改本文件自身也要能触发：否则调整构建步骤必须先碰一下 android/ 才会生效。
+      - '.github/workflows/android-offline-download.yml'
   workflow_dispatch:
 
 permissions:
@@ -89,7 +91,29 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleDebug -Pidj.python=true --no-daemon --stacktrace
+          set +e
+          for attempt in 1 2; do
+            echo "::group::assembleDebug attempt ${attempt}"
+            ./gradlew :app:assembleDebug -Pidj.python=true --no-daemon --stacktrace 2>&1 \
+              | tee "${RUNNER_TEMP}/debug-${attempt}.log"
+            status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            if [ "${status}" -eq 0 ]; then exit 0; fi
+            if [ "${attempt}" -eq 1 ]; then sleep 20; fi
+          done
+          # 构建失败：把错误行抬成 ::error:: 注解。Actions 原始日志要仓库 admin 才能读，
+          # 而 check-run 注解是公开可读的——这是失败原因唯一能带出仓库的通道。
+          # GitHub 每步只展示 10 条注解，所以优先报 Kotlin 编译错误，其次报 Gradle 的 What went wrong。
+          LOG="${RUNNER_TEMP}/debug-2.log"
+          emit() { local m="${1//'%'/'%25'}"; echo "::error::${m}"; }
+          mapfile -t kt < <(grep -E '^e: ' "${LOG}" | head -10)
+          if [ "${#kt[@]}" -gt 0 ]; then
+            for l in "${kt[@]}"; do emit "$l"; done
+          else
+            mapfile -t gw < <(grep -A 8 -m 2 -E '^\* What went wrong:' "${LOG}" | head -10)
+            for l in "${gw[@]}"; do emit "$l"; done
+          fi
+          exit 1
 
       - name: Build release APK
         working-directory: android
