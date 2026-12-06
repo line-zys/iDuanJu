@@ -223,7 +223,8 @@ object DownloadStore {
                     val f = File(uri.path ?: return false)
                     // 回退成本地播放列表的那一集，分片都在 index.m3u8 的兄弟目录里：
                     // 只删索引文件会留下几十个分片，删了等于没删。
-                    if (f.parentFile?.parentFile?.name == "hls") f.parentFile?.deleteRecursively() else f.delete()
+                    // `?.` 让表达式带上 Boolean? 类型，必须补 `?: false` 否则整个 when 推成 Boolean?。
+                    if (f.parentFile?.parentFile?.name == "hls") f.parentFile?.deleteRecursively() ?: false else f.delete()
                 }
             }
         }.getOrDefault(false)
