@@ -12,6 +12,10 @@ import java.nio.ByteBuffer
  * 不转码；遇到 fMP4（.m4s）或解封装器不认的分片就返回 false，由调用方回退成本地 m3u8。
  */
 object HlsRemuxer {
+    /** 起始缓冲区 1MB，遇到大关键帧再翻倍——之前固定 8MB direct，10 并发就是 80MB 常驻。 */
+    private const val INITIAL_BUFFER = 1 * 1024 * 1024
+    private const val MAX_BUFFER = 32 * 1024 * 1024
+
     fun remux(pieces: List<File>, out: File): Boolean {
         if (pieces.isEmpty()) return false
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
@@ -19,7 +23,7 @@ object HlsRemuxer {
         val trackMap = LinkedHashMap<Int, Int>()
         val lastPts = HashMap<Int, Long>()
         var shiftUs = 0L
-        val buffer = ByteBuffer.allocateDirect(8 * 1024 * 1024)
+        var buffer = ByteBuffer.allocateDirect(INITIAL_BUFFER)
         val info = MediaCodec.BufferInfo()
         return try {
             for (piece in pieces) {
@@ -42,8 +46,16 @@ object HlsRemuxer {
                     for ((srcIdx, dstIdx) in trackMap) {
                         if (srcIdx >= extractor.trackCount) continue
                         extractor.selectTrack(srcIdx)
+                        // 关键：extractor 的采样游标是全局的。上一轨读完就停在文件尾，
+                        // 直接 selectTrack 下一轨会立刻读到 -1，声音整段丢掉。
+                        extractor.seekTo(0, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
                         while (true) {
-                            val size = extractor.readSampleData(buffer, 0)
+                            var size = runCatching { extractor.readSampleData(buffer, 0) }.getOrElse { -1 }
+                            if (size < 0 && buffer.capacity() < MAX_BUFFER) {
+                                // 单个采样比缓冲区大：翻倍后重试。
+                                buffer = ByteBuffer.allocateDirect(minOf(buffer.capacity() * 2, MAX_BUFFER))
+                                size = runCatching { extractor.readSampleData(buffer, 0) }.getOrElse { -1 }
+                            }
                             if (size < 0) break
                             val pts = extractor.sampleTime + shiftUs
                             val minPts = (lastPts[dstIdx] ?: Long.MIN_VALUE) + 1

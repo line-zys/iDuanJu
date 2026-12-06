@@ -95,7 +95,13 @@ fun DownloadScreen(onBack: () -> Unit) {
         var deleteSeries by remember { mutableStateOf<DlSeries?>(null) }
         var completeSeries by remember { mutableStateOf<DlSeries?>(null) }
 
-        LaunchedEffect(Unit) { DownloadScheduler.attach(ctx) }
+        LaunchedEffect(Unit) {
+            DownloadScheduler.attach(ctx)
+            // 回到前台就解除「后台不允许拉起前台服务」的封禁并重试一次：
+            // 否则一次在后台被系统拒绝之后，本轮进程里下载就再也拿不到前台服务了。
+            DownloadService.unblock()
+            NotificationCenter.refreshNow()
+        }
 
         val pickDir = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
             if (uri == null) return@rememberLauncherForActivityResult
@@ -117,8 +123,12 @@ fun DownloadScreen(onBack: () -> Unit) {
                 DlSeries(sid, first.seriesTitle.ifBlank { sid }, first.cover, eps.sortedBy { it.ep })
             }.sortedByDescending { s -> s.episodes.maxOf { it.updatedAt } }
         }
-        val active = groups.filter { g -> g.episodes.any { it.status != DlStatus.DONE } }
-        val done = groups.filter { g -> g.episodes.any { it.completed } }
+        // 两个 Tab 必须互斥。原来「已完成」的条件是「有一集完成」，于是「一集成功、五集失败」的剧
+        // 会同时出现在两栏里；改成「整部剧每一集都完成」才算已完成，未完成的那部分在下载中里展开可播放。
+        // 用 completed（DONE 且 localUri 非空）而不是裸的 DONE：否则一条状态是 DONE、
+        // 但文件其实没落成的记录会在两栏里都找不到，用户以为下载丢了。
+        val active = groups.filter { g -> g.episodes.any { !it.completed } }
+        val done = groups.filter { g -> g.episodes.all { it.completed } }
 
         Column(Modifier.fillMaxSize().background(c.bg)) {
             Row(
@@ -206,9 +216,14 @@ fun DownloadScreen(onBack: () -> Unit) {
                 Tab(
                     selected = tab == 0,
                     onClick = { tab = 0 },
-                    text = { Text("下载中 ${active.count { g -> g.episodes.any { it.status == DlStatus.RUNNING } }}") },
+                    // 角标按「集」统计：按「剧」数会让人以为只下了两部，实际是两部剧的几十集。
+                    text = { Text("下载中 ${active.sumOf { g -> g.episodes.count { !it.completed } }}") },
                 )
-                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("已完成 ${done.size}") })
+                Tab(
+                    selected = tab == 1,
+                    onClick = { tab = 1 },
+                    text = { Text("已完成 ${done.sumOf { g -> g.episodes.size }}") },
+                )
             }
 
             if (tab == 0) {
@@ -336,7 +351,8 @@ private fun ActiveGroupCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (ep.status == DlStatus.DONE) {
+                        // 用 completed 而不是裸 DONE：状态是 DONE 但文件没落成的记录不该给播放键。
+                        if (ep.completed) {
                             Icon(
                                 Icons.Rounded.PlayArrow, "播放",
                                 Modifier.size(30.dp).clickable { onPlay(ep.ep) }.padding(6.dp), tint = c.text,
@@ -448,7 +464,10 @@ private fun SeriesMenuDialog(
 @Composable
 private fun DeleteEpisodesDialog(group: DlSeries, onDismiss: () -> Unit) {
     val c = IdjThemeColors
-    val candidates = remember(group.episodes) { group.episodes.filter { it.localUri != null }.sortedBy { it.ep } }
+    // 只列真正有落盘文件的集：localUri 是空串的旧记录不该出现在删除列表里（点删什么也删不掉）。
+    val candidates = remember(group.episodes) {
+        group.episodes.filter { !it.localUri.isNullOrEmpty() }.sortedBy { it.ep }
+    }
     var selected by remember(group.seriesId) { mutableStateOf<Set<Int>>(emptySet()) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -509,6 +528,8 @@ private fun CompleteMissingDialog(group: DlSeries, onDismiss: () -> Unit) {
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf(group.title) }
+    // 先用已下记录里记下的整剧集数，没有才退成「已下载记录数」。
+    var totalEps by remember { mutableStateOf(group.episodes.maxOfOrNull { it.totalEps }?.takeIf { it > 0 } ?: group.total) }
     var missing by remember { mutableStateOf<List<HGEpisode>>(emptyList()) }
     LaunchedEffect(group.seriesId) {
         busy = true
@@ -523,6 +544,8 @@ private fun CompleteMissingDialog(group: DlSeries, onDismiss: () -> Unit) {
         val have = DownloadStore.all().filter { it.seriesId == group.seriesId }.map { it.ep }.toSet()
         missing = all.filter { it.ep !in have && it.vid.isNotBlank() }.sortedBy { it.ep }
         title = detail.title.ifBlank { group.title }
+        // 补下时也要带上整剧集数，否则这些新记录离线详情又会退化成「最大集号 = 总集数」。
+        totalEps = maxOf(detail.totalEps, all.size)
         busy = false
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -559,6 +582,7 @@ private fun CompleteMissingDialog(group: DlSeries, onDismiss: () -> Unit) {
                                     vid = ep.vid,
                                     seriesTitle = title,
                                     cover = group.cover,
+                                    totalEps = totalEps,
                                 )
                             }
                         )

@@ -32,10 +32,8 @@ object DownloadRoots {
         .ifEmpty { "未命名" }
         .take(60)
 
-    fun episodeFileName(ep: Int, mime: String = "video/mp4"): String {
-        val ext = if (mime.contains("mpegurl")) "m3u8" else "mp4"
-        return "第%03d集.%s".format(ep, ext)
-    }
+    /** [ext] 是扩展名（不带点），由调用方按真实容器给：FLV/TS 存成 .mp4 会让播放器当成坏文件。 */
+    fun episodeFileName(ep: Int, ext: String = "mp4"): String = "第%03d集.%s".format(ep, ext)
 
     /** 一次下载的可写目标：finish() 之后才让它出现在媒体库里（IS_PENDING=0 或 scanFile）。 */
     class Sink internal constructor(

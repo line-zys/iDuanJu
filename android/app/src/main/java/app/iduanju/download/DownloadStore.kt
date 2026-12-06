@@ -22,6 +22,9 @@ object DownloadStore {
     val items: StateFlow<List<DlEpisode>> = state
     private var loaded = false
 
+    /** 有只改了内存、还没写盘的状态（进度 tick）。 */
+    private var dirty = false
+
     private val ctx get() = IdjApp.instance.applicationContext
 
     private fun indexFile(): File = File(ctx.filesDir, "downloads/index.json")
@@ -54,19 +57,42 @@ object DownloadStore {
         if (i >= 0) list[i] = item else list.add(item)
     }
 
+    /** 只更新内存里的进度/速度，写盘交给 [flush]（900ms 一次的 tick 不该重写整份索引）。 */
+    fun upsertProgress(item: DlEpisode) = mutate(persist = false) { list ->
+        val i = list.indexOfFirst { it.key == item.key }
+        if (i >= 0) list[i] = item else list.add(item)
+    }
+
     fun remove(key: String) = mutate { list -> list.removeAll { it.key == key } }
 
     fun removeSeries(seriesId: String) = mutate { list -> list.removeAll { it.seriesId == seriesId } }
 
     fun clearFailed() = mutate { list -> list.removeAll { it.status == DlStatus.FAILED } }
 
-    private inline fun mutate(block: (MutableList<DlEpisode>) -> Unit) {
+    private fun mutate(block: (MutableList<DlEpisode>) -> Unit) = mutate(persist = true, block = block)
+
+    private fun mutate(persist: Boolean, block: (MutableList<DlEpisode>) -> Unit) {
         synchronized(lock) {
             ensureLoadedLocked()
             val list = state.value.toMutableList()
             block(list)
             state.value = list
-            persistLocked(list)
+            if (persist) {
+                persistLocked(list)
+                dirty = false
+            } else {
+                dirty = true
+            }
+        }
+    }
+
+    /** 进度类更新只改内存，避免 900ms 一次的整份索引重写；有未落盘改动时由 [flush] 补写。 */
+    fun flush() {
+        synchronized(lock) {
+            if (!dirty) return
+            ensureLoadedLocked()
+            persistLocked(state.value)
+            dirty = false
         }
     }
 
@@ -75,12 +101,26 @@ object DownloadStore {
         loaded = true
         val f = indexFile()
         if (!f.isFile) return
-        val parsed = runCatching {
-            val text = f.readText()
-            val arr = JSONArray(text)
-            (0 until arr.length()).mapNotNull { i -> runCatching { DlEpisode.fromJson(arr.getJSONObject(i)) }.getOrNull() }
-        }.getOrDefault(emptyList())
+        val text = runCatching { f.readText() }.getOrNull()?.takeIf { it.isNotBlank() } ?: return
+        val parsed = runCatching { parseIndex(text) }.getOrElse {
+            // 读不出来就别让它被下一次写入覆盖掉：留一份坏文件给用户/后续版本排查。
+            runCatching { f.copyTo(File(f.parentFile, f.name + ".bad"), overwrite = true) }
+            emptyList()
+        }
         state.value = parsed.sortedBy { it.ep }
+    }
+
+    /** 兼容两种历史格式：`{"v":1,"items":[...]}` 与裸数组。 */
+    private fun parseIndex(text: String): List<DlEpisode> {
+        val t = text.trim()
+        val arr = if (t.startsWith("[")) {
+            JSONArray(t)
+        } else {
+            JSONObject(t).optJSONArray("items") ?: JSONArray()
+        }
+        return (0 until arr.length()).mapNotNull { i ->
+            runCatching { DlEpisode.fromJson(arr.getJSONObject(i)) }.getOrNull()
+        }
     }
 
     private fun persistLocked(list: List<DlEpisode>) {
@@ -113,17 +153,22 @@ object DownloadStore {
         )
     }
 
-    /** 离线模式下的详情：用索引里的元数据拼一个 HGSeriesDetail，完全不打网络。 */
+    /**
+     * 离线模式下的详情：用索引里的元数据拼一个 HGSeriesDetail，完全不打网络。
+     * 只下过第 80 集时 [HGSeriesDetail.totalEps] 不能用 maxOf(ep)，否则详情页会凭空多出 1~79 集；
+     * 这里按「下载时记下的整剧集数」兜底，没有就退成已缓存集数。
+     */
     fun localDetail(seriesId: String): HGSeriesDetail? {
         val eps = all().filter { it.seriesId == seriesId }.sortedBy { it.ep }
         if (eps.isEmpty()) return null
         val first = eps.first()
+        val total = eps.mapNotNull { it.totalEps.takeIf { n -> n > 0 } }.maxOrNull() ?: eps.size
         return HGSeriesDetail(
             seriesId = seriesId,
             title = first.seriesTitle.ifBlank { "本地缓存" },
             cover = first.cover,
             desc = "离线模式：仅展示本机已缓存的剧集。",
-            totalEps = eps.maxOf { it.ep },
+            totalEps = maxOf(total, eps.size),
             episodes = eps.map { e ->
                 HGEpisode(
                     ep = e.ep,
@@ -174,7 +219,12 @@ object DownloadStore {
                     ctx.contentResolver.delete(uri, null, null)
                     true
                 }
-                else -> File(uri.path ?: return false).delete()
+                else -> {
+                    val f = File(uri.path ?: return false)
+                    // 回退成本地播放列表的那一集，分片都在 index.m3u8 的兄弟目录里：
+                    // 只删索引文件会留下几十个分片，删了等于没删。
+                    if (f.parentFile?.parentFile?.name == "hls") f.parentFile?.deleteRecursively() else f.delete()
+                }
             }
         }.getOrDefault(false)
     }

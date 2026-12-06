@@ -26,6 +26,8 @@ data class DlEpisode(
     var durationMs: Long = 0L,
     var error: String? = null,
     var root: String = "public",
+    /** 下载时整剧的集数；离线详情页靠它还原「全 N 集」，0 = 未知。 */
+    var totalEps: Int = 0,
     var updatedAt: Long = System.currentTimeMillis(),
 ) {
     val key: String get() = key(seriesId, ep)
@@ -47,6 +49,7 @@ data class DlEpisode(
         put("durationMs", durationMs)
         put("error", error ?: "")
         put("root", root)
+        put("totalEps", totalEps)
         put("updatedAt", updatedAt)
     }
 
@@ -71,6 +74,7 @@ data class DlEpisode(
                 durationMs = o.optLong("durationMs"),
                 error = o.optString("error").takeIf { it.isNotEmpty() },
                 root = o.optString("root", "public"),
+                totalEps = o.optInt("totalEps"),
                 updatedAt = o.optLong("updatedAt"),
             )
         }

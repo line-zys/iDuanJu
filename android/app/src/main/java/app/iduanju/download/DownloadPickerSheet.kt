@@ -198,6 +198,7 @@ fun DownloadPickerSheet(
                                 seriesTitle = seriesTitle,
                                 cover = cover,
                                 fileName = DownloadRoots.episodeFileName(ep.ep),
+                                totalEps = episodes.size,
                             )
                         }
                         DownloadScheduler.enqueue(tasks)
