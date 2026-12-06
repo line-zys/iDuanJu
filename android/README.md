@@ -31,7 +31,10 @@ TVBox 的 Python 站点需要内嵌解释器（Chaquopy 15.0.x，构建时联网
 模拟器用 `-Pidj.abis=arm64-v8a,armeabi-v7a,x86_64`。不加该参数时 Python 站点显示「此版本未包含 Python 运行时」，其余功能相同。
 
 GitHub Actions 使用固定分发签名；本地默认仍用调试签名。分发构建需要设置 `ANDROID_KEYSTORE_PATH` 与 `ANDROID_KEYSTORE_PASSWORD`，别名为 `iduanju`。不要提交私钥。
-从旧调试签名包升级可能需要卸载重装，卸载会清除数据；先保存书源和插件配置。
+仓库 Secret `ANDROID_KEYSTORE_BASE64`（keystore 的 base64）与 `ANDROID_KEYSTORE_PASSWORD` 已配置，签名证书 SHA-256 固定为
+`B1:A9:D3:70:D6:15:73:DE:D8:73:51:94:D0:96:52:38:60:47:71:8F:58:11:30:B9:87:75:F7:EE:B3:DE:7D:54`，
+CI 会用 `apksigner` 校验，不一致直接失败。换密钥等于让所有已装机器必须卸载重装，别换。
+从早期调试签名的包升级仍需卸载一次（那批包各自签名都不同）；装过固定签名的版本之后就可以一直覆盖安装。
 
 ## 红果取流
 已同步 gateway `0613b49`：当前 Medusa 播放签名、复用健康匿名身份、同身份端点回退、最多 3 次身份恢复；筛选独立使用 551，按剧种加载面板。公开构建不写死设备 ID 或 SDK token。也可在“我的”填入自己的 `device_id,iid` 覆盖。上方新版已包含这些修复。
