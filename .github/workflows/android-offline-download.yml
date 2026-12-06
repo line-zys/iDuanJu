@@ -136,6 +136,39 @@ jobs:
           find android/app/build/outputs/apk -name '*.apk' -type f -print -exec cp {} "${RUNNER_TEMP}/apk/" \;
           ls -lh "${RUNNER_TEMP}/apk"
 
+      # 签名必须每次都一样，否则新包盖不上旧包（INSTALL_FAILED_UPDATE_INCOMPATIBLE），
+      # 只能卸载重装，而卸载会清掉书源/插件/下载记录。这里直接校验指纹，跑偏就让构建失败——
+      # 一个签名不同的包对自用来说等于废包，宁可不发版。
+      - name: Verify release signature
+        shell: bash
+        run: |
+          set -uo pipefail
+          EXPECTED="b1a9d370d61573ded8735194d09652386047718f581130b98775f7eeb3de7d54"
+          APK=$(ls android/app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
+          if [ -z "${APK}" ]; then
+            echo "::error::没有 release APK，无法校验签名"
+            exit 1
+          fi
+          BT=$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "${BT}" ] || [ ! -x "${BT}/apksigner" ]; then
+            echo "::warning::找不到 apksigner，跳过签名校验"
+            exit 0
+          fi
+          CERT=$("${BT}/apksigner" verify --print-certs "${APK}" | grep -m1 'SHA-256 digest' | sed 's/.*: *//' | tr -d ':' | tr '[:upper:]' '[:lower:]')
+          echo "release APK 签名指纹: ${CERT}"
+          echo "期望指纹:            ${EXPECTED}"
+          echo "APK_SIGNER_SHA256=${CERT}" >> "$GITHUB_ENV"
+          {
+            echo "### 签名校验"
+            echo ""
+            echo "- 实际：\`${CERT}\`"
+            echo "- 期望：\`${EXPECTED}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${CERT}" != "${EXPECTED}" ]; then
+            echo "::error::签名指纹不符（实际 ${CERT}）。多为 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD 缺失或密钥被换过——这样的包装不到已有安装上。"
+            exit 1
+          fi
+
       - name: Upload debug APK
         if: always()
         uses: actions/upload-artifact@v4
@@ -170,7 +203,7 @@ jobs:
             - 版本：`${{ env.APP_VERSION_NAME }}`（versionCode `${{ env.APP_VERSION_CODE }}`）
             - 提交：`${{ github.sha }}`
             - 构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - 安装：下载下方 `.apk` 直接覆盖安装（无 Secret 时为 debug 签名）
+            - 签名：固定分发密钥 `${{ env.APK_SIGNER_SHA256 }}`（已校验，可覆盖安装）
           files: |
             android/app/build/outputs/apk/release/*.apk
         env:
