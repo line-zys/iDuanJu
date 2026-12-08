@@ -52,11 +52,33 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
         return !stream.url.hasPrefix("tdfile://") && !stream.url.hasPrefix("file://") && LocalHLSProxy.token(of: stream.url) == nil
     }
 
+    /// True when the source points to a local loopback server (`127.0.0.1` / `localhost`).
+    static func isLoopback(_ src: Source) -> Bool {
+        let host: String? = {
+            switch src {
+            case .direct(let u), .remote(let u, _): return u.host?.lowercased()
+            case .stream(_, let s): return URL(string: s)?.host?.lowercased()
+            case .file: return nil
+            }
+        }()
+        return host == "127.0.0.1" || host == "localhost"
+    }
+
     /// User-facing failure text with the AVFoundation code (so a device report pins the cause).
     static func failureText(_ e: Error?) -> String {
-        guard let ns = e as NSError? else { return "播放失败，请重试" }
+        guard let e else { return "播放失败，请重试" }
+        if let mpvErr = e as? MPVPlayerEngine.Failure {
+            return mpvErr.localizedDescription
+        }
+        let ns = e as NSError
         let under = (ns.userInfo[NSUnderlyingErrorKey] as? NSError).map { " / \($0.code)" } ?? ""
-        return "\(plainText(ns) ?? ns.localizedDescription)（\(ns.code)\(under)）"
+        if let plain = plainText(ns) {
+            return "\(plain)（\(ns.code)\(under)）"
+        }
+        if ns.code == 0 && under.isEmpty {
+            return ns.localizedDescription
+        }
+        return "\(ns.localizedDescription)（\(ns.code)\(under)）"
     }
 
     /// The system's wording follows the device language and is often just "The operation couldn't be completed".
@@ -230,11 +252,14 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     var wanted: [Int: String] = [:]
     /// Seconds played without a stall since the item opened.
     var steady = 0.0
+    /// Consecutive seconds where audio/clock kept advancing while the inline video surface reported unhealthy (black screen).
+    var blackScreenSeconds = 0.0
+    var surfaceRecoveryAttempted = false
     /// Where a file stopped long before its end.
     var earlyEnd: (index: Int, at: Double)?
     var nextPrepared = false
-    /// A seek in flight: ticks keep showing the target until the core gets there, so the knob never jumps back.
-    var seekHold: (target: Double, until: CFTimeInterval)?
+    /// A seek in flight: ticks keep showing the target until the core settles there, so the knob never snaps back to 0.
+    var seekHold: (target: Double, until: CFTimeInterval, hardUntil: CFTimeInterval)?
     /// Serialized seek loop so rapid scrubber taps coalesce cleanly instead of firing overlapping core seeks.
     var seekTask: Task<Void, Never>?
     var seekTaskID: UUID?
@@ -250,9 +275,12 @@ final class PlaybackCoordinator: NSObject, @preconcurrency AVPictureInPictureCon
     /// a jump (seek, stall, new episode) re-anchors immediately, small drift is pulled in gently.
     var playhead: Double {
         let raw = engine.currentTime, now = CACurrentMediaTime()
-        if let hold = seekHold, now <= hold.until, abs(raw - hold.target) >= 1.2 {
-            clockAnchor = (hold.target, now, raw)
-            return hold.target
+        if let hold = seekHold {
+            let inFlight = seekTask != nil || pendingSeekTarget != nil || engine.isSeeking || engine.isWaiting
+            if now <= hold.hardUntil && (inFlight || (now <= hold.until && abs(raw - hold.target) >= 1.5)) {
+                clockAnchor = (hold.target, now, raw)
+                return hold.target
+            }
         }
         let stalled = paused || waitingForMedia || !hasFirstFrame || readyIndex == nil || engine.isWaiting || engine.isPaused
         let rate = stalled ? 0 : effectiveRate

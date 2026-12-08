@@ -83,7 +83,8 @@ extension PlaybackCoordinator {
     /// ±10 s buttons / double tap.
     func seek(by seconds: Double) {
         guard duration > 0 else { return }
-        let t = max(0, min(duration - 0.5, engine.currentTime + seconds))
+        let base = seekHold?.target ?? engine.currentTime
+        let t = max(0, min(duration - 0.5, base + seconds))
         seek(fraction: t / duration)
     }
 
@@ -114,10 +115,11 @@ extension PlaybackCoordinator {
     func seek(fraction: Double) {
         guard duration > 0, !isLive else { return }
         startTimer()
+        let now = CACurrentMediaTime()
         let target = max(0, min(duration, duration * fraction))
         clock.update { $0.time = target }
-        seekHold = (target, CACurrentMediaTime() + 2.5)
-        clockAnchor = (target, CACurrentMediaTime(), engine.currentTime)
+        seekHold = (target, now + 3.0, now + 10.0)
+        clockAnchor = (target, now, engine.currentTime)
         enqueueSeek(to: target)
         updatePrefetch(at: target, force: true)
     }
@@ -198,16 +200,23 @@ extension PlaybackCoordinator {
         guard t.isFinite else { return }
         let d = engine.duration
         let buffered = engine.bufferedUntil
+        let waiting = engine.isWaiting
+        let inFlightSeek = seekTask != nil || pendingSeekTarget != nil || engine.isSeeking
         var shown = t
         if let hold = seekHold {
-            if abs(t - hold.target) < 1.2 || CACurrentMediaTime() > hold.until { seekHold = nil } else { shown = hold.target }
+            let now = CACurrentMediaTime()
+            let settled = !inFlightSeek && !waiting && (abs(t - hold.target) < 1.5 || now > hold.until)
+            if settled || now > hold.hardUntil {
+                seekHold = nil
+            } else {
+                shown = hold.target
+            }
         }
         clock.update { s in
             s.time = shown
             s.loadedUntil = buffered
             if d.isFinite, d > 0, !isLive, abs(d - s.duration) > 0.01 { s.duration = d }
         }
-        let waiting = engine.isWaiting
         let stopped = engine.isPaused && !waiting
         if stopped != transportPaused { transportPaused = stopped }
         if waiting != waitingForMedia { waitingForMedia = waiting }
@@ -227,6 +236,38 @@ extension PlaybackCoordinator {
             hasFirstFrame = true
             watchdog?.cancel()
             if let i = readyIndex { attempts[i]?.engines = [] }
+        }
+        // Mid-playback black-screen watchdog (#87): if audio/clock keeps advancing while the inline video surface
+        // lost its compositor or video track, rebuild the surface in-place first, then failover at the same timestamp.
+        if hasFirstFrame, !stopped, !waiting, !pipActive, !backgrounded, !restoringPiP, openedContainer != .audio, t > 0.5,
+           !engine.isVideoSurfaceHealthy {
+            blackScreenSeconds += 0.25
+            if !surfaceRecoveryAttempted, blackScreenSeconds >= 1.5 {
+                surfaceRecoveryAttempted = true
+                engine.recoverVideoSurface()
+            } else if blackScreenSeconds >= 3.5, let i = readyIndex, let src = openedSource {
+                blackScreenSeconds = 0
+                surfaceRecoveryAttempted = false
+                if !isLive { carryPosition = (i, t) }
+                if canTryOtherEngine(i, src, openedContainer) {
+                    playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
+                } else {
+                    var a = attempts[i] ?? Attempts()
+                    a.failures += 1
+                    attempts[i] = a
+                    if a.failures <= Self.maxFailures {
+                        save(force: true)
+                        engine.stop()
+                        activate(i)
+                    } else {
+                        playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
+                    }
+                }
+                return
+            }
+        } else if blackScreenSeconds > 0 || surfaceRecoveryAttempted {
+            blackScreenSeconds = 0
+            surfaceRecoveryAttempted = false
         }
         // a minute without trouble earns a fresh failure budget
         if hasFirstFrame, !stopped, !waiting { steady += 0.25 }

@@ -1165,7 +1165,7 @@ object MusicProviderHub {
             }
         }
 
-        // 2. Cross-plugin automatic fallback (logged-in music plugins first)
+        // 2. Cross-plugin automatic fallback (logged-in idj1 music plugins first, then MusicFree plugins)
         val ia = app.iduanju.IdjApp.instance
         val orderedPlugins = ia.plugins.musicPlugins("search")
             .filter { it.id != track.pluginId }
@@ -1174,7 +1174,29 @@ object MusicProviderHub {
             val prov = PluginMusic(rec.id)
             val hits = runCatching { prov.search("${track.title} ${track.primaryArtistName}", 6) }.getOrDefault(emptyList())
             val match = bestMatch(track, hits) ?: continue
+            if (preferLX && lxSources.isNotEmpty()) {
+                LXMusicRuntime.resolveAudio(match, preferredQuality, lxSources)?.let { return@withContext it }
+            }
             val res = runCatching { prov.play(match, preferredQuality) }.getOrNull()
+            if (res != null && res.entitlement == MusicEntitlement.FULL) {
+                return@withContext res
+            }
+            if (!preferLX && lxSources.isNotEmpty()) {
+                LXMusicRuntime.resolveAudio(match, preferredQuality, lxSources)?.let { return@withContext it }
+            }
+            if (res != null && primary == null) {
+                return@withContext res
+            }
+        }
+
+        // 3. Cross-MusicFree automatic fallback
+        val mfPlugins = ia.musicFreeStore.enabledPlugins("search")
+            .filter { it.pluginID != track.pluginId }
+        for (mf in mfPlugins) {
+            val hits = runCatching { MusicFreeRuntime.search(mf, "${track.title} ${track.primaryArtistName}", 1, 6) }
+                .getOrDefault(emptyList())
+            val match = bestMatch(track, hits) ?: continue
+            val res = runCatching { MusicFreeRuntime.resolveAudio(mf, match, preferredQuality) }.getOrNull()
             if (res != null && (res.entitlement == MusicEntitlement.FULL || primary == null)) {
                 return@withContext res
             }
@@ -1187,14 +1209,63 @@ object MusicProviderHub {
         track: MusicTrack,
         excludingUrl: String,
         cookies: Map<MusicSourceKind, String>,
+        requireFull: Boolean = false,
     ): ResolvedAudio? = withContext(Dispatchers.IO) {
-        for (rec in app.iduanju.IdjApp.instance.plugins.musicPlugins("search")) {
+        val ia = app.iduanju.IdjApp.instance
+        val prefQ = ia.musicStore.settings.preferredQuality
+        val (lxSources, _) = runCatching { ia.lxMusicStore.snapshotForResolver() }
+            .getOrDefault(emptyList<LXMusicSourceConfig>() to false)
+
+        // 1. Personal NAS match
+        bestMatch(track, ia.musicStore.nasTracks)?.let { m ->
+            val u = m.streamURL
+            if (!u.isNullOrBlank() && u != excludingUrl) {
+                return@withContext ResolvedAudio(
+                    url = u,
+                    headers = emptyMap(),
+                    actualSource = m.source,
+                    qualityLabel = "NAS 原声 · ${m.qualityLabel}",
+                    entitlement = MusicEntitlement.FULL,
+                    isCached = false,
+                )
+            }
+        }
+
+        // 2. Remaining enabled LX Music custom sources (skipping the failed/preview URL)
+        if (lxSources.isNotEmpty()) {
+            LXMusicRuntime.resolveAudio(track, prefQ, lxSources, excludingUrl = excludingUrl)?.let { res ->
+                if (!requireFull || res.entitlement == MusicEntitlement.FULL) return@withContext res
+            }
+        }
+
+        // 3. Enabled idj1 music plugins (logged-in first)
+        val orderedPlugins = ia.plugins.musicPlugins("search")
+            .sortedBy { if (ia.pluginAccounts.isLoggedIn(it.id)) 0 else 1 }
+        for (rec in orderedPlugins) {
             val prov = PluginMusic(rec.id)
             val cand = if (track.pluginId == rec.id) track else {
                 bestMatch(track, runCatching { prov.search("${track.title} ${track.primaryArtistName}", 5) }.getOrDefault(emptyList()))
             } ?: continue
-            val res = runCatching { prov.play(cand, MusicAudioQuality.EXHIGH) }.getOrNull()
-            if (res != null && res.url != excludingUrl) return@withContext res
+            val res = runCatching { prov.play(cand, prefQ) }.getOrNull()
+            if (res != null && res.url != excludingUrl && (!requireFull || res.entitlement == MusicEntitlement.FULL)) {
+                return@withContext res
+            }
+            if (cand.id != track.id && lxSources.isNotEmpty()) {
+                LXMusicRuntime.resolveAudio(cand, prefQ, lxSources, excludingUrl = excludingUrl)?.let { lxRes ->
+                    if (!requireFull || lxRes.entitlement == MusicEntitlement.FULL) return@withContext lxRes
+                }
+            }
+        }
+
+        // 4. Enabled MusicFree plugins
+        for (mf in ia.musicFreeStore.enabledPlugins("search")) {
+            val cand = if (track.pluginId == mf.pluginID) track else {
+                bestMatch(track, runCatching { MusicFreeRuntime.search(mf, "${track.title} ${track.primaryArtistName}", 1, 5) }.getOrDefault(emptyList()))
+            } ?: continue
+            val res = runCatching { MusicFreeRuntime.resolveAudio(mf, cand, prefQ) }.getOrNull()
+            if (res != null && res.url != excludingUrl && (!requireFull || res.entitlement == MusicEntitlement.FULL)) {
+                return@withContext res
+            }
         }
         null
     }
@@ -1303,12 +1374,71 @@ object MusicProviderHub {
     @Volatile internal var cachedQimei36: Pair<String, Long>? = null
 
 
-    data class QishuiQRSession(
+    class QishuiQRSession(
         val token: String,
         val imageBase64: String?,
         val qrText: String,
         val initialCookie: String,
-    )
+        val deviceId: String = qishuiDeviceProfile().first,
+        val installId: String = qishuiDeviceProfile().second,
+        val msToken: String = randomQishuiMsToken(),
+        val verifyPortraitId: String = "${java.util.UUID.randomUUID().toString().lowercase(java.util.Locale.ROOT)}.login",
+        val isFrontier: Boolean = false,
+    ) {
+        private val lock = Any()
+        private val cookieJar: LinkedHashMap<String, String> = parseCookiePairs(initialCookie)
+        private var cooldownUntilMs: Long = 0L
+        private var lastResult: QishuiQRPoll? = null
+
+        fun mergeCookies(pairs: Map<String, String>) {
+            if (pairs.isEmpty()) return
+            synchronized(lock) {
+                for ((k, v) in pairs) {
+                    if (k.isNotBlank() && v.isNotBlank()) cookieJar[k] = v
+                }
+            }
+        }
+
+        fun mergeSetCookies(headers: List<String>) {
+            if (headers.isEmpty()) return
+            val skipAttrs = setOf("path", "domain", "expires", "max-age", "samesite", "secure", "httponly")
+            synchronized(lock) {
+                for (sc in headers) {
+                    val p = sc.substringBefore(';').trim()
+                    val idx = p.indexOf('=')
+                    if (idx > 0) {
+                        val k = p.substring(0, idx).trim()
+                        val v = p.substring(idx + 1).trim()
+                        if (k.isNotEmpty() && v.isNotEmpty() && k.lowercase(java.util.Locale.ROOT) !in skipAttrs) {
+                            cookieJar[k] = v
+                        }
+                    }
+                }
+            }
+        }
+
+        fun snapshotCookies(): LinkedHashMap<String, String> = synchronized(lock) { LinkedHashMap(cookieJar) }
+
+        fun currentCookieHeader(): String = synchronized(lock) {
+            cookieJar.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        }
+
+        fun csrfToken(): String? = synchronized(lock) { cookieJar["passport_csrf_token"] }
+
+        fun activeCooldownResult(nowMs: Long = System.currentTimeMillis()): QishuiQRPoll? = synchronized(lock) {
+            if (nowMs < cooldownUntilMs) lastResult ?: QishuiQRPoll.Waiting else null
+        }
+
+        fun markCooldown(durationMs: Long, fallback: QishuiQRPoll = QishuiQRPoll.Waiting, nowMs: Long = System.currentTimeMillis()): QishuiQRPoll = synchronized(lock) {
+            cooldownUntilMs = nowMs + durationMs
+            if (lastResult == null) lastResult = fallback
+            lastResult ?: fallback
+        }
+
+        fun recordResult(result: QishuiQRPoll) {
+            synchronized(lock) { lastResult = result }
+        }
+    }
 
     sealed class QishuiQRPoll {
         data object Waiting : QishuiQRPoll()
@@ -1316,7 +1446,19 @@ object MusicProviderHub {
         data object Expired : QishuiQRPoll()
         data object Refused : QishuiQRPoll()
         data class Authorized(val cookie: String, val nickname: String?, val avatarURL: String?) : QishuiQRPoll()
+        data class NeedWebFallback(val message: String) : QishuiQRPoll()
         data class Failed(val message: String) : QishuiQRPoll()
+    }
+
+    sealed class QishuiQRParsedEvent {
+        data object Waiting : QishuiQRParsedEvent()
+        data object Scanned : QishuiQRParsedEvent()
+        data object Expired : QishuiQRParsedEvent()
+        data object Refused : QishuiQRParsedEvent()
+        data object RateLimited : QishuiQRParsedEvent()
+        data class SecondVerifyRequired(val description: String) : QishuiQRParsedEvent()
+        data class Confirmed(val extraCookies: Map<String, String>, val redirectUrl: String) : QishuiQRParsedEvent()
+        data class Failed(val message: String) : QishuiQRParsedEvent()
     }
 
     @Volatile internal var cachedQishuiDiscoverTracks: List<MusicTrack> = emptyList()
