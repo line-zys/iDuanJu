@@ -233,7 +233,7 @@ internal fun BottomConsole(
                 if (session.channelList) {
                     ReplayControls(session, ui, dims, enabled)
                 } else {
-                    PortraitDock(session, ui, enabled, canToggleOrientation, onOrientation)
+                    PortraitDock(session, ui, enabled, canToggleOrientation, onOrientation, landscape = dims.landscape)
                 }
             }
         }
@@ -252,7 +252,7 @@ internal fun portraitEpisodePillText(queued: Boolean, epIndex: Int, episodeEp: I
 
 /** Airy 44 dp portrait dock: Play/Pause + Episode pill on left; Speed pill + Danmaku + Fullscreen on right. */
 @Composable
-private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean, canToggleOrientation: Boolean, onOrientation: () -> Unit) {
+private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean, canToggleOrientation: Boolean, onOrientation: () -> Unit, landscape: Boolean = false) {
     val activeSpeed = if (session.holdLocked) session.holdSpeed else session.speed
     val speedActive = ui.panel == PlayerPanel.Speed || activeSpeed != 1f
     val dm = session.danmakuCapable
@@ -271,6 +271,7 @@ private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean,
         danmakuOn = ui.danmaku,
         enabled = enabled,
         canToggleOrientation = canToggleOrientation,
+        landscape = landscape,
         onTogglePlay = {
             session.togglePlay()
             ui.showChrome = true
@@ -299,6 +300,7 @@ internal fun PortraitDockRow(
     danmakuOn: Boolean,
     enabled: Boolean,
     canToggleOrientation: Boolean,
+    landscape: Boolean = false,
     onTogglePlay: () -> Unit,
     onEpisodes: () -> Unit,
     onSpeed: () -> Unit,
@@ -361,19 +363,23 @@ internal fun PortraitDockRow(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        CircleBtn(
-            icon = Icons.Filled.Subtitles,
-            label = if (danmakuOn) "关闭弹幕" else "开启弹幕",
-            enabled = enabled && danmakuCapable,
-            size = 38.dp,
-            iconSize = 19.dp,
-            tint = if (danmakuCapable && danmakuOn) pc.accent else Color.White,
-            onClick = onDanmaku,
-        )
+        // 弹幕不可用（直播 / 无弹幕源）时整颗按钮隐藏，别占掉右侧最后一个位置把全屏按钮挤掉
+        if (danmakuCapable) {
+            CircleBtn(
+                icon = Icons.Filled.Subtitles,
+                label = if (danmakuOn) "关闭弹幕" else "开启弹幕",
+                enabled = enabled,
+                size = 38.dp,
+                iconSize = 19.dp,
+                tint = if (danmakuOn) pc.accent else Color.White,
+                onClick = onDanmaku,
+            )
+        }
         if (canToggleOrientation) {
             CircleBtn(
-                icon = Icons.Filled.Fullscreen,
-                label = "横屏全屏",
+                // 横屏时给出「退出全屏」，否则用户无法从全屏回到竖屏
+                icon = if (landscape) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                label = if (landscape) "退出全屏" else "横屏全屏",
                 enabled = enabled,
                 size = 38.dp,
                 iconSize = 21.dp,

@@ -16,6 +16,10 @@ class PlayerChromeTest {
         assertTrue(canTogglePlayerOrientation(tablet = true, landscape = false, manualLandscape = null))
         assertTrue(canTogglePlayerOrientation(tablet = true, landscape = true, manualLandscape = true))
         assertFalse(canTogglePlayerOrientation(tablet = true, landscape = true, manualLandscape = null))
+        // 手机横屏必须保留「退出全屏」入口（回归：上游 #77 后全屏里点不到退出）
+        assertTrue(canTogglePlayerOrientation(tablet = false, landscape = true, manualLandscape = false))
+        assertTrue(canTogglePlayerOrientation(tablet = false, landscape = true, manualLandscape = null))
+        assertTrue(canTogglePlayerOrientation(tablet = false, landscape = false, manualLandscape = true))
     }
 
     @Test

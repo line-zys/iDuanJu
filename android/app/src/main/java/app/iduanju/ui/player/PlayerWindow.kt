@@ -80,6 +80,7 @@ internal fun setLandscape(activity: Activity?, ui: PlayerUi, on: Boolean, lockPo
     ui.manualLandscape = if (!on && lockPortraitAutoRotate) null else on
     ui.manualLandscapeChangedAtMs = android.os.SystemClock.elapsedRealtime()
     requestOrientation(activity, ui.locked, ui.manualLandscape, lockPortraitAutoRotate)
+    android.util.Log.i("IDJ", "setLandscape on=$on manual=${ui.manualLandscape} locked=${ui.locked}")
 }
 
 /**
@@ -150,8 +151,7 @@ internal fun PlayerWindowEffects(
     LaunchedEffect(ui.locked, ui.manualLandscape, lockPortraitAutoRotate, activity) {
         requestOrientation(activity, ui.locked, ui.manualLandscape, lockPortraitAutoRotate)
     }
-    // Only run the hardware orientation sensor for landscape-capable playback while waiting for the device to align
-    // with a manual toggle. For portrait media, keep manual landscape stable until the user exits fullscreen.
+    // 手动锁方向时，等设备转到目标方向后交还传感器；竖屏素材保持手动锁，防止一转就被拉回竖屏。
     val watchSensor = ui.manualLandscape != null && !ui.locked && !lockPortraitAutoRotate
     val lockPortraitLatest by rememberUpdatedState(lockPortraitAutoRotate)
     DisposableEffect(activity, watchSensor) {
@@ -204,7 +204,9 @@ internal fun PlayerWindowEffects(
             }
         }
     }
-    BackHandler(enabled = !ui.locked && landscape && ui.manualLandscape == true) { setLandscape(activity, ui, false, lockPortraitAutoRotate) }
+    // 发声了手动横屏，或系统旋转/传感器进入横屏，返回键都能退回竖屏（原来只在 manualLandscape == true 时生效，
+    // 传感器旋转进全屏后返回键直接退出播放器，看起来就像「全屏里转不回去」）。
+    BackHandler(enabled = !ui.locked && landscape) { setLandscape(activity, ui, false, lockPortraitAutoRotate) }
     BackHandler(enabled = ui.panel != null) { ui.panel = null }
     BackHandler(enabled = ui.channelDrawer) { ui.channelDrawer = false }
     val hideBars = landscape || (!ui.showChrome && ui.panel == null)

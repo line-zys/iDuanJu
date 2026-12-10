@@ -60,9 +60,13 @@ internal class PlayerDimens(val metrics: LayoutMetrics) {
     val side: Dp get() = if (tablet) 48.dp else 44.dp
 }
 
-/** A tablet already in sensor landscape has nothing to exit; phones and portrait layouts always expose the toggle. */
+/**
+ * 全屏（横屏）按钮是否出现：手机上始终可见（横屏时变「退出全屏」）；
+ * 平板上只有手动横屏（manualLandscape == true）时才提供退出，sensor 横屏时不显示。
+ * 注意不能只在竖屏显示——横屏里点不到就没有「退出全屏」入口了。
+ */
 internal fun canTogglePlayerOrientation(tablet: Boolean, landscape: Boolean, manualLandscape: Boolean?): Boolean =
-    !(tablet && landscape && manualLandscape != true)
+    !tablet || manualLandscape == true || !landscape
 
 /** Base colour of every glass surface over video. */
 internal val PlayerGlass = Color(0xFF15171C)
