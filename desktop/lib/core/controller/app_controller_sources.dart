@@ -722,9 +722,26 @@ extension AppControllerSourcesExt on AppController {
   }
 
   Future<void> quitApp() async {
+    if (_quitting) return;
+    _quitting = true;
+    try {
+      await persistMiniWindowBounds();
+    } catch (_) {}
     try {
       await videoPlayer.stop();
       await musicPlayer.stop();
+    } catch (_) {}
+    // Always remove the system tray icon before exiting so Windows (Shell_NotifyIcon NIM_DELETE)
+    // and macOS (NSStatusBar) never leave a ghost icon until hovered (#112 / #118).
+    try {
+      await trayManager.destroy();
+    } catch (_) {}
+    if (Platform.isWindows || Platform.isMacOS) {
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+    }
+    try {
+      await windowManager.setPreventClose(false);
+      await windowManager.destroy();
     } catch (_) {}
     exit(0);
   }
@@ -1096,6 +1113,16 @@ extension AppControllerSourcesExt on AppController {
         Map<String, dynamic>.from(data['settings'] as Map),
       );
     }
+    if (data['proxyStatus'] is Map) {
+      final ps = Map<String, dynamic>.from(data['proxyStatus'] as Map);
+      final sys = ps['systemProxy']?.toString().trim();
+      detectedSystemProxy = (sys != null && sys.isNotEmpty) ? sys : null;
+    }
+    IdjDesktopHttpOverrides.configure(
+      mode: settings.proxyMode,
+      manualUrl: settings.proxyUrl,
+      detectedSystemUrl: detectedSystemProxy,
+    );
     if (novelPluginId == null ||
         !novelPlugins.any((p) => p.id == novelPluginId)) {
       novelPluginId = novelPlugins.isEmpty ? null : novelPlugins.first.id;
@@ -1108,6 +1135,7 @@ extension AppControllerSourcesExt on AppController {
 
   Future<void> checkForUpdate({required bool manual}) async {
     if (core == null || checkingUpdate) return;
+    if (!Platform.isWindows) return;
     if (!manual && !settings.autoCheckUpdate) return;
     checkingUpdate = true;
     notifyListeners();
@@ -1127,8 +1155,8 @@ extension AppControllerSourcesExt on AppController {
       }
     } catch (e) {
       if (manual && !_disposed) {
-        final hint = settings.updateMirrorPrefix.isEmpty
-            ? '（国内网络可在下方配置更新加速镜像）'
+        final hint = (settings.updateMirrorPrefix.isEmpty && settings.proxyMode != 'manual')
+            ? '（可在下方配置网络代理或更新加速镜像）'
             : '';
         showToast('检查更新失败：$e$hint');
       }
@@ -1138,6 +1166,84 @@ extension AppControllerSourcesExt on AppController {
         notifyListeners();
       }
     }
+  }
+
+  Future<void> openReleaseListModal() async {
+    showReleaseListModal = true;
+    notifyListeners();
+    await loadReleaseList();
+  }
+
+  void closeReleaseListModal() {
+    if (!showReleaseListModal) return;
+    showReleaseListModal = false;
+    notifyListeners();
+  }
+
+  Future<void> loadReleaseList() async {
+    if (core == null || loadingReleaseList) return;
+    loadingReleaseList = true;
+    releaseListError = null;
+    notifyListeners();
+    try {
+      final res = await core!.invoke('app.list_releases', {}) as Map<String, dynamic>;
+      if (_disposed) return;
+      isInstalledWindows = res['isInstalledWindows'] == true;
+      final raw = res['releases'];
+      if (raw is List) {
+        releaseList = raw
+            .whereType<Map>()
+            .map((e) => AppReleaseInfo.fromJson(Map<String, dynamic>.from(e)))
+            .toList();
+      } else {
+        releaseList = const [];
+      }
+    } catch (e) {
+      if (!_disposed) {
+        releaseListError = e.toString().replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+      }
+    } finally {
+      if (!_disposed) {
+        loadingReleaseList = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> installOrDownloadRelease(AppReleaseInfo release) async {
+    if (Platform.isWindows && release.isInstaller && core != null) {
+      if (installingReleaseTag != null) return;
+      installingReleaseTag = release.tag;
+      notifyListeners();
+      try {
+        showToast('正在下载 v${release.version} 安装包并校验 SHA-256…');
+        await core!.invoke('app.install_windows_release', {
+          'assetUrl': release.assetUrl,
+          'assetName': release.assetName,
+          if (release.sha256 != null && release.sha256!.isNotEmpty)
+            'sha256': release.sha256,
+        });
+        if (_disposed) return;
+        showToast('安装程序已启动，即将自动覆盖安装并重启…');
+        availableUpdate = null;
+        showReleaseListModal = false;
+        notifyListeners();
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        exit(0);
+      } catch (e) {
+        if (!_disposed) {
+          final msg = e.toString().replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+          showToast('下载或启动安装程序失败：$msg');
+        }
+      } finally {
+        if (!_disposed) {
+          installingReleaseTag = null;
+          notifyListeners();
+        }
+      }
+      return;
+    }
+    await openExternalUrl(release.downloadUrl);
   }
 
   void dismissAvailableUpdate() {
@@ -1177,6 +1283,87 @@ extension AppControllerSourcesExt on AppController {
       return null;
     } catch (e) {
       return e.toString().replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+    }
+  }
+
+  Future<String?> setNetworkProxy({
+    required String mode,
+    required String url,
+  }) async {
+    if (core == null) return '核心尚未就绪';
+    try {
+      final res = await core!.invoke('app.set_proxy', {
+        'mode': mode,
+        'url': url,
+      }) as Map<String, dynamic>;
+      if (_disposed) return null;
+      if (res['settings'] is Map) {
+        settings = AppSettings.fromJson(
+          Map<String, dynamic>.from(res['settings'] as Map),
+        );
+      }
+      if (res['status'] is Map) {
+        final st = Map<String, dynamic>.from(res['status'] as Map);
+        final sys = st['systemProxy']?.toString().trim();
+        detectedSystemProxy = (sys != null && sys.isNotEmpty) ? sys : null;
+      }
+      IdjDesktopHttpOverrides.configure(
+        mode: settings.proxyMode,
+        manualUrl: settings.proxyUrl,
+        detectedSystemUrl: detectedSystemProxy,
+      );
+      lastProxyTestOk = null;
+      lastProxyTestMessage = null;
+      notifyListeners();
+      final label = switch (settings.proxyMode) {
+        'manual' => '已启用手动代理：${settings.proxyUrl}',
+        'direct' => '已切换为强制直连（禁用代理）',
+        _ => detectedSystemProxy != null
+            ? '已跟随系统代理（$detectedSystemProxy）'
+            : '已切换为跟随系统代理',
+      };
+      showToast(label);
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+    }
+  }
+
+  Future<void> testNetworkProxy({
+    required String mode,
+    required String url,
+  }) async {
+    if (core == null || testingProxy) return;
+    testingProxy = true;
+    lastProxyTestOk = null;
+    lastProxyTestMessage = null;
+    notifyListeners();
+    try {
+      final res = await core!.invoke('app.test_proxy', {
+        'mode': mode,
+        'url': url,
+      }) as Map<String, dynamic>;
+      if (_disposed) return;
+      final ms = (res['elapsedMs'] as num?)?.toInt() ?? 0;
+      final status = (res['status'] as num?)?.toInt() ?? 200;
+      final sys = res['systemProxy']?.toString().trim();
+      if (sys != null && sys.isNotEmpty) {
+        detectedSystemProxy = sys;
+      }
+      lastProxyTestOk = true;
+      lastProxyTestMessage = '代理连通正常 · ${ms}ms（HTTP $status）';
+      showToast(lastProxyTestMessage!);
+    } catch (e) {
+      if (_disposed) return;
+      final clean = e.toString().replaceFirst(RegExp(r'^\[[^\]]+\]\s*'), '');
+      lastProxyTestOk = false;
+      lastProxyTestMessage = clean;
+      showToast(clean);
+    } finally {
+      if (!_disposed) {
+        testingProxy = false;
+        notifyListeners();
+      }
     }
   }
 

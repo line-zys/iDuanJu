@@ -316,6 +316,26 @@ class MediaItem {
   String get sid => '$pluginId:$id';
   bool get isLandscape => orientation == 'landscape';
 
+  MediaItem withCover(String newCover) => MediaItem(
+        id: id,
+        pluginId: pluginId,
+        title: title,
+        cover: newCover,
+        remarks: remarks,
+        subtitle: subtitle,
+        score: score,
+        year: year,
+        rank: rank,
+        playCount: playCount,
+        episodeCount: episodeCount,
+        isNew: isNew,
+        orientation: orientation,
+        tags: tags,
+        actors: actors,
+        badges: badges,
+        kind: kind,
+      );
+
   String get formattedPlayCount =>
       (playCount != null && playCount!.isNotEmpty) ? formatCnCount(playCount!, suffix: '热度') : '';
 
@@ -1297,6 +1317,14 @@ class AppSettings {
   final String updateMirrorPrefix;
   final String ignoredUpdateTag;
   final int lastUpdateCheckMs;
+  final String proxyMode; // 'system' | 'manual' | 'direct'
+  final String proxyUrl;
+  final String dramaAspectMode; // '' 跟随片源 | 'vertical' 9:16 | 'landscape' 16:9
+  final int miniWindowWidth;
+  final int miniWindowHeight;
+  final int miniWindowX;
+  final int miniWindowY;
+  final bool allowInsecurePluginUrls;
   final Map<String, dynamic>? webdav;
 
   const AppSettings({
@@ -1330,6 +1358,14 @@ class AppSettings {
     this.updateMirrorPrefix = '',
     this.ignoredUpdateTag = '',
     this.lastUpdateCheckMs = 0,
+    this.proxyMode = 'system',
+    this.proxyUrl = '',
+    this.dramaAspectMode = '',
+    this.miniWindowWidth = 0,
+    this.miniWindowHeight = 0,
+    this.miniWindowX = 0,
+    this.miniWindowY = 0,
+    this.allowInsecurePluginUrls = false,
     this.webdav,
   });
 
@@ -1364,6 +1400,14 @@ class AppSettings {
     String? updateMirrorPrefix,
     String? ignoredUpdateTag,
     int? lastUpdateCheckMs,
+    String? proxyMode,
+    String? proxyUrl,
+    String? dramaAspectMode,
+    int? miniWindowWidth,
+    int? miniWindowHeight,
+    int? miniWindowX,
+    int? miniWindowY,
+    bool? allowInsecurePluginUrls,
     Map<String, dynamic>? webdav,
   }) =>
       AppSettings(
@@ -1397,6 +1441,14 @@ class AppSettings {
         updateMirrorPrefix: updateMirrorPrefix ?? this.updateMirrorPrefix,
         ignoredUpdateTag: ignoredUpdateTag ?? this.ignoredUpdateTag,
         lastUpdateCheckMs: lastUpdateCheckMs ?? this.lastUpdateCheckMs,
+        proxyMode: proxyMode ?? this.proxyMode,
+        proxyUrl: proxyUrl ?? this.proxyUrl,
+        dramaAspectMode: dramaAspectMode ?? this.dramaAspectMode,
+        miniWindowWidth: miniWindowWidth ?? this.miniWindowWidth,
+        miniWindowHeight: miniWindowHeight ?? this.miniWindowHeight,
+        miniWindowX: miniWindowX ?? this.miniWindowX,
+        miniWindowY: miniWindowY ?? this.miniWindowY,
+        allowInsecurePluginUrls: allowInsecurePluginUrls ?? this.allowInsecurePluginUrls,
         webdav: webdav ?? this.webdav,
       );
 
@@ -1431,6 +1483,14 @@ class AppSettings {
         'updateMirrorPrefix': updateMirrorPrefix,
         'ignoredUpdateTag': ignoredUpdateTag,
         'lastUpdateCheckMs': lastUpdateCheckMs,
+        'proxyMode': proxyMode,
+        'proxyUrl': proxyUrl,
+        'dramaAspectMode': dramaAspectMode,
+        'miniWindowWidth': miniWindowWidth,
+        'miniWindowHeight': miniWindowHeight,
+        'miniWindowX': miniWindowX,
+        'miniWindowY': miniWindowY,
+        'allowInsecurePluginUrls': allowInsecurePluginUrls,
         'webdav': webdav,
       };
 
@@ -1483,6 +1543,20 @@ class AppSettings {
         updateMirrorPrefix: (j['updateMirrorPrefix'] ?? '').toString(),
         ignoredUpdateTag: (j['ignoredUpdateTag'] ?? '').toString(),
         lastUpdateCheckMs: (j['lastUpdateCheckMs'] as num?)?.toInt() ?? 0,
+        proxyMode: () {
+          final m = (j['proxyMode'] ?? 'system').toString().trim().toLowerCase();
+          return (m == 'manual' || m == 'direct') ? m : 'system';
+        }(),
+        proxyUrl: (j['proxyUrl'] ?? '').toString().trim(),
+        dramaAspectMode: () {
+          final m = (j['dramaAspectMode'] ?? '').toString().trim().toLowerCase();
+          return (m == 'vertical' || m == 'landscape') ? m : '';
+        }(),
+        miniWindowWidth: (j['miniWindowWidth'] as num?)?.toInt() ?? 0,
+        miniWindowHeight: (j['miniWindowHeight'] as num?)?.toInt() ?? 0,
+        miniWindowX: (j['miniWindowX'] as num?)?.toInt() ?? 0,
+        miniWindowY: (j['miniWindowY'] as num?)?.toInt() ?? 0,
+        allowInsecurePluginUrls: j['allowInsecurePluginUrls'] == true,
         webdav: j['webdav'] is Map ? Map<String, dynamic>.from(j['webdav'] as Map) : null,
       );
 }
@@ -1498,6 +1572,8 @@ class AppReleaseInfo {
   final int assetSize;
   final String? sha256;
   final String htmlUrl;
+  final String publishedAt;
+  final bool isInstaller;
 
   const AppReleaseInfo({
     required this.tag,
@@ -1510,6 +1586,8 @@ class AppReleaseInfo {
     required this.assetSize,
     this.sha256,
     required this.htmlUrl,
+    this.publishedAt = '',
+    this.isInstaller = false,
   });
 
   factory AppReleaseInfo.fromJson(Map<String, dynamic> j) => AppReleaseInfo(
@@ -1523,6 +1601,9 @@ class AppReleaseInfo {
         assetSize: (j['assetSize'] as num?)?.toInt() ?? 0,
         sha256: j['sha256']?.toString(),
         htmlUrl: (j['htmlUrl'] ?? '').toString(),
+        publishedAt: (j['publishedAt'] ?? '').toString(),
+        isInstaller: j['isInstaller'] == true ||
+            (j['assetName'] ?? '').toString().toLowerCase().endsWith('.exe'),
       );
 }
 
