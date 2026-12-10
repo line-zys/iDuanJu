@@ -52,7 +52,9 @@ extension AppControllerPlaybackExt on AppController {
           }) as Map<String, dynamic>;
         }
       }
-      inspectingDetail = MediaDetail.fromJson(detailJson);
+      final detail = MediaDetail.fromJson(detailJson);
+      inspectingDetail = detail;
+      _backfillCoverBySid(item.pluginId, item.id, detail.cover);
     } catch (e) {
       detailError = e.toString();
     } finally {
@@ -156,6 +158,14 @@ extension AppControllerPlaybackExt on AppController {
     }
   }
 
+  /// Saved user preference wins over the source's default layout so choosing 16:9 影院
+  /// is remembered across opens instead of snapping back to 9:16 for shortdramas.
+  bool _preferredVerticalDrama(bool contentDefault) => switch (settings.dramaAspectMode) {
+        'vertical' => true,
+        'landscape' => false,
+        _ => contentDefault,
+      };
+
   Future<void> playFromDetail(
     MediaDetail detail, {
     int lineIndex = 0,
@@ -168,10 +178,11 @@ extension AppControllerPlaybackExt on AppController {
     musicNowPlayingOpen = false;
     final isNewDrama = activeDetail?.sid != detail.sid;
     await _resetVideoStageForNewPlayback(clearPlayCache: isNewDrama);
+    _backfillCoverBySid(detail.pluginId, detail.id, detail.cover);
     final isShort = plugins.any(
       (p) => p.id == detail.pluginId && p.type == 'shortdrama',
     );
-    verticalDramaMode = isShort;
+    verticalDramaMode = _preferredVerticalDrama(isShort);
     activeLiveChannelTitle = null;
     activeDetail = detail;
     inspectingDetail = null;
@@ -213,7 +224,7 @@ extension AppControllerPlaybackExt on AppController {
     final isShort =
         item.kind == 'shortdrama' ||
         plugins.any((p) => p.id == item.pluginId && p.type == 'shortdrama');
-    verticalDramaMode = isShort;
+    verticalDramaMode = _preferredVerticalDrama(isShort);
     activeLiveChannelTitle = null;
     inspectingDetail = null;
     inspectingActor = null;
@@ -241,6 +252,7 @@ extension AppControllerPlaybackExt on AppController {
       }) as Map<String, dynamic>;
       if (_disposed || gen != _playGen) return;
       activeDetail = MediaDetail.fromJson(detailJson);
+      _backfillCoverBySid(item.pluginId, item.id, activeDetail!.cover);
       activeLineIndex = 0;
       final prev = history.where((h) => h.sid == activeDetail!.sid).firstOrNull;
       activeEpisodeIndex = prev?.epIndex ?? 0;
@@ -332,6 +344,7 @@ extension AppControllerPlaybackExt on AppController {
     }
 
     final ep = line.episodes[epIdx];
+    final resumeMs = _resumePositionMs(detail.sid, epIdx);
     try {
       final PlayResult playRes;
       if (cacheValid) {
@@ -379,7 +392,7 @@ extension AppControllerPlaybackExt on AppController {
             'episodeCount': line.episodes.length,
             'episodeNames': line.episodes.map((e) => e.name).toList(),
             'isFavorited': isFavorited(detail.sid),
-            'positionMs': 0,
+            'positionMs': resumeMs,
             'rate': playbackSpeed,
             'isVertical': verticalDramaMode,
           });
@@ -392,6 +405,13 @@ extension AppControllerPlaybackExt on AppController {
           );
           if (_disposed || gen != _playGen) return;
           await videoPlayer.setRate(playbackSpeed);
+          if (resumeMs > 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 220));
+            if (_disposed || gen != _playGen) return;
+            try {
+              await videoPlayer.seek(Duration(milliseconds: resumeMs));
+            } catch (_) {}
+          }
           _openingVideo = false;
           _flushPendingOpenError(gen);
           _checkMarkFirstFrameReady();
@@ -399,7 +419,7 @@ extension AppControllerPlaybackExt on AppController {
           // Start warming upcoming episodes in parallel once current stream is opened
           _schedulePrebufferNextEpisodes(gen);
         }
-        await _saveCurrentProgress(Duration.zero);
+        await _saveCurrentProgress(Duration(milliseconds: resumeMs));
       }
     } catch (e) {
       if (_disposed || gen != _playGen) return;
@@ -681,12 +701,29 @@ extension AppControllerPlaybackExt on AppController {
     activeDetail = null;
     activePlayResult = null;
     activeLiveChannelTitle = ch.name;
-    _activeStreamUrl = ch.url;
+    var playUrl = ch.url;
+    final needsLocalProxy = (settings.proxyMode == 'manual' && settings.proxyUrl.isNotEmpty) ||
+        (settings.proxyMode == 'system' && detectedSystemProxy != null);
+    if (needsLocalProxy &&
+        core != null &&
+        (playUrl.startsWith('http://') || playUrl.startsWith('https://')) &&
+        !playUrl.startsWith('http://127.0.0.1:') &&
+        !playUrl.startsWith('http://localhost:')) {
+      try {
+        final wrapped = await core!.invoke('proxy.wrap_stream', {'url': playUrl});
+        if (_disposed || gen != _playGen) return;
+        if (wrapped is Map) {
+          final u = (wrapped['url'] ?? '').toString().trim();
+          if (u.isNotEmpty) playUrl = u;
+        }
+      } catch (_) {}
+    }
+    _activeStreamUrl = playUrl;
     _activeStreamHeaders = const {};
     _interruptMusicForVideo();
     _awaitingOpenResult = true;
     _pendingOpenError = null;
-    await videoPlayer.open(Media(ch.url));
+    await videoPlayer.open(Media(playUrl));
     if (_disposed || gen != _playGen) return;
     await videoPlayer.setRate(1.0);
     _openingVideo = false;
@@ -747,8 +784,27 @@ extension AppControllerPlaybackExt on AppController {
     notifyListeners();
   }
 
+  /// Some sources (e.g. 红果 `category/landpage`) return empty/broken covers in list APIs while the
+  /// detail API has a usable one. Push the detail cover back so the filter/search grids stop showing
+  /// blank posters after the user has opened the drama.
+  void _backfillCoverBySid(String pluginId, String id, String cover) {
+    if (cover.isEmpty) return;
+    final idx = filterItems.indexWhere(
+      (e) => e.pluginId == pluginId && e.id == id,
+    );
+    if (idx < 0 || filterItems[idx].cover == cover) return;
+    final next = List<MediaItem>.from(filterItems);
+    next[idx] = next[idx].withCover(cover);
+    filterItems = next;
+  }
+
   void toggleVerticalDramaMode(bool vertical) {
     verticalDramaMode = vertical;
+    unawaited(
+      updateSettings(
+        settings.copyWith(dramaAspectMode: vertical ? 'vertical' : 'landscape'),
+      ),
+    );
     notifyListeners();
   }
 
@@ -873,13 +929,33 @@ extension AppControllerPlaybackExt on AppController {
           windowFullScreen = false;
         }
         _savedWindowBounds = await windowManager.getBounds();
+        _verticalModeBeforeMini = verticalDramaMode;
         miniDramaWindowMode = true;
         verticalDramaMode = true;
         await windowManager.setAlwaysOnTop(true);
         await windowManager.setMinimumSize(const Size(320, 560));
-        await windowManager.setSize(const Size(360, 640));
+        final savedW = settings.miniWindowWidth >= 320
+            ? settings.miniWindowWidth.toDouble()
+            : 360.0;
+        final savedH = settings.miniWindowHeight >= 560
+            ? settings.miniWindowHeight.toDouble()
+            : 640.0;
+        await windowManager.setSize(Size(savedW, savedH));
+        if (settings.miniWindowWidth > 0 && settings.miniWindowHeight > 0) {
+          await windowManager.setPosition(
+            Offset(settings.miniWindowX.toDouble(), settings.miniWindowY.toDouble()),
+          );
+        }
       } else {
+        // Remember where/size the mini window was so the next 9:16 session reopens identically.
+        unawaited(persistMiniWindowBounds());
         miniDramaWindowMode = false;
+        if (_verticalModeBeforeMini != null) {
+          verticalDramaMode = _verticalModeBeforeMini!;
+          _verticalModeBeforeMini = null;
+        } else {
+          verticalDramaMode = _preferredVerticalDrama(verticalDramaMode);
+        }
         await windowManager.setAlwaysOnTop(false);
         await windowManager.setMinimumSize(const Size(960, 640));
         if (_savedWindowBounds != null) {
@@ -892,6 +968,24 @@ extension AppControllerPlaybackExt on AppController {
     } catch (e) {
       showToast('窗口模式切换失败：$e');
     }
+  }
+
+  /// Leaving mini mode saves its bounds; quitting while still in mini mode has to save them too,
+  /// so callers must run this before the window is destroyed.
+  Future<void> persistMiniWindowBounds() async {
+    if (!miniDramaWindowMode) return;
+    try {
+      final b = await windowManager.getBounds();
+      if (b.width <= 0 || b.height <= 0) return;
+      await updateSettings(
+        settings.copyWith(
+          miniWindowWidth: b.width.round(),
+          miniWindowHeight: b.height.round(),
+          miniWindowX: b.left.round(),
+          miniWindowY: b.top.round(),
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> toggleBossHide() async {
@@ -918,6 +1012,20 @@ extension AppControllerPlaybackExt on AppController {
         (settings.musicResumePolicy == 'smart' && elapsed.inMinutes <= 3)) {
       musicPlayer.play();
     }
+  }
+
+  /// Saved position of this episode, or 0 when it should start over. Nearly finished episodes
+  /// and live channels never resume.
+  int _resumePositionMs(String sid, int epIdx) {
+    if (activeLiveChannelTitle != null) return 0;
+    final saved = history
+        .where((h) => h.sid == sid && h.epIndex == epIdx)
+        .firstOrNull;
+    if (saved == null) return 0;
+    final ms = (saved.sec * 1000).round();
+    if (ms <= 3000) return 0;
+    if (saved.dur > 0 && saved.sec / saved.dur >= 0.95) return 0;
+    return ms;
   }
 
   Future<void> _saveCurrentProgress(

@@ -7,9 +7,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'ffi_bridge.dart';
+import 'http_proxy_override.dart';
 import 'models.dart';
 import 'novel_models.dart';
 
@@ -54,6 +56,8 @@ class AppController extends ChangeNotifier {
   bool musicNowPlayingOpen = false;
   int musicSubTab = 0; // 0: 发现, 1: 排行, 2: 典藏, 3: 正在播放, 4: 音源
   Rect? _savedWindowBounds;
+  bool? _verticalModeBeforeMini;
+  bool _quitting = false;
   String? toastMessage;
   Timer? _toastTimer;
   String? _activeStreamUrl;
@@ -217,8 +221,14 @@ class AppController extends ChangeNotifier {
   PendingDomainAuthRequest? pendingDomainAuth;
   AppReleaseInfo? availableUpdate;
   bool checkingUpdate = false;
+  bool showReleaseListModal = false;
+  bool loadingReleaseList = false;
+  String? releaseListError;
+  List<AppReleaseInfo> releaseList = const [];
+  bool isInstalledWindows = false;
+  String? installingReleaseTag;
   String get appVersion =>
-      (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.19';
+      (core?.appVersion.isNotEmpty ?? false) ? core!.appVersion : '1.0.21';
   final Map<String, Future<bool>> _inflightDomainAuth = {};
   final Map<String, DateTime> _deniedDomainAuthUntil = {};
   Future<void> _domainDialogSerial = Future.value();
@@ -300,6 +310,12 @@ class AppController extends ChangeNotifier {
   List<MediaItem> searchSuggestions = [];
   List<MediaItem> hotSearchItems = [];
   bool searchingMedia = false;
+
+  // Network Proxy diagnostics state
+  String? detectedSystemProxy;
+  bool testingProxy = false;
+  bool? lastProxyTestOk;
+  String? lastProxyTestMessage;
 
   final List<StreamSubscription<dynamic>> _subs = [];
   bool _disposed = false;
@@ -1048,13 +1064,15 @@ class AppController extends ChangeNotifier {
       initialized = true;
       notifyListeners();
       if (settings.autoCheckUpdate) {
-        unawaited(
-          Future<void>.delayed(const Duration(seconds: 2), () {
-            if (!_disposed && settings.autoCheckUpdate) {
-              unawaited(checkForUpdate(manual: false));
-            }
-          }),
-        );
+        if (Platform.isWindows) {
+          unawaited(
+            Future<void>.delayed(const Duration(seconds: 2), () {
+              if (!_disposed && settings.autoCheckUpdate) {
+                unawaited(checkForUpdate(manual: false));
+              }
+            }),
+          );
+        }
       }
       final first = videoSources.firstOrNull;
       if (first != null) {
