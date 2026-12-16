@@ -1,11 +1,18 @@
 package app.iduanju.ui.home
 
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.iduanju.ui.components.*
-import dev.chrisbanes.haze.hazeSource
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -109,7 +116,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
@@ -346,7 +352,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     var showOnboarding by remember {
         val sp = ctx.getSharedPreferences("idj", android.content.Context.MODE_PRIVATE)
         val done = sp.getBoolean("stv.onboarding.done", false)
-        val empty = IdjApp.instance.plugins.plugins.isEmpty() && IdjApp.instance.cms.sites.isEmpty()
+        val empty = IdjApp.instance.plugins.plugins.isEmpty()
         if (!done && !empty) sp.edit().putBoolean("stv.onboarding.done", true).apply()
         mutableStateOf(!done && empty)
     }
@@ -356,21 +362,54 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         showOnboarding = false
     }
 
-    val haze = remember { dev.chrisbanes.haze.HazeState() }
     Box(Modifier.fillMaxSize().background(c.bg)) {
         Box(Modifier.fillMaxSize()) { AmbientGlow(visible = !pinned) }
         val metrics = LocalLayoutMetrics.current
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
-            if (!immersive) Column(Modifier.dsPinned(pinned, haze).padding(top = 6.dp)) {
+            if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
                 val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
-                val selectFolderAction: (app.iduanju.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-                    if (f.locked && f.id !in settings.unlockedFolderIds) {
-                        settings.markFolderUnlocked(f.id, true)
-                        homeToast = "已解锁「${f.name}」文件夹"
+                var pendingAuthAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                val credentialLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.StartActivityForResult(),
+                ) { result ->
+                    val action = pendingAuthAction
+                    pendingAuthAction = null
+                    if (result.resultCode == Activity.RESULT_OK) {
+                        action?.invoke()
+                    } else {
+                        homeToast = "身份验证未通过，文件夹保持锁定"
                     }
+                }
+                val lifecycleOwner = LocalLifecycleOwner.current
+                DisposableEffect(lifecycleOwner) {
+                    val obs = LifecycleEventObserver { _, event ->
+                        if (event == Lifecycle.Event.ON_STOP) {
+                            settings.relockFolders()
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(obs)
+                    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+                }
+                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) {
+                    val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    @Suppress("DEPRECATION")
+                    val intent = if (km?.isDeviceSecure == true) {
+                        km.createConfirmDeviceCredentialIntent(title, desc)
+                    } else {
+                        null
+                    }
+                    if (intent != null) {
+                        pendingAuthAction = onVerified
+                        credentialLauncher.launch(intent)
+                    } else {
+                        homeToast = "设备未设置锁屏密码，已直接通过验证"
+                        onVerified()
+                    }
+                }
+                fun enterFolder(f: app.iduanju.data.HomeFolder, members: List<HomePageRef>) {
                     if (members.any { it.key == current.key }) {
                         editingFolder = f
                     } else {
@@ -382,6 +421,35 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             val idx = updated.indexOfFirst { it.key == targetPage.key }
                             if (idx >= 0) jumpToPage(idx)
                         }
+                    }
+                }
+                val selectFolderAction: (app.iduanju.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
+                    if (f.locked && f.id !in settings.unlockedFolderIds) {
+                        requireDeviceAuth(
+                            title = "解锁私密文件夹",
+                            desc = "请验证指纹、面容或锁屏密码以打开「${f.name}」",
+                        ) {
+                            settings.markFolderUnlocked(f.id, true)
+                            homeToast = "已解锁「${f.name}」文件夹"
+                            enterFolder(f, members)
+                        }
+                    } else {
+                        enterFolder(f, members)
+                    }
+                }
+                val toggleFolderLockAction: (app.iduanju.data.HomeFolder) -> Unit = { f ->
+                    if (f.locked && f.id !in settings.unlockedFolderIds) {
+                        requireDeviceAuth(
+                            title = "关闭隐私锁",
+                            desc = "请验证身份以关闭「${f.name}」的隐私锁",
+                        ) {
+                            settings.updateFolder(f.copy(locked = false))
+                            homeToast = "已关闭「${f.name}」隐私锁"
+                        }
+                    } else {
+                        val nextLocked = !f.locked
+                        settings.updateFolder(f.copy(locked = nextLocked))
+                        homeToast = if (nextLocked) "已为「${f.name}」开启隐私锁" else "已关闭「${f.name}」隐私锁"
                     }
                 }
                 if (metrics.useRail) {
@@ -402,6 +470,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                                 onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                                 onRenameSource = { renamingPage = it },
                                 onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                                onToggleFolderLock = toggleFolderLockAction,
                                 onToast = { homeToast = it },
                             )
                         }
@@ -494,6 +563,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                         onRenameSource = { renamingPage = it },
                         onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
+                        onToggleFolderLock = toggleFolderLockAction,
                         onToast = { homeToast = it },
                     )
                     activeFolderEntry?.let { fe ->
@@ -608,7 +678,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             HorizontalPager(
                 pager,
                 Modifier.fillMaxSize()
-                    .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
                     .nestedScroll(feedScrollConnection),
                 userScrollEnabled = !immersive,
                 beyondViewportPageCount = 0,
@@ -621,7 +690,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 CompositionLocalProvider(LocalFeedScrolled provides report) {
                     when (val target = page.target) {
                         "empty-plugins" -> HomePluginsEmptyPage()
-                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
                         is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
                         HomeSource.huangguo -> app.iduanju.huangguo.HuangguoFeedPage(onOpenDetail)
                         HomeSource.manga -> app.iduanju.manga.MangaHomePage(onOpenManga)
@@ -636,7 +704,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     }
 }
 
-/** Empty onboarding page shown on 发现 when no video/shortdrama plugins or CMS sites are installed yet. */
+/** Empty onboarding page shown on 发现 when no video/shortdrama plugins are installed yet. */
 @Composable
 private fun HomePluginsEmptyPage() {
     val c = IdjThemeColors
@@ -676,7 +744,7 @@ private fun MobileOnboardingSheet(
     val c = IdjThemeColors
     val items = remember {
         listOf(
-            Triple(Icons.Rounded.Add, "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件、订阅链接与苹果 CMS 采集站。"),
+            Triple(Icons.Rounded.Add, "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件与订阅链接。"),
             Triple(Icons.Rounded.Refresh, "与 PC / iOS 100% 备份互通", "支持导出或导入 .idjbackup 备份与 WebDAV 双向同步，一键复刻片源、进度与音乐库。"),
             Triple(Icons.Rounded.DragHandle, "频道拖动排序与收起", "点击首页右上角「频道」，长按行或直接按住右侧 ≡ 拖动排序、收起不常用频道。"),
             Triple(Icons.Rounded.Tune, "全局播放偏好与影音体验", "可在设置中固定默认倍速与弹幕外观，同时畅享漫画、小说与译梦聚合音乐。"),
@@ -749,7 +817,7 @@ private fun MobileOnboardingSheet(
 /** iOS AI剧: 红果 AI剧 | 黄果 AI 站 (the latter only behind the adult gate). */
 @Composable
 private fun AiPage(onOpen: (String) -> Unit) {
-    if (!IdjApp.instance.cms.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
+    if (!IdjApp.instance.settings.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
     val aiTabs = remember { listOf("红果 AI剧", "黄果 AI 站") }
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current

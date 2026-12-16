@@ -829,15 +829,13 @@ struct MoreSettingsHost<Content: View>: View {
 /// `更多设置` panel (a SwiftUI `Menu` would rebuild its backdrop on every change; synced 1:1 with Android `MoreSettingsPanel`).
 struct MoreSettingsPopover: View {
     let fillScreen: Bool
-    let enhanceLevel: Int
-    let sdrToHdr: Bool
-    let isNativeHdr: Bool
     let sleepMode: Int
     let autoNext: Bool
     let autoNextDrama: Bool
     let showAutoNext: Bool
     let showAutoNextDrama: Bool
     let showTech: Bool
+    let hideEpisodeToast: Bool
     let muted: Bool
     let showDanmaku: Bool
     let danmakuSummary: String
@@ -848,12 +846,11 @@ struct MoreSettingsPopover: View {
     let onClose: () -> Void
     let onOpenDanmaku: () -> Void
     let onFillScreen: (Bool) -> Void
-    let onEnhance: (Int) -> Void
-    let onSdrToHdr: (Bool) -> Void
     let onSleep: (Int) -> Void
     let onAutoNext: (Bool) -> Void
     let onAutoNextDrama: (Bool) -> Void
     let onToggleTech: () -> Void
+    let onHideEpisodeToast: (Bool) -> Void
     let onToggleMute: () -> Void
     let onCopyTitle: () -> Void
 
@@ -937,13 +934,6 @@ struct MoreSettingsPopover: View {
             }
 
             optionSection("画面比例", items: [("适应", false), ("铺满", true)], selected: fillScreen, onSelect: onFillScreen)
-            optionSection("画质增强", items: [("关闭", 0), ("标准", 1), ("强效", 2)], selected: enhanceLevel, onSelect: onEnhance)
-            if isNativeHdr {
-                optionSection("SDR 转 HDR · 当前片源已是原生 HDR", items: [("原生 HDR", true)], selected: true, onSelect: { _ in })
-                    .opacity(0.55).allowsHitTesting(false)
-            } else {
-                optionSection("SDR 转 HDR (逆色调映射)", items: [("关闭", false), ("开启", true)], selected: sdrToHdr, onSelect: onSdrToHdr)
-            }
             optionSection("定时关闭", items: [("关", 0), ("本集完", -1), ("15分", 15), ("30分", 30), ("60分", 60)], selected: sleepMode, onSelect: onSleep)
             if showAutoNext {
                 optionSection("自动连播", items: [("开启", true), ("关闭", false)], selected: autoNext, onSelect: onAutoNext)
@@ -951,6 +941,7 @@ struct MoreSettingsPopover: View {
             if showAutoNextDrama {
                 optionSection("播完连刷推荐", items: [("开启", true), ("关闭", false)], selected: autoNextDrama, onSelect: onAutoNextDrama)
             }
+            optionSection("切集集数提示", items: [("显示", false), ("隐藏", true)], selected: hideEpisodeToast, onSelect: onHideEpisodeToast)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("快捷操作").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))

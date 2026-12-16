@@ -69,6 +69,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
     var loginPluginId by remember { mutableStateOf<String?>(null) }
     var confirmLogoutPlugin by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editUpdateMirror by remember { mutableStateOf(false) }
+    var showReleaseList by remember { mutableStateOf(false) }
     var backupBusy by remember { mutableStateOf(false) }
     // Most rows sit far above the footer that shows the outcome, so it is also announced as a toast.
     val notify: (String) -> Unit = { message = it; GlassToast.show(it, long = true) }
@@ -105,7 +106,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val loginPlugins by remember {
         derivedStateOf {
-            val adult = ia.cms.adultUnlocked
+            val adult = ia.settings.adultUnlocked
             // Music plugin logins live inside 「听歌 / 音乐与音源设置」, not stacked on the Profile header.
             ia.plugins.visible(adult).filter { it.type != "music" && ia.plugins.manifest(it.id)?.login == true }
         }
@@ -176,7 +177,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, trailing = "${ia.tg.visible(ia.cms.adultUnlocked).size} 个") { go("home/channels") }
+            LinkRow("Telegram 频道", ProfileIcons.telegram, trailing = "${ia.tg.visible(ia.settings.adultUnlocked).size} 个") { go("home/channels") }
             RowDivider()
             LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
             RowDivider()
@@ -207,7 +208,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 if (backupBusy) "正在处理备份…" else "导出完整备份（.idjbackup）",
                 ProfileIcons.backup,
-                sub = "无损打包插件、采集站、TVBox、进度、收藏与书源",
+                sub = "无损打包插件、进度、收藏与书源",
             ) {
                 if (!backupBusy) {
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
@@ -227,8 +228,8 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val manageGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            val adult = ia.cms.adultUnlocked
-            val n = ia.plugins.plugins.count { !it.adult || adult } + if (ia.settings.enableCMS) ia.cms.sites.count { !it.adult || adult } else 0
+            val adult = ia.settings.adultUnlocked
+            val n = ia.plugins.plugins.count { !it.adult || adult }
             LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
             LinkRow("插件", ProfileIcons.plugin, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
@@ -245,6 +246,22 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             val up = ia.updater
             LinkRow("检查更新", ProfileIcons.update, trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
                 scope.launch { up.manualCheck()?.let(notify) }
+            }
+            RowDivider()
+            LinkRow(
+                "版本列表与回退",
+                ProfileIcons.update,
+                sub = "查看所有 Android 历史版本，更新异常时可下载旧版回退",
+            ) { showReleaseList = true }
+            RowDivider()
+            SwitchRow(
+                "自动检测更新",
+                ProfileIcons.update,
+                "启动时自动检查 GitHub 新版本，关闭后仍可手动检查",
+                up.autoCheckEnabled,
+            ) { enabled ->
+                up.updateAutoCheckEnabled(enabled)
+                notify(if (enabled) "已开启启动自动检测更新" else "已关闭自动检测更新")
             }
             RowDivider()
             LinkRow(
@@ -398,6 +415,10 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 }
             },
         )
+    }
+
+    if (showReleaseList) {
+        app.iduanju.update.ReleaseListDialog(ia.updater) { showReleaseList = false }
     }
 
     if (editUpdateMirror) {
@@ -599,7 +620,7 @@ private fun AppearanceRows() {
         GlassAlert(
             onDismissRequest = { confirmTvSwitch = false },
             title = "切换为电视版界面？",
-            message = "将进入横屏遥控器布局。在触屏手机/平板上可随时点击右上角「返回手机版」，或在「我的」页一键切回。",
+            message = "将进入横屏遥控器布局。随时可在左侧栏「我的 → 切换为触屏手机/平板界面」一键切回。",
             actions = listOf(
                 DialogAction("进入电视版", ButtonTone.Primary) {
                     confirmTvSwitch = false

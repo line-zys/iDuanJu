@@ -5,8 +5,9 @@
 use super::doc::SyncDoc;
 use super::view::project_portable;
 use crate::library::LibraryStore;
-use crate::models::{AppSettings, HomeFolderConfig, InstalledPlugin, MacCmsSite};
+use crate::models::{AppSettings, HomeFolderConfig, InstalledPlugin};
 use crate::plugin_runtime::load_plugin_cookies;
+use crate::telegram::models::TgChannel;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashSet};
 
@@ -21,7 +22,6 @@ pub fn desktop_fragment(store: &LibraryStore) -> Value {
     json!({
         "homePrefs": home_prefs(settings),
         "adultUnlocked": settings.show_adult,
-        "cmsSites": store.state.maccms_sites.iter().map(cms_site).collect::<Vec<_>>(),
         "pluginSubscriptions": store
             .state
             .subscriptions
@@ -34,6 +34,7 @@ pub fn desktop_fragment(store: &LibraryStore) -> Value {
             .iter()
             .filter_map(|p| plugin_bundle(store, p))
             .collect::<Vec<_>>(),
+        "tgChannels": store.state.tg_channels.iter().map(tg_channel).collect::<Vec<_>>(),
     })
 }
 
@@ -44,11 +45,11 @@ pub fn local_view(store: &LibraryStore) -> SyncDoc {
 
 fn home_prefs(s: &AppSettings) -> Value {
     json!({
-        "showTVBoxTab": s.enable_tvbox,
-        "enableCMS": s.enable_maccms,
         "homeOrder": s.home_source_order,
         "homeHidden": s.hidden_home_sources,
         "homeAliases": s.home_aliases.iter().collect::<BTreeMap<_, _>>(),
+        "bottomTabOrder": s.bottom_tab_order,
+        "bottomTabLabels": s.bottom_tab_labels,
         "pinnedSearchSources": s.pinned_search_sources,
         "homeFolders": s.home_folders.iter().map(home_folder).collect::<Vec<_>>(),
     })
@@ -68,18 +69,13 @@ fn home_folder(f: &HomeFolderConfig) -> Value {
     item
 }
 
-fn cms_site(s: &MacCmsSite) -> Value {
-    let mut item = json!({
-        "key": s.key,
-        "name": s.name,
-        "api": s.api,
-        "adult": s.adult,
-        "enabled": s.enabled
-    });
-    if let (Some(obj), Some(origin)) = (item.as_object_mut(), &s.origin) {
-        obj.insert("origin".into(), json!(origin));
-    }
-    item
+fn tg_channel(c: &TgChannel) -> Value {
+    json!({
+        "username": c.username,
+        "title": c.title,
+        "isAdult": c.is_adult,
+        "adBlock": c.ad_block
+    })
 }
 
 /// 非 secret 类型的插件设置；secret 只留在本机。

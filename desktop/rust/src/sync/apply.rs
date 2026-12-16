@@ -7,12 +7,14 @@ use super::doc::{same, Fields, Items, SyncDoc};
 use super::fragment::local_view;
 use super::merge::merge;
 use super::view::{
-    project_portable, strip_home_prefix, CollectionSpec, COLLECTIONS, HOME_GROUP, HOME_KEYS, TOP_GROUP, TOP_KEYS,
+    project_portable, strip_home_prefix, CollectionSpec, COLLECTIONS, HOME_GROUP, HOME_KEYS, TOP_GROUP,
+    TOP_KEYS,
 };
 use crate::library::LibraryStore;
-use crate::models::{AppSettings, HomeFolderConfig, MacCmsSite, PluginSubscription};
+use crate::models::{AppSettings, HomeFolderConfig, PluginSubscription};
+use crate::telegram::models::TgChannel;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 const DEFAULT_FOLDER_ICON: &str = "folder";
 
@@ -27,7 +29,8 @@ pub fn restore_config(
     base: Option<&SyncDoc>,
 ) -> (SyncDoc, ApplyCounts) {
     let now_ms = chrono::Utc::now().timestamp_millis();
-    let merged = merge(local, base, &project_portable(portable), now_ms);
+    let remote_doc = project_portable(portable);
+    let merged = merge(local, base, &remote_doc, now_ms);
     let current = local_view(store);
     apply_groups(&mut store.state.settings, &current, &merged);
     let counts = COLLECTIONS
@@ -43,7 +46,10 @@ fn group_value<'a>(doc: &'a SyncDoc, group: &str, key: &str) -> Option<&'a Value
 }
 
 fn apply_groups(settings: &mut AppSettings, current: &SyncDoc, merged: &SyncDoc) {
-    let keys = HOME_KEYS.iter().map(|k| (HOME_GROUP, *k)).chain(TOP_KEYS.iter().map(|k| (TOP_GROUP, *k)));
+    let keys = HOME_KEYS
+        .iter()
+        .map(|k| (HOME_GROUP, *k))
+        .chain(TOP_KEYS.iter().map(|k| (TOP_GROUP, *k)));
     for (group, key) in keys {
         let next = group_value(merged, group, key);
         if !same(group_value(current, group, key), next) {
@@ -53,8 +59,16 @@ fn apply_groups(settings: &mut AppSettings, current: &SyncDoc, merged: &SyncDoc)
 }
 
 fn string_list(value: Option<&Value>, normalize: fn(&str) -> String) -> Vec<String> {
-    let items = value.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    items.iter().filter_map(Value::as_str).map(normalize).filter(|s| !s.is_empty()).collect()
+    let items = value
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    items
+        .iter()
+        .filter_map(Value::as_str)
+        .map(normalize)
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 fn keep_as_is(s: &str) -> String {
@@ -62,14 +76,35 @@ fn keep_as_is(s: &str) -> String {
 }
 
 fn strip_search_prefix(s: &str) -> String {
-    s.trim_start_matches("plugin:").trim_start_matches("cms:").to_string()
+    s.trim_start_matches("plugin:")
+        .trim_start_matches("cms:")
+        .to_string()
 }
 
 fn home_aliases(value: Option<&Value>) -> HashMap<String, String> {
-    let Some(obj) = value.and_then(Value::as_object) else { return HashMap::new() };
+    let Some(obj) = value.and_then(Value::as_object) else {
+        return HashMap::new();
+    };
     obj.iter()
         .filter_map(|(k, v)| Some((strip_home_prefix(k), v.as_str()?.trim().to_string())))
         .filter(|(k, v)| !k.is_empty() && !v.is_empty())
+        .collect()
+}
+
+fn trim_as_is(s: &str) -> String {
+    s.trim().to_string()
+}
+
+fn bottom_tab_labels(value: Option<&Value>) -> BTreeMap<String, String> {
+    let Some(obj) = value.and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    obj.iter()
+        .filter_map(|(k, v)| {
+            let nk = k.trim();
+            let nv = v.as_str()?.trim();
+            (!nk.is_empty() && !nv.is_empty()).then(|| (nk.to_string(), nv.to_string()))
+        })
         .collect()
 }
 
@@ -77,18 +112,23 @@ fn home_aliases(value: Option<&Value>) -> HashMap<String, String> {
 fn set_setting(settings: &mut AppSettings, key: &str, value: Option<&Value>) {
     let flag = value.and_then(Value::as_bool).unwrap_or(false);
     match key {
-        "showTVBoxTab" => settings.enable_tvbox = flag,
-        "enableCMS" => settings.enable_maccms = flag,
         "adultUnlocked" => settings.show_adult = flag,
         "homeOrder" => settings.home_source_order = string_list(value, keep_as_is),
         "homeHidden" => settings.hidden_home_sources = string_list(value, keep_as_is),
         "homeAliases" => settings.home_aliases = home_aliases(value),
+        "bottomTabOrder" => settings.bottom_tab_order = string_list(value, trim_as_is),
+        "bottomTabLabels" => settings.bottom_tab_labels = bottom_tab_labels(value),
         "pinnedSearchSources" => settings.pinned_search_sources = string_list(value, strip_search_prefix),
         _ => {}
     }
 }
 
-fn apply_collection(store: &mut LibraryStore, spec: &CollectionSpec, current: &SyncDoc, merged: &SyncDoc) -> usize {
+fn apply_collection(
+    store: &mut LibraryStore,
+    spec: &CollectionSpec,
+    current: &SyncDoc,
+    merged: &SyncDoc,
+) -> usize {
     let empty = Items::new();
     let cur = current.collections.get(spec.name).unwrap_or(&empty);
     let next = merged.collections.get(spec.name).unwrap_or(&empty);
@@ -107,21 +147,29 @@ fn apply_collection(store: &mut LibraryStore, spec: &CollectionSpec, current: &S
 fn remove_item(store: &mut LibraryStore, collection: &str, id: &str) {
     let state = &mut store.state;
     match collection {
-        "cmsSites" => state.maccms_sites.retain(|s| s.key != id),
         "pluginSubscriptions" => state.subscriptions.retain(|s| s.url != id),
         "homeFolders" => state.settings.home_folders.retain(|f| f.id != id),
         "pluginBundles" => remove_plugin(store, id),
+        "tgChannels" => state.tg_channels.retain(|c| !c.username.eq_ignore_ascii_case(id)),
         _ => {}
     }
 }
 
-fn upsert_item(store: &mut LibraryStore, collection: &str, id: &str, fields: &Fields, current: Option<&Fields>) -> bool {
+fn upsert_item(
+    store: &mut LibraryStore,
+    collection: &str,
+    id: &str,
+    fields: &Fields,
+    current: Option<&Fields>,
+) -> bool {
     let state = &mut store.state;
     match collection {
-        "cmsSites" => upsert_by(&mut state.maccms_sites, cms_site(id, fields), |s| s.key == id),
         "pluginSubscriptions" => upsert_subscription(&mut state.subscriptions, id, fields),
-        "homeFolders" => upsert_by(&mut state.settings.home_folders, home_folder(id, fields), |f| f.id == id),
+        "homeFolders" => upsert_by(&mut state.settings.home_folders, home_folder(id, fields), |f| {
+            f.id == id
+        }),
         "pluginBundles" => return upsert_plugin(store, id, fields, current),
+        "tgChannels" => upsert_tg_channel(&mut state.tg_channels, id, fields),
         _ => return false,
     }
     true
@@ -142,19 +190,10 @@ fn flag(fields: &Fields, key: &str, default: bool) -> bool {
     fields.get(key).and_then(Value::as_bool).unwrap_or(default)
 }
 
-fn cms_site(key: &str, f: &Fields) -> MacCmsSite {
-    MacCmsSite {
-        key: key.to_string(),
-        name: text(f, "name").unwrap_or_default(),
-        api: text(f, "api").unwrap_or_default(),
-        adult: flag(f, "adult", false),
-        enabled: flag(f, "enabled", true),
-        origin: text(f, "origin"),
-    }
-}
-
 fn upsert_subscription(list: &mut Vec<PluginSubscription>, url: &str, f: &Fields) {
-    let name = text(f, "name").filter(|n| !n.trim().is_empty()).unwrap_or_else(|| url.to_string());
+    let name = text(f, "name")
+        .filter(|n| !n.trim().is_empty())
+        .unwrap_or_else(|| url.to_string());
     match list.iter_mut().find(|s| s.url == url) {
         Some(sub) => sub.name = name,
         None => list.push(PluginSubscription {
@@ -162,7 +201,8 @@ fn upsert_subscription(list: &mut Vec<PluginSubscription>, url: &str, f: &Fields
             name,
             updated_at_ms: chrono::Utc::now().timestamp_millis(),
             plugin_count: 0,
-            cms_count: 0,
+            entries: Vec::new(),
+            last_error: None,
         }),
     }
 }
@@ -171,9 +211,37 @@ fn home_folder(id: &str, f: &Fields) -> HomeFolderConfig {
     HomeFolderConfig {
         id: id.to_string(),
         name: text(f, "name").unwrap_or_default(),
-        icon: text(f, "icon").filter(|s| !s.trim().is_empty()).unwrap_or_else(|| DEFAULT_FOLDER_ICON.to_string()),
+        icon: text(f, "icon")
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| DEFAULT_FOLDER_ICON.to_string()),
         source_keys: string_list(f.get("sourceKeys"), strip_home_prefix),
-        last_active_key: text(f, "lastActiveKey").map(|k| strip_home_prefix(&k)).filter(|k| !k.is_empty()),
+        last_active_key: text(f, "lastActiveKey")
+            .map(|k| strip_home_prefix(&k))
+            .filter(|k| !k.is_empty()),
         locked: flag(f, "locked", false),
+    }
+}
+
+fn upsert_tg_channel(list: &mut Vec<TgChannel>, id: &str, f: &Fields) {
+    let username = text(f, "username")
+        .filter(|u| !u.trim().is_empty())
+        .unwrap_or_else(|| id.to_string());
+    let title = text(f, "title").unwrap_or_default();
+    let is_adult = flag(f, "isAdult", false);
+    let ad_block = flag(f, "adBlock", true);
+    match list.iter_mut().find(|c| c.username.eq_ignore_ascii_case(id)) {
+        Some(ch) => {
+            ch.username = username;
+            ch.title = title;
+            ch.is_adult = is_adult;
+            ch.ad_block = ad_block;
+        }
+        None => {
+            let mut ch = TgChannel::new(username);
+            ch.title = title;
+            ch.is_adult = is_adult;
+            ch.ad_block = ad_block;
+            list.push(ch);
+        }
     }
 }

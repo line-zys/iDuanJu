@@ -2,18 +2,22 @@
 
 pub mod cenc;
 pub mod crypto_host;
+pub mod hls_ad_filter;
 pub mod html_host;
 pub mod library;
-pub mod maccms_tvbox;
 pub mod models;
 pub mod music_runtime;
+pub mod net_proxy;
 pub mod novel;
 pub mod plugin_runtime;
 pub mod proxy;
+pub mod season_parser;
 pub mod security;
 pub mod settings_patch;
 pub mod state;
 pub mod sync;
+pub mod telegram;
+pub mod updater;
 
 use crate::models::RpcResponse;
 use crate::state::CoreEngine;
@@ -31,6 +35,7 @@ fn to_c_string(s: String) -> *mut c_char {
 }
 
 /// Initializes the global Rust core engine (idempotent). Returns JSON `RpcResponse`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_init(data_dir_ptr: *const c_char) -> *mut c_char {
     let dir_str = if data_dir_ptr.is_null() {
@@ -61,6 +66,7 @@ pub extern "C" fn idj_init(data_dir_ptr: *const c_char) -> *mut c_char {
 
 /// Invokes a named RPC command on the Rust core engine and returns a heap-allocated UTF-8 JSON string.
 /// Caller MUST release the returned string via `idj_free_string`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_invoke(method_ptr: *const c_char, params_ptr: *const c_char) -> *mut c_char {
     let Some(eng) = ENGINE.get() else {
@@ -91,6 +97,7 @@ pub extern "C" fn idj_proxy_port() -> u16 {
 }
 
 /// Frees any string returned by `idj_init` or `idj_invoke`.
+#[allow(clippy::not_unsafe_ptr_arg_deref)]
 #[no_mangle]
 pub extern "C" fn idj_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -214,6 +221,16 @@ mod tests {
             true
         ));
         assert!(!security::is_safe_playback_url("https://1.1.1.1/a.mp4", true));
+        assert!(security::is_safe_playback_url(
+            "https://110.42.52.12/doapi/m3u8/x.m3u8",
+            false
+        ));
+        assert!(!security::is_safe_playback_url("https://127.0.0.1/a.m3u8", false));
+        assert!(!security::is_safe_playback_url(
+            "https://192.168.1.2/a.m3u8",
+            false
+        ));
+        assert!(!security::is_safe_playback_url("https://[::1]/a.m3u8", false));
         assert!(!security::is_safe_playback_url("file:///etc/passwd", false));
 
         // Parent-domain cookieShare matching (.qq.com shared from y.qq.com -> u.y.qq.com)
@@ -639,73 +656,9 @@ mod tests {
     }
 
     #[test]
-    fn test_m3u_and_musicfree_sandbox() {
-        let m3u = "#EXTM3U\n#EXTINF:-1 group-title=\"央视\" tvg-logo=\"https://a/1.png\",CCTV-4K\nhttps://live.example.com/cctv4k.m3u8\n";
-        let chs = maccms_tvbox::parse_m3u(m3u);
-        assert_eq!(chs.len(), 1);
-        assert_eq!(chs[0].group, "央视");
-        assert_eq!(chs[0].name, "CCTV-4K");
-
-        // Xiuguo multi-repo `pingtai` JSON with relative addresses
-        let pingtai = r#"{
-            "pingtai": [
-                {"address": "jsonkawayi.txt", "xinimg": "http://cdn.example/k.jpg", "Number": "89", "title": "卡哇伊"},
-                {"address": "jsonkawayi.txt", "Number": "10", "title": "重复"},
-                {"address": "https://other.example/live.txt", "Number": 0, "title": "外部源"}
-            ]
-        }"#;
-        let (sites, lives) =
-            maccms_tvbox::parse_tvbox_json_with_base(pingtai, Some("http://api.hclyz.com:81/mf/json.txt"))
-                .unwrap();
-        assert!(sites.is_empty());
-        assert_eq!(lives.len(), 2);
-        assert_eq!(lives[0].0, "卡哇伊 (89)");
-        assert_eq!(lives[0].1, "http://api.hclyz.com:81/mf/jsonkawayi.txt");
-        assert_eq!(lives[1].0, "外部源");
-        assert_eq!(lives[1].1, "https://other.example/live.txt");
-
-        // Xiuguo `zhubo` JSON + TVBox TXT `#genre#` live channel parsing
-        let zhubo = r#"{"zhubo":[{"address":"http://live.example/a.flv#http://live.example/b.flv","img":"https://img.example/1.jpg","title":"熙熙儿"}]}"#;
-        let zchs = maccms_tvbox::parse_live_channels(zhubo);
-        assert_eq!(zchs.len(), 1);
-        assert_eq!(zchs[0].name, "熙熙儿");
-        assert_eq!(zchs[0].url, "http://live.example/a.flv");
-        assert_eq!(zchs[0].logo.as_deref(), Some("https://img.example/1.jpg"));
-
-        let txt_live = "央视_pw,#genre#\nCCTV1,http://a.example/1.m3u8$线路1#http://a.example/2.m3u8\n";
-        let tchs = maccms_tvbox::parse_live_channels(txt_live);
-        assert_eq!(tchs.len(), 1);
-        assert_eq!(tchs[0].group, "央视");
-        assert_eq!(tchs[0].name, "CCTV1");
-        assert_eq!(tchs[0].url, "http://a.example/1.m3u8");
-
-        let depot = maccms_tvbox::extract_tvbox_depot_urls(
-            r#"{"urls":[{"name":"子仓","url":"sub/a.json"}]}"#,
-            Some("https://tv.example/dir/depot.json"),
-        );
-        assert_eq!(
-            depot,
-            vec![(
-                "子仓".to_string(),
-                "https://tv.example/dir/sub/a.json".to_string()
-            )]
-        );
-
+    fn test_musicfree_sandbox() {
         let tmp = std::env::temp_dir().join(format!("idj_mf_{}", uuid::Uuid::new_v4().simple()));
         let eng = CoreEngine::init(tmp.clone()).unwrap();
-        let imp_zhubo = eng.invoke(
-            "tvbox.import_json",
-            json!({ "content": zhubo, "name": "秀果测试" }),
-        );
-        assert!(imp_zhubo.ok, "zhubo import failed: {:?}", imp_zhubo.error);
-        assert_eq!(imp_zhubo.data.unwrap()["addedLives"], json!(1));
-        let snap_live = eng.invoke("library.snapshot", json!({})).data.unwrap()["liveSources"]
-            .as_array()
-            .unwrap()
-            .clone();
-        assert_eq!(snap_live.len(), 1);
-        assert_eq!(snap_live[0]["name"], "秀果测试");
-        assert_eq!(snap_live[0]["channels"].as_array().unwrap().len(), 1);
         let mf_js = r#"
             module.exports = {
               platform: "测试音乐源",
@@ -938,15 +891,30 @@ mod tests {
                           items: [{ id: 'p1', title: '测试图文', cover: 'https://example.com/c.jpg' }]
                         };
                       },
-                      async detail({ id }) {
+                      async detail({ id, page = 1, cursor }) {
                         if (id === 'col1') {
+                          if (page === 1) {
+                            const items = [];
+                            for (let i = 1; i <= 150; i++) {
+                              items.push({ id: `p${i}`, title: `子条目 ${i}`, cover: 'https://example.com/c.jpg' });
+                            }
+                            items.splice(1, 0, { id: 'p1', title: '子条目1重复' });
+                            return {
+                              title: '专题合集',
+                              mode: 'list',
+                              total: 281,
+                              hasMore: true,
+                              nextCursor: 'cur_p2',
+                              items
+                            };
+                          }
                           return {
                             title: '专题合集',
                             mode: 'list',
+                            total: 281,
+                            hasMore: false,
                             items: [
-                              { id: 'p1', title: '子条目一', cover: 'https://example.com/c.jpg' },
-                              { id: 'p1', title: '子条目一重复' },
-                              { id: 'p2', title: '子条目二' }
+                              { id: `p151_${cursor || 'none'}`, title: '第二页条目' }
                             ]
                           };
                         }
@@ -1007,13 +975,32 @@ mod tests {
             json!({ "pluginId": "com.test.richblocks", "id": "col1" }),
         );
         assert!(list_detail.ok, "list detail failed: {:?}", list_detail.error);
-        let nested = list_detail.data.unwrap()["nestedItems"]
-            .as_array()
-            .unwrap()
-            .clone();
-        assert_eq!(nested.len(), 2, "duplicate nested items must be deduped");
+        let list_data = list_detail.data.unwrap();
+        let nested = list_data["nestedItems"].as_array().unwrap().clone();
+        assert_eq!(
+            nested.len(),
+            150,
+            "must keep >120 unique items and dedupe duplicates"
+        );
         assert_eq!(nested[0]["id"], "p1");
-        assert_eq!(nested[1]["id"], "p2");
+        assert_eq!(nested[149]["id"], "p150");
+        assert_eq!(list_data["nestedHasMore"], true);
+        assert_eq!(list_data["nestedTotal"], 281);
+        assert_eq!(list_data["nestedNextPage"], 2);
+        assert_eq!(list_data["nestedNextCursor"], "cur_p2");
+        assert_eq!(list_data["episodeLabel"], "共 281 部作品");
+
+        let list_page2 = eng.invoke(
+            "plugin.detail",
+            json!({ "pluginId": "com.test.richblocks", "id": "col1", "page": 2, "cursor": "cur_p2" }),
+        );
+        assert!(list_page2.ok, "list detail page 2 failed: {:?}", list_page2.error);
+        let p2_data = list_page2.data.unwrap();
+        let p2_nested = p2_data["nestedItems"].as_array().unwrap().clone();
+        assert_eq!(p2_nested.len(), 1);
+        assert_eq!(p2_nested[0]["id"], "p151_cur_p2");
+        assert_eq!(p2_data["nestedHasMore"], false);
+        assert_eq!(p2_data["nestedTotal"], 281);
 
         let _ = std::fs::remove_dir_all(tmp);
     }
@@ -1324,6 +1311,452 @@ mod tests {
         assert_eq!(
             snap2["accountProfiles"]["com.test.hgsync"]["lastSyncNote"],
             json!("已同步第 47 集到红果")
+        );
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn music_search_playlists_invokes_idj1_plugin_and_proxies_heic_covers() {
+        let tmp = std::env::temp_dir().join(format!("idj_music_pl_search_{}", uuid::Uuid::new_v4()));
+        let eng = state::CoreEngine::init(tmp.clone()).unwrap();
+        let archive = json!({
+            "manifest": {
+                "schema": 1,
+                "id": "com.test.musicpl",
+                "name": "测试音乐源",
+                "version": "1.0.0",
+                "author": { "name": "test" },
+                "type": "music",
+                "adult": false,
+                "minAppVersion": "1.0.0",
+                "entry": "main.js",
+                "permissions": {
+                    "http": ["example.com"],
+                    "media": ["p6-novel.byteimg.com", "img.example.com"],
+                    "storage": false
+                },
+                "capabilities": ["play", "playlists", "searchPlaylists", "playlistDetail"]
+            },
+            "files": {
+                "main.js": r#"
+                    export default {
+                        async play() { return { url: "https://img.example.com/a.mp3" }; },
+                        async playlists() { return { items: [] }; },
+                        async searchPlaylists({ keyword, limit }) {
+                            return {
+                                items: [
+                                    {
+                                        id: "pl-101",
+                                        name: keyword + " 精选歌单",
+                                        subtitle: "在线歌单 · 42 首",
+                                        cover: "https://p6-novel.byteimg.com/origin/a~tplv-noop.heic",
+                                        trackCount: 42,
+                                        playCountText: "120万"
+                                    }
+                                ].slice(0, limit || 10)
+                            };
+                        },
+                        async playlistDetail({ id }) {
+                            return {
+                                tracks: [
+                                    { id: "t1", title: "晴天", artist: "周杰伦", album: "叶惠美", cover: "", duration: 269 }
+                                ]
+                            };
+                        }
+                    };
+                "#
+            }
+        });
+        assert!(
+            eng.invoke("plugin.install_text", json!({ "text": archive.to_string() }))
+                .ok
+        );
+        let res = eng.invoke(
+            "music.search_playlists",
+            json!({ "query": "周杰伦", "limit": 10 }),
+        );
+        assert!(res.ok, "music.search_playlists failed: {:?}", res.error);
+        let data = res.data.unwrap();
+        assert_eq!(data["onlineSources"], json!(1));
+        let pls = data["playlists"].as_array().unwrap();
+        assert_eq!(pls.len(), 1);
+        assert_eq!(pls[0]["id"], json!("pl-101"));
+        assert_eq!(pls[0]["name"], json!("周杰伦 精选歌单"));
+        assert_eq!(pls[0]["trackCount"], json!(42));
+        // HEIC cover from music playlist search must automatically route through local PNG proxy
+        let cover = pls[0]["cover"].as_str().unwrap();
+        assert!(
+            cover.starts_with("http://127.0.0.1:"),
+            "expected proxied cover URL for HEIC playlist cover, got: {cover}"
+        );
+
+        let det = eng.invoke(
+            "music.playlist_detail",
+            json!({ "pluginId": "com.test.musicpl", "id": "pl-101" }),
+        );
+        assert!(det.ok);
+        assert_eq!(det.data.unwrap()["tracks"].as_array().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn music_search_supports_pagination_fallback_keys_and_has_more() {
+        let tmp = std::env::temp_dir().join(format!("idj_ms_pg_{}", uuid::Uuid::new_v4().simple()));
+        let eng = CoreEngine::init(tmp.clone()).unwrap();
+
+        // 0 enabled sources -> queriedSources: 0, hasMore: false
+        let empty = eng.invoke("music.search", json!({ "query": "晴天" }));
+        assert!(empty.ok);
+        let empty_data = empty.data.unwrap();
+        assert_eq!(empty_data["queriedSources"], json!(0));
+        assert_eq!(empty_data["hasMore"], json!(false));
+        assert_eq!(empty_data["tracks"].as_array().unwrap().len(), 0);
+        assert_eq!(empty_data["items"].as_array().unwrap().len(), 0);
+
+        // Install an idj1 music plugin that returns >20 songs under fallback `songs`/`list` keys
+        let archive = json!({
+            "manifest": {
+                "schema": 1,
+                "id": "com.test.musicsearch",
+                "name": "分页搜歌插件",
+                "version": "1.0.0",
+                "author": { "name": "test" },
+                "type": "music",
+                "adult": false,
+                "minAppVersion": "1.0.0",
+                "entry": "main.js",
+                "permissions": {
+                    "http": ["example.com"],
+                    "media": ["example.com"],
+                    "storage": false
+                },
+                "capabilities": ["search", "play"]
+            },
+            "files": {
+                "main.js": r#"
+                    export default {
+                        async play() { return { url: "https://example.com/a.mp3" }; },
+                        async search({ keyword, page, limit }) {
+                            if (page === 1) {
+                                const songs = [];
+                                for (let i = 1; i <= Math.min(limit, 35); i++) {
+                                    songs.push({ id: "s" + i, title: keyword + " #" + i, artist: "Tester", duration: 200 });
+                                }
+                                return { songs, hasMore: true };
+                            }
+                            return {
+                                list: [
+                                    { id: "s36", title: keyword + " #36", artist: "Tester", duration: 210 }
+                                ],
+                                isEnd: true
+                            };
+                        }
+                    };
+                "#
+            }
+        });
+        let inst = eng.invoke("plugin.install_text", json!({ "text": archive.to_string() }));
+        assert!(inst.ok, "plugin.install_text failed: {:?}", inst.error);
+
+        let p1 = eng.invoke("music.search", json!({ "query": "稻香", "page": 1, "limit": 50 }));
+        assert!(p1.ok, "page 1 failed: {:?}", p1.error);
+        let p1_data = p1.data.unwrap();
+        assert_eq!(p1_data["queriedSources"], json!(1));
+        assert_eq!(p1_data["hasMore"], json!(true));
+        assert_eq!(p1_data["tracks"].as_array().unwrap().len(), 35);
+        assert_eq!(p1_data["items"].as_array().unwrap().len(), 35);
+
+        let p2 = eng.invoke("music.search", json!({ "query": "稻香", "page": 2, "limit": 50 }));
+        assert!(p2.ok, "page 2 failed: {:?}", p2.error);
+        let p2_data = p2.data.unwrap();
+        assert_eq!(p2_data["hasMore"], json!(false));
+        assert_eq!(p2_data["tracks"].as_array().unwrap().len(), 1);
+        assert_eq!(p2_data["tracks"][0]["id"], json!("s36"));
+
+        // Install a MusicFree plugin returning `isEnd: false` on page 1 and `isEnd: true` on page 2
+        let mf_js = r#"
+            module.exports = {
+              platform: "MF分页源",
+              version: "1.0.0",
+              async search(query, page) {
+                if (page === 1) {
+                  return { isEnd: false, data: [{ id: "mf1", title: query + " MF1", artist: "MF", duration: 180 }] };
+                }
+                return { isEnd: true, data: [{ id: "mf2", title: query + " MF2", artist: "MF", duration: 185 }] };
+              }
+            };
+        "#;
+        assert!(
+            eng.invoke(
+                "music.import_script",
+                json!({ "script": mf_js, "protocol": "musicfree" })
+            )
+            .ok
+        );
+
+        let multi_p1 = eng.invoke("music.search", json!({ "query": "稻香", "page": 1, "limit": 50 }));
+        assert!(multi_p1.ok);
+        let multi_p1_data = multi_p1.data.unwrap();
+        assert_eq!(multi_p1_data["queriedSources"], json!(2));
+        assert_eq!(multi_p1_data["hasMore"], json!(true));
+        assert_eq!(multi_p1_data["tracks"].as_array().unwrap().len(), 36);
+
+        let multi_p2 = eng.invoke("music.search", json!({ "query": "稻香", "page": 2, "limit": 50 }));
+        assert!(multi_p2.ok);
+        let multi_p2_data = multi_p2.data.unwrap();
+        assert_eq!(multi_p2_data["hasMore"], json!(false));
+        assert_eq!(multi_p2_data["tracks"].as_array().unwrap().len(), 2);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn live_plugin_detail_synthesizes_playable_line_without_detail_cap_and_when_detail_empty() {
+        let tmp = std::env::temp_dir().join(format!("idj_live_detail_{}", uuid::Uuid::new_v4()));
+        let eng = state::CoreEngine::init(tmp.clone()).unwrap();
+
+        // 1) Detail-less type: "live" plugin (only home + play)
+        let no_detail_live = json!({
+            "manifest": {
+                "schema": 1,
+                "id": "com.test.tvlive",
+                "name": "测试电视直播",
+                "version": "1.0.0",
+                "author": { "name": "test" },
+                "type": "live",
+                "adult": false,
+                "minAppVersion": "1.0.0",
+                "entry": "main.js",
+                "permissions": {
+                    "http": ["example.com"],
+                    "media": ["live.example.com"],
+                    "storage": false
+                },
+                "capabilities": ["home", "play"]
+            },
+            "files": {
+                "main.js": r#"
+                    export default {
+                        async home() {
+                            return {
+                                categories: [{ id: "cctv", name: "央视" }],
+                                items: [{ id: "cctv1", title: "CCTV-1 综合", cover: "https://live.example.com/cctv1.png" }]
+                            };
+                        },
+                        async play({ id, episodeId }) {
+                            return {
+                                streams: [{ name: "高清", url: "https://live.example.com/" + (episodeId || id) + ".m3u8", format: "hls" }]
+                            };
+                        }
+                    };
+                "#
+            }
+        });
+        assert!(
+            eng.invoke(
+                "plugin.install_text",
+                json!({ "text": no_detail_live.to_string() })
+            )
+            .ok
+        );
+
+        let det = eng.invoke(
+            "plugin.detail",
+            json!({
+                "pluginId": "com.test.tvlive",
+                "id": "cctv1",
+                "title": "CCTV-1 综合",
+                "cover": "https://live.example.com/cctv1.png"
+            }),
+        );
+        assert!(det.ok, "detail-less live plugin.detail failed: {:?}", det.error);
+        let d = det.data.unwrap();
+        assert_eq!(d["title"], json!("CCTV-1 综合"));
+        assert_eq!(d["totalEps"], json!(1));
+        assert_eq!(d["episodeLabel"], json!("直播"));
+        let lines = d["lines"].as_array().unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0]["name"], json!("直播频道"));
+        let eps = lines[0]["episodes"].as_array().unwrap();
+        assert_eq!(eps.len(), 1);
+        assert_eq!(eps[0]["id"], json!("cctv1"));
+        assert_eq!(eps[0]["name"], json!("CCTV-1 综合"));
+
+        let play = eng.invoke(
+            "plugin.play",
+            json!({ "pluginId": "com.test.tvlive", "id": "cctv1", "episodeId": "cctv1", "line": "直播频道" }),
+        );
+        assert!(play.ok, "live plugin.play failed: {:?}", play.error);
+        let streams = play.data.unwrap()["streams"].as_array().unwrap().clone();
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0]["format"], json!("hls"));
+
+        // 2) Live plugin declaring "detail" cap that returns empty lines
+        let empty_lines_live = json!({
+            "manifest": {
+                "schema": 1,
+                "id": "com.test.tvlive.emptydetail",
+                "name": "空线路直播",
+                "version": "1.0.0",
+                "author": { "name": "test" },
+                "type": "live",
+                "adult": false,
+                "minAppVersion": "1.0.0",
+                "entry": "main.js",
+                "permissions": { "http": ["example.com"], "storage": false },
+                "capabilities": ["detail", "play"]
+            },
+            "files": {
+                "main.js": r#"
+                    export default {
+                        async detail({ id }) {
+                            return { title: "CCTV-5 体育", desc: "体育频道", lines: [] };
+                        },
+                        async play({ id }) {
+                            return { url: "https://live.example.com/" + id + ".m3u8" };
+                        }
+                    };
+                "#
+            }
+        });
+        assert!(
+            eng.invoke(
+                "plugin.install_text",
+                json!({ "text": empty_lines_live.to_string() })
+            )
+            .ok
+        );
+        let det2 = eng.invoke(
+            "plugin.detail",
+            json!({ "pluginId": "com.test.tvlive.emptydetail", "id": "cctv5" }),
+        );
+        assert!(det2.ok, "empty-lines live plugin.detail failed: {:?}", det2.error);
+        let d2 = det2.data.unwrap();
+        assert_eq!(d2["title"], json!("CCTV-5 体育"));
+        assert_eq!(d2["desc"], json!("体育频道"));
+        assert_eq!(d2["lines"][0]["name"], json!("直播频道"));
+        assert_eq!(d2["lines"][0]["episodes"][0]["id"], json!("cctv5"));
+        assert_eq!(d2["lines"][0]["episodes"][0]["name"], json!("CCTV-5 体育"));
+
+        let play2 = eng.invoke(
+            "plugin.play",
+            json!({ "pluginId": "com.test.tvlive.emptydetail", "id": "cctv5", "episodeId": "cctv5" }),
+        );
+        assert!(play2.ok, "single-url live play failed: {:?}", play2.error);
+        assert_eq!(play2.data.unwrap()["streams"].as_array().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(tmp);
+    }
+
+    #[test]
+    fn local_music_playlists_crud_clone_and_tombstone_persistence() {
+        let tmp = std::env::temp_dir().join(format!("idj_local_pl_{}", uuid::Uuid::new_v4()));
+        let eng = state::CoreEngine::init(tmp.clone()).unwrap();
+
+        let track_a = json!({
+            "id": "s1",
+            "pluginId": "netease",
+            "platform": "netease",
+            "title": "晴天",
+            "artist": "周杰伦",
+            "album": "叶惠美",
+            "cover": "https://img.example.com/a.jpg",
+            "durationMs": 269000
+        });
+        let track_b = json!({
+            "id": "s2",
+            "pluginId": "netease",
+            "platform": "netease",
+            "title": "稻香",
+            "artist": "周杰伦",
+            "album": "魔杰座",
+            "cover": "https://img.example.com/b.jpg",
+            "durationMs": 223000
+        });
+
+        // Create with initial track
+        let created = eng.invoke(
+            "music.create_playlist",
+            json!({ "name": "  深夜听歌  ", "track": track_a }),
+        );
+        assert!(created.ok, "create_playlist failed: {:?}", created.error);
+        let cdata = created.data.unwrap();
+        let pid = cdata["playlist"]["id"].as_str().unwrap().to_string();
+        assert_eq!(cdata["playlist"]["name"], json!("深夜听歌"));
+        assert_eq!(cdata["playlist"]["pluginId"], json!("local"));
+        assert_eq!(cdata["playlist"]["trackCount"], json!(1));
+        assert_eq!(cdata["playlist"]["cover"], json!("https://img.example.com/a.jpg"));
+
+        // Rename
+        let renamed = eng.invoke("music.rename_playlist", json!({ "id": pid, "name": "通勤精选" }));
+        assert!(renamed.ok);
+        assert_eq!(renamed.data.unwrap()["playlists"][0]["name"], json!("通勤精选"));
+
+        // Add duplicate track (must dedup) + new track (must insert at front)
+        let dup_add = eng.invoke(
+            "music.add_track_to_playlist",
+            json!({ "playlistId": pid, "track": track_a }),
+        );
+        assert!(dup_add.ok);
+        let dup_data = dup_add.data.unwrap();
+        assert_eq!(dup_data["added"], json!(false));
+        assert_eq!(dup_data["playlists"][0]["trackCount"], json!(1));
+
+        let add2 = eng.invoke(
+            "music.add_track_to_playlist",
+            json!({ "playlistId": pid, "track": track_b }),
+        );
+        assert!(add2.ok);
+        let add2_data = add2.data.unwrap();
+        assert_eq!(add2_data["added"], json!(true));
+        assert_eq!(add2_data["playlists"][0]["trackCount"], json!(2));
+        assert_eq!(add2_data["playlists"][0]["tracks"][0]["id"], json!("s2"));
+
+        // Remove track
+        let rem = eng.invoke(
+            "music.remove_track_from_playlist",
+            json!({ "playlistId": pid, "trackId": "s2" }),
+        );
+        assert!(rem.ok);
+        let rem_data = rem.data.unwrap();
+        assert_eq!(rem_data["removed"], json!(true));
+        assert_eq!(rem_data["playlists"][0]["trackCount"], json!(1));
+        assert_eq!(rem_data["playlists"][0]["tracks"][0]["id"], json!("s1"));
+
+        // Clone online playlist with dedup
+        let cloned = eng.invoke(
+            "music.clone_playlist",
+            json!({ "name": "热歌榜", "tracks": [track_a, track_a, track_b] }),
+        );
+        assert!(cloned.ok);
+        let cl_data = cloned.data.unwrap();
+        assert_eq!(cl_data["added"], json!(2));
+        assert_eq!(cl_data["skipped"], json!(1));
+        assert_eq!(cl_data["playlists"].as_array().unwrap().len(), 2);
+
+        // Snapshot includes musicLocalPlaylists
+        let snap = eng.invoke("library.snapshot", json!({})).data.unwrap();
+        assert_eq!(snap["musicLocalPlaylists"].as_array().unwrap().len(), 2);
+
+        // Delete first playlist & verify tombstone persists across restart
+        let del = eng.invoke("music.delete_playlist", json!({ "id": pid }));
+        assert!(del.ok);
+        assert_eq!(del.data.unwrap()["playlists"].as_array().unwrap().len(), 1);
+
+        let reopened = library::LibraryStore::open(tmp.clone()).unwrap();
+        assert_eq!(reopened.state.music_local_playlists.len(), 1);
+        assert_eq!(reopened.state.music_local_playlists[0].name, "热歌榜");
+        assert!(
+            reopened
+                .state
+                .deleted_music_playlists
+                .get(&pid)
+                .copied()
+                .unwrap_or(0)
+                > 0,
+            "deleted playlist tombstone must persist in state.json"
         );
 
         let _ = std::fs::remove_dir_all(tmp);

@@ -24,7 +24,7 @@ class SourceManageModal extends StatefulWidget {
 }
 
 class _SourceManageModalState extends State<SourceManageModal> {
-  static const List<String> _bucketOrder = ['shortdrama', 'video', 'cms', 'comic', 'other'];
+  static const List<String> _bucketOrder = ['shortdrama', 'video', 'comic', 'other'];
 
   final _searchCtrl = TextEditingController();
   final _folderNameCtrl = TextEditingController();
@@ -75,12 +75,12 @@ class _SourceManageModalState extends State<SourceManageModal> {
     super.dispose();
   }
 
-  String _bucketKeyFor((String, String, String) s, Set<String> cmsKeys) {
-    if (cmsKeys.contains(s.$1)) return 'cms';
+  String _bucketKeyFor((String, String, String) s) {
     return switch (s.$3) {
       'shortdrama' => 'shortdrama',
       'video' => 'video',
       'comic' => 'comic',
+      'live' => 'live',
       _ => 'other',
     };
   }
@@ -88,16 +88,16 @@ class _SourceManageModalState extends State<SourceManageModal> {
   (String label, IconData icon, Color tint) _bucketMeta(IdjColors c, String key) => switch (key) {
         'shortdrama' => ('短剧插件', Icons.bolt_rounded, c.accent),
         'video' => ('长视频插件', Icons.movie_rounded, c.dark ? const Color(0xFF60A5FA) : const Color(0xFF2563EB)),
-        'cms' => ('采集站', Icons.dns_rounded, c.accentWarm),
         'comic' => ('漫画插件', Icons.auto_stories_rounded, c.dark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED)),
+        'live' => ('直播插件', Icons.live_tv_rounded, c.dark ? const Color(0xFFF87171) : const Color(0xFFDC2626)),
         _ => ('其他片源', Icons.extension_rounded, c.secondary),
       };
 
-  String _typeTag((String, String, String) s, Set<String> cmsKeys) {
-    if (cmsKeys.contains(s.$1)) return '采集站';
+  String _typeTag((String, String, String) s) {
     return switch (s.$3) {
       'shortdrama' => '短剧',
       'comic' => '漫画',
+      'live' => '直播',
       _ => '影视',
     };
   }
@@ -118,11 +118,10 @@ class _SourceManageModalState extends State<SourceManageModal> {
     final c = context.idj;
     final ctrl = widget.ctrl;
     final all = ctrl.allVideoSources;
-    final cmsKeys = ctrl.maccmsSites.map((e) => e.key).toSet();
     final hiddenSet = ctrl.settings.hiddenHomeSources.toSet();
     final visible = all.where((s) => !hiddenSet.contains(s.$1)).toList();
     final hidden = all.where((s) => hiddenSet.contains(s.$1)).toList();
-    final bucketCount = all.map((s) => _bucketKeyFor(s, cmsKeys)).toSet().length;
+    final bucketCount = all.map(_bucketKeyFor).toSet().length;
     final q = _query.trim().toLowerCase();
 
     bool matches((String, String, String) s) {
@@ -130,14 +129,14 @@ class _SourceManageModalState extends State<SourceManageModal> {
       if (_filter == 'visible' && isHidden) return false;
       if (_filter == 'hidden' && !isHidden) return false;
       if (q.isEmpty) return true;
-      final bkLabel = _bucketMeta(c, _bucketKeyFor(s, cmsKeys)).$1;
+      final bkLabel = _bucketMeta(c, _bucketKeyFor(s)).$1;
       return '${s.$2} ${s.$1} $bkLabel'.toLowerCase().contains(q);
     }
 
     final filteredAll = all.where(matches).toList();
     final filteredVisible = visible.where((s) {
       if (q.isEmpty) return true;
-      final bkLabel = _bucketMeta(c, _bucketKeyFor(s, cmsKeys)).$1;
+      final bkLabel = _bucketMeta(c, _bucketKeyFor(s)).$1;
       return '${s.$2} ${s.$1} $bkLabel'.toLowerCase().contains(q);
     }).toList();
 
@@ -345,9 +344,9 @@ class _SourceManageModalState extends State<SourceManageModal> {
                       child: KeyedSubtree(
                         key: ValueKey('src_mode_$_mode'),
                         child: _mode == 0
-                            ? _buildChannelWorkbench(c, ctrl, all, visible, hidden, filteredAll, hiddenSet, cmsKeys)
+                            ? _buildChannelWorkbench(c, ctrl, all, visible, hidden, filteredAll, hiddenSet)
                             : (_mode == 1
-                                ? _buildOrderMode(c, ctrl, visible, filteredVisible, hidden, cmsKeys, q.isEmpty)
+                                ? _buildOrderMode(c, ctrl, visible, filteredVisible, hidden, q.isEmpty)
                                 : _buildFolderEditorMode(c, ctrl, all)),
                       ),
                     ),
@@ -464,12 +463,12 @@ class _SourceManageModalState extends State<SourceManageModal> {
             Expanded(
               child: YMTextField(
                 controller: _folderNameCtrl,
-                placeholder: '文件夹名称（如：短剧、影视、采集站）…',
+                placeholder: '文件夹名称（如：短剧、影视、漫画）…',
                 leadingIcon: Icons.folder_rounded,
               ),
             ),
             const SizedBox(width: 10),
-            for (final entry in [('folder', '默认'), ('bolt', '短剧'), ('film', '影视'), ('server', '采集')])
+            for (final entry in [('folder', '默认'), ('bolt', '短剧'), ('film', '影视'), ('live', '直播')])
               Padding(
                 padding: const EdgeInsets.only(left: 5),
                 child: YMControlSurface(
@@ -613,11 +612,10 @@ class _SourceManageModalState extends State<SourceManageModal> {
     List<(String, String, String)> hidden,
     List<(String, String, String)> filtered,
     Set<String> hiddenSet,
-    Set<String> cmsKeys,
   ) {
     final grouped = <String, List<(String, String, String)>>{};
     for (final s in filtered) {
-      grouped.putIfAbsent(_bucketKeyFor(s, cmsKeys), () => []).add(s);
+      grouped.putIfAbsent(_bucketKeyFor(s), () => []).add(s);
     }
     final activeBuckets = _bucketOrder.where((k) => (grouped[k]?.isNotEmpty ?? false)).toList();
     final rows = <_SourceWorkbenchRow>[];
@@ -919,7 +917,6 @@ class _SourceManageModalState extends State<SourceManageModal> {
     List<(String, String, String)> fullVisible,
     List<(String, String, String)> filteredVisible,
     List<(String, String, String)> hidden,
-    Set<String> cmsKeys,
     bool canDragReorder,
   ) {
     void moveStep(String id, int delta) {
@@ -1005,7 +1002,6 @@ class _SourceManageModalState extends State<SourceManageModal> {
                           c: c,
                           ctrl: ctrl,
                           source: s,
-                          cmsKeys: cmsKeys,
                           index: i,
                           total: filteredVisible.length,
                           showDragHandle: true,
@@ -1026,7 +1022,6 @@ class _SourceManageModalState extends State<SourceManageModal> {
                             c: c,
                             ctrl: ctrl,
                             source: s,
-                            cmsKeys: cmsKeys,
                             index: i,
                             total: filteredVisible.length,
                             showDragHandle: false,
@@ -1080,7 +1075,6 @@ class _SourceManageModalState extends State<SourceManageModal> {
     required IdjColors c,
     required AppController ctrl,
     required (String, String, String) source,
-    required Set<String> cmsKeys,
     required int index,
     required int total,
     required bool showDragHandle,
@@ -1126,7 +1120,7 @@ class _SourceManageModalState extends State<SourceManageModal> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                   decoration: BoxDecoration(color: c.elevated.withValues(alpha: 0.7), borderRadius: BorderRadius.circular(6)),
-                  child: Text(_typeTag(source, cmsKeys), style: TextStyle(color: c.secondary, fontSize: 11)),
+                  child: Text(_typeTag(source), style: TextStyle(color: c.secondary, fontSize: 11)),
                 ),
               ],
             ),

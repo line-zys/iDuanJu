@@ -32,6 +32,7 @@ manga18fx/
 | `permissions.storage` | | `true` = 可用 `host.storage`（每插件 1MB，互相看不到） |
 | `permissions.login` | | `true` = 支持通用账号登录与云同步（独立 Cookie Jar 持久化、可选二维码登录或独立浏览器 `loginUrl` 登录） |
 | `permissions.cookieShare` | | 可选：受控同体系 Cookie 转发 `[{ "from": "a.com", "to": ["api.b.com"], "names": ["sessionid"] }]`；`from`/`to` 必须全在 `permissions.http` 白名单内且须声明 `permissions.login: true`，仅宿主 HTTPS 自动转发，JS 不可读取原始 Cookie |
+| `permissions.proxy` | | 可选：插件级代理策略，支持 `"system"`（默认，跟随系统/应用代理）或 `"direct"`（直连，绕过系统与手动代理，适用于红果等国内源；同时作用于脚本 HTTP 请求、封面/图片加载与音视频播放流） |
 | `loginUrl` | | 可选：网页登录入口（必须是 `https://` 且域名在 `permissions.http` 内）；用于无二维码接口时的通用 WebView 登录或作为扫码登录兜底 |
 | `capabilities` | ✓ | 实现了哪些函数。video/shortdrama 至少 `detail`+`play`；comic 至少 `detail`+`pages`；novel 至少 `detail`+`chapters`+`content`（见 §6.6） |
 | `settings` | | 让用户填的配置项，如镜像地址、API key：`[{ "key": "mirror", "name": "镜像", "type": "text\|select\|secret", "default": "..." }]`。`secret` 类型脚本只拿到句柄，见安全说明 |
@@ -95,19 +96,34 @@ blocks: [
 
 约束：最多读取 80 个块；文本单块最多 12,000 字；图片和视频域名均须在 `permissions.media`（或 `http`）白名单内且受内容过滤与公网 DNS 防 SSRF 校验。单个块无效时 App 跳过该块，其余块正常渲染。
 
-### 二级列表详情（可选）
+### 二级列表详情（可选，支持分页）
 
-App 点击任意卡片时都会先调用 `detail({ id })`，不会根据标题或封面猜测跳转类型。当 `detail()` 返回 `mode: "list"` 和有序 `items`（最多 120 条，沿用 `category()` 的条目结构与内容过滤规则）时，App 显示单列子列表卡片，隐藏顶部「立即播放」按钮；点击子卡片继续走同一个 `detail()` 流程，可递归打开下一级列表、图文混排详情或普通视频详情。未返回 `mode: "list"` 或无有效条目时按普通详情页处理，旧插件完全不受影响。
+App 点击任意卡片时会调用 `detail({ id, page, cursor? })`（首页加载默认 `page = 1`，向下滚动触发下一页时自动传入递增的 `page` 及上一页返回的 `nextCursor`），不会根据标题或封面猜测跳转类型。当 `detail()` 返回 `mode: "list"` 和有序 `items`（单页上限 **2000** 条，沿用 `category()` 的条目结构与内容过滤规则）时，App 显示可切换网格/列表的子作品视图并隐藏顶部「立即播放」按钮；点击子卡片继续走同一个 `detail()` 流程，可递归打开下一级列表、图文混排详情或普通视频详情。未返回 `mode: "list"` 或无有效条目时按普通详情页处理，旧插件（忽略 `page` 且不返回分页字段）完全兼容。
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `mode` | `"list"` | 声明为二级作品列表模式 |
+| `items` | `Array` | 当前页条目列表（单页最多 2000 条，自动按 `id` 去重） |
+| `hasMore` | `boolean?` | 是否还有下一页（默认 `false`）；若下一页无任何新增去重条目，App 会自动停止继续翻页以防死循环 |
+| `total` / `totalCount` | `number?` | 列表总作品数（可选；用于标题统计与「已加载 M / 共 N 部」角标显示） |
+| `nextPage` | `number?` | 可选显式下一页页码（默认 `page + 1`） |
+| `nextCursor` / `cursor` | `string?` | 可选游标令牌；非空时 App 请求下一页会原样通过 `cursor` 参数回传 |
 
 ```js
-return {
-  title: '年度专题合集',
-  mode: 'list',
-  items: [
-    { id: '/item/101', title: '第一篇', cover: 'https://img.example.com/101.jpg', remarks: '图文' },
-    { id: '/item/102', title: '第二篇' }
-  ]
-};
+async detail({ id, page = 1, cursor }) {
+  // ...按 page 或 cursor 请求对应分页...
+  return {
+    title: '年度专题合集',
+    mode: 'list',
+    total: 281,
+    hasMore: page < 10,
+    nextCursor: 'opaque_cursor_token', // 可选
+    items: [
+      { id: '/item/101', title: '第一篇', cover: 'https://img.example.com/101.jpg', remarks: '图文' },
+      { id: '/item/102', title: '第二篇' }
+    ]
+  };
+}
 ```
 
 ## 4. 播放怎么描述（插件不碰播放器）
@@ -178,7 +194,7 @@ return {
 
 | 能力 | 说明 |
 |---|---|
-| `host.http.request(o)` | 唯一的联网方式。只能访问 `permissions.http` 里的域名（跳转后的落点也查），禁止本机/内网地址。自动带本插件自己的 cookie（及声明的 `cookieShare` 规则）。支持 `direct: true` 绕过系统代理直连上游。`cloudflare:'auto'` 时遇到 CF 会由 App 在本插件专用的后台浏览器里过验证再重试 |
+| `host.http.request(o)` | 唯一的联网方式。只能访问 `permissions.http` 里的域名（跳转后的落点也查），禁止本机/内网地址。自动带本插件自己的 cookie（及声明的 `cookieShare` 规则）。支持 `direct: true/false` 按请求覆盖代理策略（缺省遵循 `permissions.proxy`，`"direct"` 时绕过系统/手动代理直连上游）。`cloudflare:'auto'` 时遇到 CF 会由 App 在本插件专用的后台浏览器里过验证再重试 |
 | `host.html.parse(text)` | 原生 HTML 解析，`select(css)` / `selectFirst(css)` / `text()` / `attr()` / `html()`。比在 JS 里用正则快得多 |
 | `host.crypto.*` | md5 / sha1 / sha256 / hmac / aes(cbc/ecb/ctr/gcm) / rsa 公钥加密与验签 / 随机数 |
 | `host.codec.*` | base64、hex、gunzip、`unpackPacker`（解 `eval(function(p,a,c,k,e,d)…)`，纯字符串替换，不执行） |
@@ -214,6 +230,7 @@ return {
 | `search` | `{ keyword, page?, limit? }` | `{ items: [Track] }` |
 | `charts` | `{ limit? }` | `{ items: [{ id, name, subtitle?, updatedLabel?, cover?, tracks: [Track] }] }` |
 | `playlists` | `{ limit? }` | `{ items: [{ id, name, subtitle?, cover?, trackCount?, playCountText?, tracks?: [Track] }], personalized? }` |
+| `searchPlaylists` | `{ keyword, page?, limit? }` | `{ items: [{ id, name, subtitle?, cover?, trackCount?, playCountText?, tracks?: [Track] }] }`（在线搜索歌单，点开后复用 `playlistDetail`） |
 | `playlistDetail` | `{ id }` | `{ tracks: [Track] }` |
 | `daily` | `{ limit? }` | `{ items: [Track], personalized? }` |
 | `fm` | `{ limit? }` | `{ items: [Track], personalized?, sourceLabel? }` |

@@ -73,21 +73,42 @@ fun TvPlayerScreen(seriesId: String, startEp: Int, lineId: String? = null) {
     DisposableEffect(panels) { onDispose { panels.close() } }
     val prefsContext = ctx.applicationContext
     var danmaku by remember(prefsContext) { mutableStateOf(PlayerPrefs.getDanmaku(prefsContext)) }
-    val handlers = playerHandlers(session, toast, panels) {
+    val toggleDanmaku: () -> Unit = {
         danmaku = !danmaku
         PlayerPrefs.setDanmaku(prefsContext, danmaku)
     }
+    val handlers = playerHandlers(
+        session = session,
+        toast = toast,
+        panels = panels,
+        onDanmaku = toggleDanmaku,
+        onDanmakuSettings = {
+            panels.danmaku(
+                isEnabled = { danmaku },
+                onToggleEnabled = toggleDanmaku,
+                onToast = toast::show,
+            )
+        },
+    )
     PlayerLifecycle(session)
     PlayerChromeTiming(keys, session, host)
     ResumeNotice(session, startEp, toast)
     // Let the overlay own navigation; otherwise a stale seek focus can consume Left/Right.
     TvPageKeys { !host.isShowing && keys.handleKey(it) }
     TvPageBack { keys.handleBack() }
-    TvPlayerStage(seriesId, startEp, session, keys, danmaku, handlers)
+    TvPlayerStage(seriesId, startEp, session, keys, danmaku, panels.isDanmakuPanelOpen, handlers)
 }
 
 @Composable
-private fun TvPlayerStage(seriesId: String, startEp: Int, session: PlayerSession, keys: TvPlayerKeys, danmaku: Boolean, handlers: TvPlayerHandlers) {
+private fun TvPlayerStage(
+    seriesId: String,
+    startEp: Int,
+    session: PlayerSession,
+    keys: TvPlayerKeys,
+    danmaku: Boolean,
+    danmakuPreview: Boolean,
+    handlers: TvPlayerHandlers,
+) {
     val registry = LocalTvRegistry.current
     val error = session.error
     val host = LocalTvOverlayHost.current
@@ -111,7 +132,7 @@ private fun TvPlayerStage(seriesId: String, startEp: Int, session: PlayerSession
             if (error != null) {
                 TvPlaybackError(session, error, Modifier.align(Alignment.Center))
             } else {
-                if (danmaku) TvPlayerDanmaku(session)
+                if (danmaku || danmakuPreview) TvPlayerDanmaku(session, previewActive = danmakuPreview)
                 // A dedicated stage target keeps the root remote dispatcher connected without hidden buttons.
                 val stageFocus = remember { FocusRequester() }
                 if (!keys.isChromeVisible) {
@@ -121,7 +142,7 @@ private fun TvPlayerStage(seriesId: String, startEp: Int, session: PlayerSession
                     TvPlayerChrome(session, handlers, danmakuEnabled = danmaku, hasOverlay = host.isShowing)
                 }
                 // Restart focus recovery when the seek target enters or leaves the chrome, not on each clock tick.
-                val canSeek = session.clock.dur > 0L
+                val canSeek = !session.live && session.clock.dur > 0L
                 LaunchedEffect(keys.isChromeVisible, host.isShowing, canSeek) {
                     if (host.isShowing) return@LaunchedEffect
                     if (keys.isChromeVisible) {
@@ -137,7 +158,7 @@ private fun TvPlayerStage(seriesId: String, startEp: Int, session: PlayerSession
                         stageFocus.requestFocus()
                     }
                 }
-                val status = session.status.ifEmpty { if (session.buffering || !session.firstFrame) "缓冲中…" else "" }
+                val status = session.status.ifEmpty { if (session.buffering || !session.firstFrame) (if (session.live) "正在连接…" else "缓冲中…") else "" }
                 if (status.isNotEmpty()) {
                     Text(status, color = Color.White, fontSize = TvDimens.textBody, modifier = Modifier.align(Alignment.Center))
                 }
@@ -170,8 +191,8 @@ private fun ResumeNotice(session: PlayerSession, startEp: Int, toast: TvToast) {
     val progress = remember(session.seriesId) { IdjApp.instance.library.progress(session.seriesId) }
     val shouldResume = remember(progress) { app.iduanju.ui.tv.shouldResumeAt(progress, startEp) }
     var shown by remember { mutableStateOf(false) }
-    LaunchedEffect(session.firstFrame) {
-        if (!shouldResume || shown || !session.firstFrame || progress == null) return@LaunchedEffect
+    LaunchedEffect(session.firstFrame, session.live) {
+        if (session.live || !shouldResume || shown || !session.firstFrame || progress == null) return@LaunchedEffect
         shown = true
         toast.show("已从 ${app.iduanju.ui.tv.formatSeconds(progress.seconds)} 继续播放第 ${startEp} 集")
     }
@@ -209,13 +230,20 @@ private fun PlayerChromeTiming(keys: TvPlayerKeys, session: PlayerSession, host:
 }
 
 @Composable
-private fun playerHandlers(session: PlayerSession, toast: TvToast, panels: TvPlayerPanels, onDanmaku: () -> Unit): TvPlayerHandlers {
+private fun playerHandlers(
+    session: PlayerSession,
+    toast: TvToast,
+    panels: TvPlayerPanels,
+    onDanmaku: () -> Unit,
+    onDanmakuSettings: () -> Unit,
+): TvPlayerHandlers {
     val lib = IdjApp.instance.library
     return TvPlayerHandlers(
         onEpisodes = panels::episodes,
         onSpeed = panels::speed,
         onQuality = panels::quality,
         onDanmaku = onDanmaku,
+        onDanmakuSettings = onDanmakuSettings,
         onFavorite = {
             val detail = session.detail
             val added = !lib.isFavorite(session.seriesId)
@@ -227,21 +255,27 @@ private fun playerHandlers(session: PlayerSession, toast: TvToast, panels: TvPla
 
 /** Same sources, filtering, settings and Media3 clock as the phone player. */
 @Composable
-private fun TvPlayerDanmaku(session: PlayerSession) {
-    val episode = session.episode ?: return
-    if (session.channelList || !session.danmakuCapable || episode.vid.isBlank()) return
+private fun TvPlayerDanmaku(session: PlayerSession, previewActive: Boolean = false) {
+    val episode = session.episode
+    if (session.channelList) return
+    var everCapable by androidx.compose.runtime.remember(session.seriesId) { androidx.compose.runtime.mutableStateOf(false) }
+    if (session.danmakuCapable) everCapable = true
+    if (!previewActive && (!(session.danmakuCapable || everCapable) || episode == null || episode.vid.isBlank())) return
     val externalUrl = session.danmakuUrl
-    // A line can supply a different comment source even for the same episode.
-    androidx.compose.runtime.key(session.seriesId, episode.vid, externalUrl, session.stream?.lan) {
+    androidx.compose.runtime.key(session.seriesId) {
         DanmakuOverlay(
             player = session.player,
             seriesId = session.seriesId,
-            vid = episode.vid,
+            vid = episode?.vid.orEmpty(),
             laneTop = 44.dp,
             bottomLimit = 110.dp,
+            previewActive = previewActive,
             externalUrl = externalUrl,
             externalLan = session.stream?.lan ?: true,
             playing = session.playing,
+            transitionSeq = session.transitionSeq,
+            lastTransitionSeamless = session.lastTransitionSeamless,
+            previousEpisodeDurationSec = session.previousEpisodeDurationSec,
         ) { android.util.Log.i("IDJ", "TV danmaku: $it") }
     }
 }

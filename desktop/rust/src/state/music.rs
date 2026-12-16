@@ -1,5 +1,6 @@
 use super::helpers::{extract_headers_map, opt_str_field, parse_lyrics_value, str_field, str_vec};
 use super::CoreEngine;
+use crate::library::trim_btreemap_ts;
 use crate::models::{
     InstalledPlugin, MusicChart, MusicPlaylist, MusicPluginConfig, MusicResolveResult, MusicTrack, PluginType,
 };
@@ -10,6 +11,7 @@ use crate::music_runtime::{
 use crate::plugin_runtime::invoke_idj1;
 use crate::proxy::ProxyTicket;
 use crate::security::{is_blocked_private_host, is_safe_playback_url};
+use crate::sync::music::canonical_track_key;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -215,6 +217,54 @@ impl CoreEngine {
         Ok(json!({ "charts": all }))
     }
 
+    fn parse_idj1_playlists(&self, raw: &Value, pl: &InstalledPlugin, limit: usize) -> Vec<MusicPlaylist> {
+        let arr = raw
+            .get("items")
+            .and_then(|v| v.as_array())
+            .or_else(|| raw.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut list = Vec::new();
+        for item in arr.iter().take(limit) {
+            let rid = str_field(item.get("id"));
+            let name = str_field(item.get("name"));
+            if rid.is_empty() || name.is_empty() {
+                continue;
+            }
+            let tracks = self.parse_idj1_tracks(item.get("tracks"), pl, 200);
+            let cnt = item
+                .get("trackCount")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(tracks.len());
+            let play_count_text = str_field(item.get("playCountText"));
+            let subtitle = opt_str_field(item.get("subtitle")).unwrap_or_else(|| {
+                if play_count_text.is_empty() {
+                    pl.manifest.name.clone()
+                } else {
+                    format!("{} · {}", pl.manifest.name, play_count_text)
+                }
+            });
+            list.push(MusicPlaylist {
+                id: rid,
+                plugin_id: pl.id.clone(),
+                plugin_name: pl.manifest.name.clone(),
+                name,
+                subtitle,
+                cover: self.proxy_image_if_needed(pl, &str_field(item.get("cover")), None, None),
+                track_count: cnt,
+                play_count_text,
+                is_subscribed: item
+                    .get("isSubscribed")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false),
+                created_at_ms: 0,
+                tracks,
+            });
+        }
+        list
+    }
+
     pub(super) async fn music_playlists(&self, filter_pid: Option<&str>) -> Result<Value, (String, String)> {
         let targets = self.enabled_idj1_music_plugins("playlists", filter_pid);
         let futs = targets.into_iter().map(|pl| async move {
@@ -234,49 +284,7 @@ impl CoreEngine {
                 return (Vec::new(), false);
             };
             let personalized = raw.get("personalized").and_then(|v| v.as_bool()).unwrap_or(false);
-            let arr = raw
-                .get("items")
-                .and_then(|v| v.as_array())
-                .or_else(|| raw.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let mut list = Vec::new();
-            for item in arr.iter().take(12) {
-                let rid = str_field(item.get("id"));
-                let name = str_field(item.get("name"));
-                if rid.is_empty() || name.is_empty() {
-                    continue;
-                }
-                let tracks = self.parse_idj1_tracks(item.get("tracks"), &pl, 200);
-                let cnt = item
-                    .get("trackCount")
-                    .and_then(|v| v.as_u64())
-                    .map(|n| n as usize)
-                    .unwrap_or(tracks.len());
-                let play_count_text = str_field(item.get("playCountText"));
-                let subtitle = opt_str_field(item.get("subtitle")).unwrap_or_else(|| {
-                    if play_count_text.is_empty() {
-                        pl.manifest.name.clone()
-                    } else {
-                        format!("{} · {}", pl.manifest.name, play_count_text)
-                    }
-                });
-                list.push(MusicPlaylist {
-                    id: rid,
-                    plugin_id: pl.id.clone(),
-                    plugin_name: pl.manifest.name.clone(),
-                    name,
-                    subtitle,
-                    cover: self.proxy_image_if_needed(&pl, &str_field(item.get("cover")), None, None),
-                    track_count: cnt,
-                    play_count_text,
-                    is_subscribed: item
-                        .get("isSubscribed")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false),
-                    tracks,
-                });
-            }
+            let list = self.parse_idj1_playlists(&raw, &pl, 12);
             (list, personalized)
         });
         let res = join_all(futs).await;
@@ -287,6 +295,55 @@ impl CoreEngine {
             personalized |= p;
         }
         Ok(json!({ "playlists": playlists, "personalized": personalized }))
+    }
+
+    pub(super) async fn music_search_playlists(
+        &self,
+        query: &str,
+        filter_pid: Option<&str>,
+        limit: usize,
+    ) -> Result<Value, (String, String)> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(json!({ "playlists": [], "onlineSources": 0 }));
+        }
+        let per_limit = limit.clamp(4, 30);
+        let targets = self.enabled_idj1_music_plugins("searchPlaylists", filter_pid);
+        let online_sources = targets.len();
+        let q_owned = q.to_string();
+        let futs = targets.into_iter().map(|pl| {
+            let kw = q_owned.clone();
+            async move {
+                let Ok((_, script, dir)) = self.load_plugin_bundle(&pl.id) else {
+                    return Vec::new();
+                };
+                let Ok(raw) = invoke_idj1(
+                    pl.clone(),
+                    script,
+                    dir,
+                    "searchPlaylists".into(),
+                    json!({ "keyword": kw, "page": 1, "limit": per_limit }),
+                    self.log_sink(),
+                )
+                .await
+                else {
+                    return Vec::new();
+                };
+                self.parse_idj1_playlists(&raw, &pl, per_limit)
+            }
+        });
+        let batches = join_all(futs).await;
+        let mut playlists = Vec::new();
+        let mut seen = HashSet::new();
+        for batch in batches {
+            for pl in batch {
+                let key = format!("{}:{}", pl.plugin_id, pl.id);
+                if seen.insert(key) {
+                    playlists.push(pl);
+                }
+            }
+        }
+        Ok(json!({ "playlists": playlists, "onlineSources": online_sources }))
     }
 
     pub(super) async fn music_playlist_detail(&self, pid: &str, id: &str) -> Result<Value, (String, String)> {
@@ -414,6 +471,7 @@ impl CoreEngine {
                                 .get("isSubscribed")
                                 .and_then(|v| v.as_bool())
                                 .unwrap_or(false),
+                            created_at_ms: 0,
                             tracks,
                         });
                     }
@@ -440,13 +498,36 @@ impl CoreEngine {
         )
         .await?;
         let songs = self.parse_idj1_tracks(raw.get("hotSongs").or_else(|| raw.get("tracks")), &plugin, 100);
+        let artist_cover = self.proxy_image_if_needed(&plugin, &str_field(raw.get("cover")), None, None);
+        let albums = match raw.get("albums").and_then(|v| v.as_array()) {
+            Some(arr) => Value::Array(
+                arr.iter()
+                    .map(|item| {
+                        if let Some(obj) = item.as_object() {
+                            let mut cloned = obj.clone();
+                            let raw_c = str_field(cloned.get("cover"));
+                            if !raw_c.is_empty() {
+                                cloned.insert(
+                                    "cover".to_string(),
+                                    Value::String(self.proxy_image_if_needed(&plugin, &raw_c, None, None)),
+                                );
+                            }
+                            Value::Object(cloned)
+                        } else {
+                            item.clone()
+                        }
+                    })
+                    .collect(),
+            ),
+            None => json!([]),
+        };
         Ok(json!({
             "id": opt_str_field(raw.get("id")).unwrap_or_else(|| id.to_string()),
             "name": opt_str_field(raw.get("name")).unwrap_or_else(|| name.to_string()),
-            "cover": str_field(raw.get("cover")),
+            "cover": artist_cover,
             "bio": str_field(raw.get("bio")),
             "hotSongs": songs,
-            "albums": raw.get("albums").cloned().unwrap_or(json!([]))
+            "albums": albums
         }))
     }
 
@@ -468,11 +549,12 @@ impl CoreEngine {
         )
         .await?;
         let tracks = self.parse_idj1_tracks(raw.get("tracks").or_else(|| raw.get("items")), &plugin, 200);
+        let album_cover = self.proxy_image_if_needed(&plugin, &str_field(raw.get("cover")), None, None);
         Ok(json!({
             "id": opt_str_field(raw.get("id")).unwrap_or_else(|| id.to_string()),
             "name": opt_str_field(raw.get("name")).unwrap_or_else(|| name.to_string()),
             "artist": opt_str_field(raw.get("artist")).unwrap_or_else(|| artist.to_string()),
-            "cover": str_field(raw.get("cover")),
+            "cover": album_cover,
             "releaseDate": str_field(raw.get("releaseDate")),
             "description": str_field(raw.get("description")),
             "tracks": tracks
@@ -484,11 +566,13 @@ impl CoreEngine {
         if is_blocked_private_host(parsed.host_str().unwrap_or("")) {
             return Err(("E_PERMISSION".into(), "禁止内网地址".into()));
         }
-        let client = reqwest::Client::builder()
-            .connect_timeout(std::time::Duration::from_secs(10))
-            .timeout(std::time::Duration::from_secs(25))
-            .build()
-            .map_err(|e| ("E_INTERNAL".into(), e.to_string()))?;
+        let client = crate::net_proxy::apply_proxy_policy(
+            reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(25)),
+        )
+        .build()
+        .map_err(|e| ("E_INTERNAL".into(), e.to_string()))?;
         let text = client
             .get(parsed)
             .send()
@@ -605,37 +689,90 @@ impl CoreEngine {
         Ok(json!(cfg))
     }
 
+    fn extract_search_track_array<'a>(raw: &'a Value) -> Option<&'a Value> {
+        if raw.is_array() {
+            return Some(raw);
+        }
+        let obj = raw.as_object()?;
+        for key in ["items", "songs", "list", "data"] {
+            if let Some(v) = obj.get(key) {
+                if v.is_array() {
+                    return Some(v);
+                }
+                if let Some(sub) = v.as_object() {
+                    for sub_key in ["items", "songs", "list", "data"] {
+                        if let Some(sv) = sub.get(sub_key) {
+                            if sv.is_array() {
+                                return Some(sv);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn parse_search_has_more(raw: &Value, parsed_count: usize, limit: usize) -> bool {
+        if parsed_count == 0 {
+            return false;
+        }
+        if let Some(obj) = raw.as_object() {
+            if let Some(hm) = obj.get("hasMore").and_then(|v| v.as_bool()) {
+                return hm;
+            }
+            if let Some(is_end) = obj.get("isEnd").and_then(|v| v.as_bool()) {
+                return !is_end;
+            }
+        }
+        parsed_count >= limit.min(15)
+    }
+
     pub(super) async fn search_music(
         &self,
         query: &str,
         filter_pid: Option<&str>,
+        page: usize,
+        limit: usize,
     ) -> Result<Value, (String, String)> {
-        if query.is_empty() {
-            return Ok(json!({ "tracks": [] }));
+        let q = query.trim();
+        let page = page.max(1);
+        let limit = limit.clamp(10, 100);
+        if q.is_empty() {
+            return Ok(json!({
+                "tracks": [],
+                "items": [],
+                "hasMore": false,
+                "queriedSources": 0,
+                "page": page
+            }));
         }
         // 1) All enabled idj1 `type: "music"` plugins concurrently
         let idj_targets = self.enabled_idj1_music_plugins("search", filter_pid);
+        let idj_count = idj_targets.len();
         let idj_futs = idj_targets.into_iter().map(|pl| {
-            let q = query.to_string();
+            let q = q.to_string();
             async move {
                 let Ok((_, script, dir)) = self.load_plugin_bundle(&pl.id) else {
-                    return Vec::new();
+                    return (Vec::new(), false);
                 };
                 match invoke_idj1(
                     pl.clone(),
                     script,
                     dir,
                     "search".into(),
-                    json!({ "keyword": q, "page": 1, "limit": 20 }),
+                    json!({ "keyword": q, "page": page, "limit": limit }),
                     self.log_sink(),
                 )
                 .await
                 {
                     Ok(raw) => {
-                        let arr = raw.get("items").or(Some(&raw));
-                        self.parse_idj1_tracks(arr, &pl, 20)
+                        let arr = Self::extract_search_track_array(&raw);
+                        let list = self.parse_idj1_tracks(arr, &pl, limit);
+                        let has_more = Self::parse_search_has_more(&raw, list.len(), limit);
+                        (list, has_more)
                     }
-                    Err(_) => Vec::new(),
+                    Err(_) => (Vec::new(), false),
                 }
             }
         });
@@ -650,15 +787,27 @@ impl CoreEngine {
             .filter(|m| m.enabled && (filter_pid.is_none() || filter_pid == Some(m.id.as_str())))
             .cloned()
             .collect();
+        let legacy_searchable_count = legacy_sources
+            .iter()
+            .filter(|src| {
+                (src.protocol == "nas" && src.nas_config.is_some())
+                    || (src.protocol == "musicfree" && src.capabilities.iter().any(|c| c == "search"))
+            })
+            .count();
+        let queried_sources = idj_count + legacy_searchable_count;
+
         let legacy_futs = legacy_sources.into_iter().map(|src| {
-            let q = query.to_string();
+            let q = q.to_string();
             async move {
                 let mut tracks = Vec::new();
+                let mut has_more = false;
                 if src.protocol == "nas" {
-                    if let Some(ref ncfg) = src.nas_config {
-                        if let Ok(mut list) = nas_fetch_tracks(ncfg, Some(&q), &src.id).await {
-                            self.proxy_nas_track_covers(&mut list);
-                            tracks.extend(list);
+                    if page == 1 {
+                        if let Some(ref ncfg) = src.nas_config {
+                            if let Ok(mut list) = nas_fetch_tracks(ncfg, Some(&q), &src.id).await {
+                                self.proxy_nas_track_covers(&mut list);
+                                tracks.extend(list);
+                            }
                         }
                     }
                 } else if src.protocol == "musicfree"
@@ -667,24 +816,37 @@ impl CoreEngine {
                     if let Ok(res) = invoke_musicfree(
                         src.clone(),
                         "search".into(),
-                        json!({ "query": q, "page": 1, "type": "music" }),
+                        json!({ "query": q, "page": page, "type": "music" }),
                     )
                     .await
                     {
-                        if let Some(arr) = res.get("data").and_then(|v| v.as_array()) {
-                            for t in arr {
+                        if let Some(arr) =
+                            Self::extract_search_track_array(&res).and_then(|v| v.as_array())
+                        {
+                            for t in arr.iter().take(limit) {
                                 let id = str_field(t.get("id"));
-                                let title = str_field(t.get("title"));
+                                let title = str_field(t.get("title").or_else(|| t.get("name")));
                                 if id.is_empty() || title.is_empty() {
                                     continue;
                                 }
+                                let dur_raw =
+                                    t.get("duration").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                                let duration_ms = if dur_raw > 10_000.0 {
+                                    dur_raw as i64
+                                } else {
+                                    (dur_raw * 1000.0) as i64
+                                };
                                 tracks.push(MusicTrack {
                                     id,
                                     plugin_id: src.id.clone(),
                                     platform: src.name.clone(),
                                     title,
-                                    artist: str_field(t.get("artist")),
-                                    album: str_field(t.get("album")),
+                                    artist: str_field(
+                                        t.get("artist").or_else(|| t.get("singer")),
+                                    ),
+                                    album: str_field(
+                                        t.get("album").or_else(|| t.get("albumName")),
+                                    ),
                                     cover: {
                                         let raw_c = str_field(
                                             t.get("artwork")
@@ -705,11 +867,7 @@ impl CoreEngine {
                                             raw_c
                                         }
                                     },
-                                    duration_ms: t
-                                        .get("duration")
-                                        .and_then(|v| v.as_i64())
-                                        .unwrap_or(0)
-                                        * 1000,
+                                    duration_ms,
                                     quality_label: "标准".into(),
                                     entitlement: "full".into(),
                                     raw: Some(t.clone()),
@@ -717,27 +875,63 @@ impl CoreEngine {
                                 });
                             }
                         }
+                        has_more = if tracks.is_empty() {
+                            false
+                        } else if res
+                            .get("hasExplicitIsEnd")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false)
+                        {
+                            !res.get("isEnd").and_then(|v| v.as_bool()).unwrap_or(true)
+                        } else if let Some(hm) = res.get("hasMore").and_then(|v| v.as_bool()) {
+                            hm
+                        } else {
+                            tracks.len() >= limit.min(15)
+                        };
                     }
                 }
-                tracks
+                (tracks, has_more)
             }
         });
 
         let (idj_res, legacy_res) =
             futures_util::future::join(join_all(idj_futs), join_all(legacy_futs)).await;
+        let mut any_has_more = false;
+        let mut buckets: Vec<Vec<MusicTrack>> = Vec::new();
+        for (batch, hm) in idj_res.into_iter().chain(legacy_res.into_iter()) {
+            if hm {
+                any_has_more = true;
+            }
+            if !batch.is_empty() {
+                buckets.push(batch);
+            }
+        }
+        let max_len = buckets.iter().map(|b| b.len()).max().unwrap_or(0);
         let mut tracks: Vec<MusicTrack> = Vec::new();
-        for batch in idj_res {
-            tracks.extend(batch);
+        let mut seen: HashSet<(String, String)> = HashSet::new();
+        for i in 0..max_len {
+            for b in &buckets {
+                if let Some(t) = b.get(i) {
+                    if seen.insert((t.plugin_id.clone(), t.id.clone())) {
+                        tracks.push(t.clone());
+                    }
+                }
+            }
         }
-        for batch in legacy_res {
-            tracks.extend(batch);
-        }
-        Ok(json!({ "tracks": tracks }))
+        let has_more = any_has_more && !tracks.is_empty();
+        Ok(json!({
+            "tracks": tracks,
+            "items": tracks,
+            "hasMore": has_more,
+            "queriedSources": queried_sources,
+            "page": page
+        }))
     }
 
     pub(super) fn proxy_nas_track_covers(&self, tracks: &mut [MusicTrack]) {
+        let force_proxy = crate::net_proxy::should_proxy_external_media();
         for t in tracks.iter_mut() {
-            if !t.stream_headers.is_empty()
+            if (!t.stream_headers.is_empty() || force_proxy)
                 && (t.cover.starts_with("http://") || t.cover.starts_with("https://"))
             {
                 t.cover = self.proxy.register_image(ProxyTicket {
@@ -807,7 +1001,7 @@ impl CoreEngine {
                 self.push_log(&plugin.id, "WARN", &format!("丢弃非公网/非法音乐流地址：{}", url));
                 continue;
             }
-            let proxied_url = if headers.is_empty() {
+            let proxied_url = if headers.is_empty() && !crate::net_proxy::should_proxy_external_streams() {
                 Some(url.clone())
             } else {
                 Some(self.proxy.register_stream(ProxyTicket {
@@ -861,7 +1055,7 @@ impl CoreEngine {
         let direct_url = str_field(track.get("streamUrl"));
         if direct_url.starts_with("http://") || direct_url.starts_with("https://") {
             let hdrs = extract_headers_map(track.get("streamHeaders"));
-            let proxied = if hdrs.is_empty() {
+            let proxied = if hdrs.is_empty() && !crate::net_proxy::should_proxy_external_streams() {
                 Some(direct_url.clone())
             } else {
                 Some(self.proxy.register_stream(ProxyTicket {
@@ -878,7 +1072,8 @@ impl CoreEngine {
                 quality: opt_str_field(track.get("qualityLabel")).unwrap_or(quality),
                 entitlement: opt_str_field(track.get("entitlement")).unwrap_or_else(|| "full".into()),
                 actual_source: str_field(track.get("platform")),
-                cover: opt_str_field(track.get("cover")),
+                cover: opt_str_field(track.get("cover"))
+                    .map(|c| self.proxy_plain_external_image_if_needed(&c)),
                 album: opt_str_field(track.get("album")),
             }));
         }
@@ -945,16 +1140,17 @@ impl CoreEngine {
                     let url = str_field(res.get("url"));
                     if !url.is_empty() {
                         let headers = extract_headers_map(res.get("headers"));
-                        let proxied_url = if headers.is_empty() {
-                            Some(url.clone())
-                        } else {
-                            Some(self.proxy.register_stream(ProxyTicket {
-                                url: url.clone(),
-                                headers: headers.clone(),
-                                format: "audio".into(),
-                                ..Default::default()
-                            }))
-                        };
+                        let proxied_url =
+                            if headers.is_empty() && !crate::net_proxy::should_proxy_external_streams() {
+                                Some(url.clone())
+                            } else {
+                                Some(self.proxy.register_stream(ProxyTicket {
+                                    url: url.clone(),
+                                    headers: headers.clone(),
+                                    format: "audio".into(),
+                                    ..Default::default()
+                                }))
+                            };
                         return Ok(json!(MusicResolveResult {
                             url,
                             proxied_url,
@@ -962,7 +1158,8 @@ impl CoreEngine {
                             quality: format!("{} · {}", quality, src.name),
                             entitlement: "full".into(),
                             actual_source: src.name,
-                            cover: opt_str_field(res.get("artwork").or_else(|| res.get("cover"))),
+                            cover: opt_str_field(res.get("artwork").or_else(|| res.get("cover")))
+                                .map(|c| self.proxy_plain_external_image_if_needed(&c)),
                             album: opt_str_field(res.get("album")),
                         }));
                     }
@@ -993,8 +1190,9 @@ impl CoreEngine {
                 "wy".to_string()
             };
             let lx_quality = match quality.as_str() {
+                "hires" | "flac24bit" => "flac24bit",
                 "lossless" | "flac" => "flac",
-                "high" => "320k",
+                "high" | "exhigh" | "320k" => "320k",
                 _ => "128k",
             };
             let song_info = json!({
@@ -1147,7 +1345,9 @@ impl CoreEngine {
                             let url = str_field(res.get("url"));
                             if !url.is_empty() && is_safe_playback_url(&url, true) {
                                 let headers = extract_headers_map(res.get("headers"));
-                                let proxied_url = if headers.is_empty() {
+                                let proxied_url = if headers.is_empty()
+                                    && !crate::net_proxy::should_proxy_external_streams()
+                                {
                                     Some(url.clone())
                                 } else {
                                     Some(self.proxy.register_stream(ProxyTicket {
@@ -1169,7 +1369,8 @@ impl CoreEngine {
                                     quality: format!("{} · {}", quality, mf.name),
                                     entitlement: "full".into(),
                                     actual_source: mf.name,
-                                    cover: opt_str_field(res.get("artwork").or_else(|| res.get("cover"))),
+                                    cover: opt_str_field(res.get("artwork").or_else(|| res.get("cover")))
+                                        .map(|c| self.proxy_plain_external_image_if_needed(&c)),
                                     album: opt_str_field(res.get("album")),
                                 }));
                             }
@@ -1250,8 +1451,9 @@ impl CoreEngine {
                 "wy".to_string()
             };
             let lx_quality = match quality.as_str() {
+                "hires" | "flac24bit" => "flac24bit",
                 "lossless" | "flac" => "flac",
-                "high" => "320k",
+                "high" | "exhigh" | "320k" => "320k",
                 _ => "128k",
             };
             let song_info = json!({
@@ -1395,16 +1597,17 @@ impl CoreEngine {
                     let url = str_field(res.get("url"));
                     if !url.is_empty() && is_safe_playback_url(&url, true) && seen_urls.insert(url.clone()) {
                         let headers = extract_headers_map(res.get("headers"));
-                        let proxied = if headers.is_empty() {
-                            url.clone()
-                        } else {
-                            self.proxy.register_stream(ProxyTicket {
-                                url: url.clone(),
-                                headers,
-                                format: "audio".into(),
-                                ..Default::default()
-                            })
-                        };
+                        let proxied =
+                            if headers.is_empty() && !crate::net_proxy::should_proxy_external_streams() {
+                                url.clone()
+                            } else {
+                                self.proxy.register_stream(ProxyTicket {
+                                    url: url.clone(),
+                                    headers,
+                                    format: "audio".into(),
+                                    ..Default::default()
+                                })
+                            };
                         alts.push(json!({
                             "id": format!("alt_mf_{}", mf.id),
                             "sourceLabel": format!("MusicFree · {}", mf.name),
@@ -1505,5 +1708,288 @@ impl CoreEngine {
             .await
             .map(|l| json!(l))
             .map_err(|e| ("E_NOT_FOUND".into(), e))
+    }
+
+    // ==================== Desktop Local Custom Playlists ====================
+
+    pub(super) fn music_local_playlists(&self) -> Value {
+        let s = self.store.read();
+        json!({ "playlists": s.state.music_local_playlists })
+    }
+
+    pub(super) fn music_create_playlist(
+        &self,
+        name: &str,
+        initial_track: Option<MusicTrack>,
+    ) -> Result<Value, (String, String)> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(("E_INVALID".into(), "歌单名称不能为空".into()));
+        }
+        let tracks: Vec<MusicTrack> = initial_track.into_iter().collect();
+        let cover = tracks
+            .iter()
+            .find(|t| !t.cover.trim().is_empty())
+            .map(|t| t.cover.trim().to_string())
+            .unwrap_or_default();
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let pl = MusicPlaylist {
+            id: uuid::Uuid::new_v4().to_string(),
+            plugin_id: "local".into(),
+            plugin_name: "本机歌单".into(),
+            name: trimmed.to_string(),
+            subtitle: format!("自建歌单 · {} 首", tracks.len()),
+            cover,
+            track_count: tracks.len(),
+            play_count_text: String::new(),
+            is_subscribed: false,
+            created_at_ms: now_ms,
+            tracks,
+        };
+        let mut s = self.store.write();
+        s.state.deleted_music_playlists.remove(&pl.id);
+        s.state.music_local_playlists.insert(0, pl.clone());
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({
+            "playlist": pl,
+            "playlists": s.state.music_local_playlists
+        }))
+    }
+
+    pub(super) fn music_rename_playlist(&self, id: &str, name: &str) -> Result<Value, (String, String)> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(("E_INVALID".into(), "歌单名称不能为空".into()));
+        }
+        let mut s = self.store.write();
+        let Some(pl) = s.state.music_local_playlists.iter_mut().find(|p| p.id == id) else {
+            return Err(("E_NOT_FOUND".into(), "本机歌单不存在".into()));
+        };
+        pl.name = trimmed.to_string();
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({ "playlists": s.state.music_local_playlists }))
+    }
+
+    pub(super) fn music_delete_playlist(&self, id: &str) -> Result<Value, (String, String)> {
+        let target_id = id.trim();
+        if target_id.is_empty() {
+            return Err(("E_INVALID".into(), "歌单 ID 不能为空".into()));
+        }
+        let mut s = self.store.write();
+        let before = s.state.music_local_playlists.len();
+        s.state.music_local_playlists.retain(|p| p.id != target_id);
+        let removed = s.state.music_local_playlists.len() != before;
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let prev = s
+            .state
+            .deleted_music_playlists
+            .get(target_id)
+            .copied()
+            .unwrap_or(0);
+        s.state
+            .deleted_music_playlists
+            .insert(target_id.to_string(), now_ms.max(prev.saturating_add(1)));
+        trim_btreemap_ts(&mut s.state.deleted_music_playlists, 500);
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({
+            "removed": removed,
+            "playlists": s.state.music_local_playlists
+        }))
+    }
+
+    pub(super) fn music_clone_playlist(
+        &self,
+        name: &str,
+        tracks: Vec<MusicTrack>,
+    ) -> Result<Value, (String, String)> {
+        let trimmed = {
+            let t = name.trim();
+            if t.is_empty() {
+                "克隆歌单"
+            } else {
+                t
+            }
+        };
+        let dedup_sig = |t: &MusicTrack| -> (String, String) {
+            (
+                canonical_track_key(t),
+                format!(
+                    "{}|{}",
+                    t.title.trim().to_ascii_lowercase(),
+                    t.artist.trim().to_ascii_lowercase()
+                ),
+            )
+        };
+        let mut s = self.store.write();
+        if let Some(existing) = s
+            .state
+            .music_local_playlists
+            .iter_mut()
+            .find(|p| p.name == trimmed)
+        {
+            let mut seen_keys: HashSet<String> = HashSet::new();
+            let mut seen_sigs: HashSet<String> = HashSet::new();
+            for t in &existing.tracks {
+                let (k, sig) = dedup_sig(t);
+                seen_keys.insert(k);
+                seen_sigs.insert(sig);
+            }
+            let mut added = 0usize;
+            let mut skipped = 0usize;
+            for t in tracks {
+                let (k, sig) = dedup_sig(&t);
+                if seen_keys.contains(&k) || seen_sigs.contains(&sig) {
+                    skipped += 1;
+                } else {
+                    seen_keys.insert(k);
+                    seen_sigs.insert(sig);
+                    existing.tracks.push(t);
+                    added += 1;
+                }
+            }
+            existing.track_count = existing.tracks.len();
+            existing.subtitle = format!("自建歌单 · {} 首", existing.track_count);
+            if existing.cover.trim().is_empty() {
+                if let Some(c) = existing
+                    .tracks
+                    .iter()
+                    .find(|t| !t.cover.trim().is_empty())
+                    .map(|t| t.cover.trim().to_string())
+                {
+                    existing.cover = c;
+                }
+            }
+            let cloned = existing.clone();
+            s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+            return Ok(json!({
+                "playlist": cloned,
+                "added": added,
+                "skipped": skipped,
+                "merged": true,
+                "playlists": s.state.music_local_playlists
+            }));
+        }
+
+        let mut seen_keys: HashSet<String> = HashSet::new();
+        let mut seen_sigs: HashSet<String> = HashSet::new();
+        let mut unique = Vec::new();
+        let mut skipped = 0usize;
+        for t in tracks {
+            let (k, sig) = dedup_sig(&t);
+            if seen_keys.contains(&k) || seen_sigs.contains(&sig) {
+                skipped += 1;
+            } else {
+                seen_keys.insert(k);
+                seen_sigs.insert(sig);
+                unique.push(t);
+            }
+        }
+        let added = unique.len();
+        let cover = unique
+            .iter()
+            .find(|t| !t.cover.trim().is_empty())
+            .map(|t| t.cover.trim().to_string())
+            .unwrap_or_default();
+        let pl = MusicPlaylist {
+            id: uuid::Uuid::new_v4().to_string(),
+            plugin_id: "local".into(),
+            plugin_name: "本机歌单".into(),
+            name: trimmed.to_string(),
+            subtitle: format!("本地克隆歌单 · {} 首", added),
+            cover,
+            track_count: added,
+            play_count_text: String::new(),
+            is_subscribed: false,
+            created_at_ms: chrono::Utc::now().timestamp_millis(),
+            tracks: unique,
+        };
+        s.state.music_local_playlists.insert(0, pl.clone());
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({
+            "playlist": pl,
+            "added": added,
+            "skipped": skipped,
+            "merged": false,
+            "playlists": s.state.music_local_playlists
+        }))
+    }
+
+    pub(super) fn music_add_track_to_playlist(
+        &self,
+        playlist_id: &str,
+        track: MusicTrack,
+    ) -> Result<Value, (String, String)> {
+        let mut s = self.store.write();
+        let Some(pl) = s
+            .state
+            .music_local_playlists
+            .iter_mut()
+            .find(|p| p.id == playlist_id)
+        else {
+            return Err(("E_NOT_FOUND".into(), "本机歌单不存在".into()));
+        };
+        let key = canonical_track_key(&track);
+        let existed = pl
+            .tracks
+            .iter()
+            .any(|t| t.id == track.id && t.plugin_id == track.plugin_id || canonical_track_key(t) == key);
+        if !existed {
+            pl.tracks.insert(0, track);
+        }
+        pl.track_count = pl.tracks.len();
+        pl.subtitle = format!("自建歌单 · {} 首", pl.track_count);
+        if pl.cover.trim().is_empty() {
+            if let Some(c) = pl
+                .tracks
+                .iter()
+                .find(|t| !t.cover.trim().is_empty())
+                .map(|t| t.cover.trim().to_string())
+            {
+                pl.cover = c;
+            }
+        }
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({
+            "added": !existed,
+            "playlists": s.state.music_local_playlists
+        }))
+    }
+
+    pub(super) fn music_remove_track_from_playlist(
+        &self,
+        playlist_id: &str,
+        track_id: &str,
+    ) -> Result<Value, (String, String)> {
+        let mut s = self.store.write();
+        let Some(pl) = s
+            .state
+            .music_local_playlists
+            .iter_mut()
+            .find(|p| p.id == playlist_id)
+        else {
+            return Err(("E_NOT_FOUND".into(), "本机歌单不存在".into()));
+        };
+        let before = pl.tracks.len();
+        pl.tracks.retain(|t| {
+            t.id != track_id
+                && format!("{}:{}", t.plugin_id, t.id) != track_id
+                && canonical_track_key(t) != track_id
+        });
+        let removed = pl.tracks.len() != before;
+        pl.track_count = pl.tracks.len();
+        pl.subtitle = format!("自建歌单 · {} 首", pl.track_count);
+        if removed {
+            pl.cover = pl
+                .tracks
+                .iter()
+                .find(|t| !t.cover.trim().is_empty())
+                .map(|t| t.cover.trim().to_string())
+                .unwrap_or_default();
+        }
+        s.save().map_err(|e| ("E_INTERNAL".into(), e))?;
+        Ok(json!({
+            "removed": removed,
+            "playlists": s.state.music_local_playlists
+        }))
     }
 }

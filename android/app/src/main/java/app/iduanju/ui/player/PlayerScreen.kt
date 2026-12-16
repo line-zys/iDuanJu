@@ -38,7 +38,7 @@ import app.iduanju.ui.theme.IdjTheme
 import kotlinx.coroutines.delay
 
 /**
- * The player of the app: short drama, long video, TVBox VOD, TVBox live and (with [queue]) novel video books.
+ * The player of the app: short drama, long video, live playlists and (with [queue]) novel video books.
  *
  * [startEp] is the episode number (`HGEpisode.ep`), the channel number of live lists. Playback itself lives in
  * [PlayerSession], which survives recompositions and rotation; this composable only lays out surface, gestures, chrome
@@ -98,7 +98,7 @@ private fun PlayerContent(seriesId: String, startEp: Int, onBack: () -> Unit, qu
             when (event) {
                 androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
                     val pipNow = PipHost.isInPip.value || activity.isInPipMode()
-                    if (!pipNow && !session.queued) {
+                    if (!pipNow && !session.queued && !PlayerPrefs.getBackgroundPlay(ctx)) {
                         session.player.playWhenReady = false
                         session.player.pause()
                     }
@@ -233,7 +233,9 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
     val rawTop = with(LocalDensity.current) { WindowInsets.statusBars.getTop(this).toDp() }
     var top by remember { mutableStateOf(0.dp) }
     if (rawTop > top) top = rawTop
-    if (inPip || session.channelList || !(preview || (ui.danmaku && ep != null && session.danmakuCapable))) return
+    var everCapable by remember(session.seriesId) { mutableStateOf(false) }
+    if (session.danmakuCapable) everCapable = true
+    if (inPip || session.channelList || !(preview || (ui.danmaku && ep != null && (session.danmakuCapable || everCapable)))) return
     DanmakuOverlay(
         player = session.player,
         seriesId = session.seriesId,
@@ -244,6 +246,9 @@ private fun DanmakuLayer(session: PlayerSession, ui: PlayerUi, dims: PlayerDimen
         externalUrl = session.danmakuUrl,
         externalLan = session.stream?.lan ?: true,
         playing = session.playing,
+        transitionSeq = session.transitionSeq,
+        lastTransitionSeamless = session.lastTransitionSeamless,
+        previousEpisodeDurationSec = session.previousEpisodeDurationSec,
     ) { android.util.Log.i("IDJ", "danmaku: $it") }
 }
 

@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +87,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
-private val RootRoutes = setOf("home", "tvbox", "category", "music", "novel", "profile")
+private val RootRoutes = setOf("home", "category", "music", "novel", "profile")
 
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
@@ -132,34 +133,35 @@ fun RootScreen(initialRoute: String? = null) {
         kotlinx.coroutines.delay(1_500)
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { app.iduanju.ui.player.PlayerWarmup.run() }
     }
-    val showMusicTab = app.iduanju.IdjApp.instance.settings.showMusicTab
-    val showNovelTab = app.iduanju.IdjApp.instance.settings.showNovelTab
-    val showTVBoxTab = app.iduanju.IdjApp.instance.settings.showTVBoxTab
-    val tabRoutes = remember(showTVBoxTab, showMusicTab, showNovelTab) {
-        buildList {
-            add("home")
-            if (showTVBoxTab) add("tvbox")
-            add("category")
-            if (showMusicTab) add("music")
-            if (showNovelTab) add("novel")
-            add("profile")
-        }
+    val settings = app.iduanju.IdjApp.instance.settings
+    val showMusicTab = settings.showMusicTab
+    val showNovelTab = settings.showNovelTab
+    val bottomTabOrder = settings.bottomTabOrder
+    val bottomTabLabels = settings.bottomTabLabels
+    val tabKeys = remember(bottomTabOrder, showMusicTab, showNovelTab) {
+        settings.orderedBottomTabKeys(showMusicTab, showNovelTab)
     }
-    var tab by remember { mutableIntStateOf(0) }
+    val tabRoutes = remember(tabKeys) {
+        tabKeys.mapNotNull { app.iduanju.data.BottomTabPrefs.routeForKey(it) }
+    }
+    val latestTabRoutes by rememberUpdatedState(tabRoutes)
+    val homeTabIndex = tabRoutes.indexOf("home").coerceAtLeast(0)
+    var tab by remember { mutableIntStateOf(homeTabIndex) }
     var novelImmersive by remember { mutableStateOf(false) }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
     LaunchedEffect(activeTab) { tab = activeTab }
-    LaunchedEffect(showTVBoxTab, showMusicTab, showNovelTab, route) {
-        if ((!showMusicTab && route == "music") || (!showNovelTab && route == "novel") || (!showTVBoxTab && route == "tvbox")) {
+    LaunchedEffect(showMusicTab, showNovelTab) {
+        val cur = nav.currentBackStackEntry?.destination?.route
+        if ((!showMusicTab && cur == "music") || (!showNovelTab && cur == "novel")) {
             nav.navigate("home") {
                 popUpTo(nav.graph.id) { inclusive = true }
                 launchSingleTop = true
             }
         }
     }
-    val atRoot = route in RootRoutes
+    val atRoot = route in tabRoutes
     val cfg = androidx.compose.ui.platform.LocalConfiguration.current
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -172,26 +174,25 @@ fun RootScreen(initialRoute: String? = null) {
         }
         val musicPlayer = app.iduanju.IdjApp.instance.musicPlayer
         val showChromeNav = atRoot && !((route == "home" || route == "novel") && novelImmersive)
-        val navItems = buildList<Pair<String, @Composable (Boolean) -> Unit>> {
-            add("首页" to { on -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) })
-            if (showTVBoxTab) {
-                add("TVBox" to { on -> YMTabIcon(YMTabGlyph.TVBOX, size = 21.dp, active = on) })
+        val navItems = remember(tabKeys, bottomTabLabels) {
+            tabKeys.map<String, Pair<String, @Composable (Boolean) -> Unit>> { key ->
+                val label = app.iduanju.data.BottomTabPrefs.displayLabel(bottomTabLabels, key)
+                val icon: @Composable (Boolean) -> Unit = when (key) {
+                    app.iduanju.data.BottomTabPrefs.KEY_HOME -> { on -> YMTabIcon(YMTabGlyph.HOME, size = 21.dp, active = on) }
+                    app.iduanju.data.BottomTabPrefs.KEY_DISCOVER -> { on -> YMTabIcon(YMTabGlyph.DISCOVER, size = 21.dp, active = on) }
+                    app.iduanju.data.BottomTabPrefs.KEY_MUSIC -> { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) }
+                    app.iduanju.data.BottomTabPrefs.KEY_NOVEL -> { on ->
+                        Icon(
+                            Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    else -> { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) }
+                }
+                label to icon
             }
-            add("找剧" to { on -> YMTabIcon(YMTabGlyph.DISCOVER, size = 21.dp, active = on) })
-            if (showMusicTab) {
-                add("音乐" to { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) })
-            }
-            if (showNovelTab) {
-                add("小说" to { on ->
-                    Icon(
-                        Icons.Filled.MenuBook,
-                        contentDescription = null,
-                        tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
-                        modifier = Modifier.size(21.dp),
-                    )
-                })
-            }
-            add("我的" to { on -> YMTabIcon(YMTabGlyph.PROFILE, size = 21.dp, active = on) })
         }
         val goHome: () -> Unit = {
             if (nav.currentBackStackEntry?.destination?.route != "home" && !nav.popBackStack("home", inclusive = false)) {
@@ -206,7 +207,7 @@ fun RootScreen(initialRoute: String? = null) {
             val cur = nav.currentBackStackEntry?.destination?.route
             if (target == "home") {
                 goHome()
-            } else if (cur != target) {
+            } else if (cur != target && !nav.popBackStack(target, inclusive = false)) {
                 if (cur == "search" || cur?.startsWith("actorSearch/") == true) nav.popBackStack()
                 nav.navigate(target) {
                     popUpTo(nav.graph.startDestinationId) { saveState = true }
@@ -219,12 +220,15 @@ fun RootScreen(initialRoute: String? = null) {
 
         // "home/<source>" (我的 → Telegram 频道 / 漫画) switches to the 首页 tab and shows that source page.
         val navigate: (String) -> Unit = { r ->
-            if (r == "home/music") {
+            val targetTabIdx = tabRoutes.indexOf(r)
+            if (targetTabIdx >= 0) {
+                onSelectTab(targetTabIdx)
+            } else if (r == "home/music") {
                 val musicIdx = tabRoutes.indexOf("music")
                 if (musicIdx >= 0) onSelectTab(musicIdx) else nav.navigate("music")
             } else if (r.startsWith("home/")) {
                 app.iduanju.ui.home.HomeJump.label = mapOf("channels" to "频道", "manga" to "漫画")[r.removePrefix("home/")]
-                tab = 0
+                tab = tabRoutes.indexOf("home").coerceAtLeast(0)
                 goHome()
             } else nav.navigate(r)
         }
@@ -286,8 +290,8 @@ fun RootScreen(initialRoute: String? = null) {
                                 val to = targetState.destination.route
                                 if (to in RootRoutes) {
                                     val dir = if (from in RootRoutes) {
-                                        val fi = tabRoutes.indexOf(from)
-                                        val ti = tabRoutes.indexOf(to)
+                                        val fi = latestTabRoutes.indexOf(from)
+                                        val ti = latestTabRoutes.indexOf(to)
                                         if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
                                     } else 0
                                     Motion.tabEnter(dir, reduceMotion)
@@ -299,8 +303,8 @@ fun RootScreen(initialRoute: String? = null) {
                                 when {
                                     to in RootRoutes -> {
                                         val dir = if (from in RootRoutes) {
-                                            val fi = tabRoutes.indexOf(from)
-                                            val ti = tabRoutes.indexOf(to)
+                                            val fi = latestTabRoutes.indexOf(from)
+                                            val ti = latestTabRoutes.indexOf(to)
                                             if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
                                         } else 0
                                         Motion.tabExit(dir, reduceMotion)
@@ -315,8 +319,8 @@ fun RootScreen(initialRoute: String? = null) {
                                 when {
                                     from in RootRoutes -> {
                                         val dir = if (to in RootRoutes) {
-                                            val fi = tabRoutes.indexOf(from)
-                                            val ti = tabRoutes.indexOf(to)
+                                            val fi = latestTabRoutes.indexOf(from)
+                                            val ti = latestTabRoutes.indexOf(to)
                                             if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
                                         } else 0
                                         Motion.tabEnter(dir, reduceMotion)
@@ -330,8 +334,8 @@ fun RootScreen(initialRoute: String? = null) {
                                 val to = targetState.destination.route
                                 if (from in RootRoutes) {
                                     val dir = if (to in RootRoutes) {
-                                        val fi = tabRoutes.indexOf(from)
-                                        val ti = tabRoutes.indexOf(to)
+                                        val fi = latestTabRoutes.indexOf(from)
+                                        val ti = latestTabRoutes.indexOf(to)
                                         if (fi >= 0 && ti >= 0) (ti - fi).coerceIn(-1, 1) else 0
                                     } else 0
                                     Motion.tabExit(dir, reduceMotion)
@@ -349,16 +353,6 @@ fun RootScreen(initialRoute: String? = null) {
                                     )
                                 }
                             }
-                            composable("tvbox") {
-                                CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    app.iduanju.tvbox.TVBoxHubScreen(
-                                        onOpenConfig = { nav.navigate("tvbox/config") },
-                                        onOpenDetail = { sid -> nav.navigate(Routes.detail(sid)) },
-                                        onPlay = { sid, ep -> nav.navigate(Routes.player(sid, ep)) },
-                                    )
-                                }
-                            }
-                            composable("tvbox/config") { app.iduanju.tvbox.TVBoxConfigScreen(onBack = { nav.popBackStack() }) }
                             composable("search") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                     SearchScreen(
@@ -410,13 +404,28 @@ fun RootScreen(initialRoute: String? = null) {
                                 onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
                             )
                         }
+                        composable(
+                            "tg/preview/{username}?msgId={msgId}",
+                            arguments = listOf(
+                                navArgument("username") { type = NavType.StringType },
+                                navArgument("msgId") { type = NavType.IntType; defaultValue = 0 },
+                            ),
+                        ) { e ->
+                            val args = requireNotNull(e.arguments)
+                            app.iduanju.tg.TGChannelPreviewScreen(
+                                username = android.net.Uri.decode(args.getString("username").orEmpty()),
+                                focusMsgId = args.getInt("msgId"),
+                                onBack = { nav.popBackStack() },
+                                onPlay = { sid -> nav.navigate(Routes.player(sid, 1)) },
+                            )
+                        }
                         composable("webdav") { app.iduanju.ui.profile.WebDAVSyncScreen(onBack = { nav.popBackStack() }) }
                         composable("hongguo-login") { app.iduanju.ui.profile.HongguoLoginScreen(onBack = { nav.popBackStack() }) }
                         composable("sources") { app.iduanju.ui.profile.SourcesScreen(onBack = { nav.popBackStack() }) }
                         composable("plugins") { app.iduanju.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
                         composable("content-filter") { app.iduanju.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
-                        composable("novel") { app.iduanju.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = true, isRootTab = true, onFullScreenChange = { novelImmersive = it }) }
-                        composable("music") { app.iduanju.music.MusicHomePage(isRootTab = true, onBack = { nav.popBackStack() }) }
+                        composable("novel") { app.iduanju.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = showNovelTab, isRootTab = showNovelTab, onFullScreenChange = { novelImmersive = it }) }
+                        composable("music") { app.iduanju.music.MusicHomePage(isRootTab = showMusicTab, onBack = { nav.popBackStack() }) }
                         composable("music/daily") { app.iduanju.music.MusicDailyRecScreen(onBack = { nav.popBackStack() }) }
                         composable("music/settings") { app.iduanju.music.MusicSettingsScreen(onBack = { nav.popBackStack() }) }
                         composable(
@@ -586,7 +595,7 @@ fun RootScreen(initialRoute: String? = null) {
                         ) {
                             CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                                 app.iduanju.music.MusicMiniPlayerBar(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                                    modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(horizontal = 14.dp),
                                 )
                             }
                         }
@@ -613,7 +622,7 @@ fun RootScreen(initialRoute: String? = null) {
                     ) {
                         CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
                             app.iduanju.music.MusicMiniPlayerBar(
-                                modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+                                modifier = Modifier.widthIn(max = 560.dp).fillMaxWidth(),
                             )
                         }
                     }
@@ -637,7 +646,7 @@ fun RootScreen(initialRoute: String? = null) {
 private val DockPillShape = RoundedCornerShape(percent = 50)
 
 /**
- * Mode g — Symmetrical floating bottom Liquid Glass dock (`首页 · TVBox · 找剧 · 我的`)
+ * Mode g — Symmetrical floating bottom Liquid Glass dock (`首页 · 找剧 · 音乐 · 小说 · 我的`)
  * with leading-edge-first / trailing-edge-follow capsule stretch (~15% mid-flight height squeeze),
  * horizontal finger-slide tab scrubbing, and haptic ticks. Transform-only via [graphicsLayer].
  */
@@ -906,6 +915,9 @@ private fun SwipeableGlassTabBar(
                                 fontSize = 10.sp,
                                 fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
                                 maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 2.dp),
                             )
                         }
                     }

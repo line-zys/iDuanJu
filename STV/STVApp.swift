@@ -4,10 +4,11 @@ import SwiftUI
 struct STVApp: App {
     @UIApplicationDelegateAdaptor(OrientationGate.self) private var orientation
     @ObservedObject private var theme = AppThemeStore.shared
+    @ObservedObject private var statusBar = StatusBarGate.shared
     init() {
         CFSolver.install()
-        // Load plugin / 采集站 indexes & theme before anything reads `Sites.all`, `SourceGate`, or `STVTheme`.
-        MainActor.assumeIsolated { _ = AppThemeStore.shared; _ = CMSStore.shared; _ = PluginStore.shared }
+        // Load plugin indexes & theme before anything reads `Sites.all`, `SourceGate`, or `STVTheme`.
+        MainActor.assumeIsolated { _ = AppThemeStore.shared; _ = PluginStore.shared }
     }
     private var shotMode: Bool {
         ProcessInfo.processInfo.environment["STV_SHOTS"] == "1"
@@ -53,6 +54,7 @@ struct STVApp: App {
                     await CFCookies.restoreFromWebKit()
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     await WebDAVSync.shared.autoSyncIfNeeded()
+                    await PluginStore.shared.autoRefreshSubscriptionsIfNeeded()
                     #if DEBUG
                     // `STV_CF_SELFTEST=<url>`: run the silent solver against a public CF JS-challenge page and
                     // re-request it with URLSession (synced cookie + learned UA); results go to 站点诊断日志.
@@ -70,7 +72,13 @@ struct STVApp: App {
                     }
                     #endif
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+                    Task {
+                        await PluginStore.shared.autoRefreshSubscriptionsIfNeeded()
+                    }
+                }
                 .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in
+                    SourceGate.shared.relock()
                     Task {
                         await AppBackup.writeAutoBackupIfNeeded()
                         await WebDAVSync.shared.autoSyncIfNeeded()
@@ -79,6 +87,7 @@ struct STVApp: App {
                 .background(STVTheme.bg)
             }
             .ignoresSafeArea()
+            .persistentSystemOverlays(statusBar.homeIndicatorAutoHidden ? .hidden : .automatic)
         }
     }
 }

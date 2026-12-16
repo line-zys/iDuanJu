@@ -3,7 +3,6 @@ package app.iduanju.tv
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.iduanju.IdjApp
 import app.iduanju.core.sync.SyncV2Manifest
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.data.AppBackup
 import app.iduanju.tv.support.MockWebDav
 import kotlinx.coroutines.runBlocking
@@ -46,7 +45,7 @@ class TvSyncV2Test {
     @After fun tearDown() {
         sync.clearConfig()
         app.settings.adStripEnabled = savedAdStrip
-        app.cms.sites.filter { it.origin == "sync-test" }.forEach { app.cms.remove(it.key) }
+        app.tg.remove("idjsyncv2")
         dav.shutdown()
     }
 
@@ -108,7 +107,7 @@ class TvSyncV2Test {
         app.settings.adStripEnabled = !app.settings.adStripEnabled
         sync.syncNow()
         val second = requireNotNull(dav.manifest())
-        app.cms.mergeSites(listOf(CMSSite("idjsyncv2", "同步 v2 站点", "https://v2.example/api", origin = "sync-test")))
+        app.tg.add("idjsyncv2")
         dav.deletedPaths.clear()
 
         sync.syncNow()

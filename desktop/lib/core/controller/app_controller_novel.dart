@@ -525,11 +525,15 @@ extension AppControllerNovelExt on AppController {
         if (novelAudioToneId != null) 'toneId': novelAudioToneId,
       }) as Map<String, dynamic>;
       if (gen != _novelAudioGen) return;
-      final url = (res['url'] ?? '').toString();
+      final rawUrl = (res['url'] ?? '').toString();
+      final proxiedUrl = (res['proxiedUrl'] ?? '').toString();
+      final url = proxiedUrl.isNotEmpty ? proxiedUrl : rawUrl;
       if (url.isEmpty) throw StateError('插件没有返回音频地址');
       final headers = ((res['headers'] as Map?) ?? const {}).map(
         (k, v) => MapEntry(k.toString(), v.toString()),
       );
+      final isLocalProxy =
+          url.startsWith('http://127.0.0.1:') || url.startsWith('http://localhost:');
       final tones = ((res['tones'] as List?) ?? const [])
           .whereType<Map>()
           .map(
@@ -545,10 +549,16 @@ extension AppControllerNovelExt on AppController {
       novelAudioPosition = 0;
       novelAudioDuration =
           ((res['durationMs'] as num?)?.toDouble() ?? 0) / 1000.0;
+      novelAudioPositionNotifier.value = 0;
+      novelAudioDurationNotifier.value = novelAudioDuration;
       // 音频仲裁：听书开播时暂停音乐与视频，避免双声道重叠。
       unawaited(musicPlayer.pause());
       unawaited(videoPlayer.pause());
-      await novelAudioPlayer.open(Media(url, httpHeaders: headers));
+      await novelAudioPlayer.open(
+        isLocalProxy || headers.isEmpty
+            ? Media(url)
+            : Media(url, httpHeaders: headers),
+      );
       if (gen != _novelAudioGen) return;
       await novelAudioPlayer.play();
     } catch (e) {
@@ -584,6 +594,8 @@ extension AppControllerNovelExt on AppController {
     novelAudioPlaying = false;
     novelAudioPosition = 0;
     novelAudioDuration = 0;
+    novelAudioPositionNotifier.value = 0;
+    novelAudioDurationNotifier.value = 0;
     novelAudioTones = [];
     novelAudioUrl = null;
     await novelAudioPlayer.stop();
@@ -592,6 +604,8 @@ extension AppControllerNovelExt on AppController {
 
   Future<void> seekNovelAudio(double seconds) async {
     if (!novelAudioOpen) return;
+    novelAudioPosition = seconds;
+    novelAudioPositionNotifier.value = seconds;
     await novelAudioPlayer.seek(
       Duration(milliseconds: (seconds * 1000).round()),
     );

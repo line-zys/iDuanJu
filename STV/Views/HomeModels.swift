@@ -88,19 +88,19 @@ enum HomeSource: Hashable, Identifiable {
         case .hongguo, .huangguo, .ai: return "内置"
         case .discoverEmpty, .channels, .manga, .novel: return "功能"
         case .site(let s):
+            if s.isLivePlugin { return "直播" }
             if s.pluginID != nil { return "插件" }
-            if s.cmsKey != nil { return "采集站" }
             return "内置"
         }
     }
     var canHideFromHome: Bool { self != .discoverEmpty }
     @MainActor static var defaultAll: [HomeSource] {
         let g = SourceGate.shared
-        let nonTVBoxSites = g.visibleSites.filter { src in
-            if let k = src.cmsKey, let s = CMSStore.site(k), s.origin == "TVBox" || s.origin.hasPrefix("TVBox") { return false }
-            return true
+        let sites = g.visibleSites.filter { s in
+            guard let pid = s.pluginID, s.isLivePlugin else { return true }
+            return PluginRuntime.supportsCapability(pid, "home") || PluginRuntime.supportsCapability(pid, "category")
         }
-        var list: [HomeSource] = nonTVBoxSites.isEmpty ? [.discoverEmpty] : nonTVBoxSites.map { .site($0) }
+        var list: [HomeSource] = sites.isEmpty ? [.discoverEmpty] : sites.map { .site($0) }
         if g.showChannelsTab { list.append(.channels) }
         if g.showMangaTab { list.append(.manga) }
         return list
@@ -319,8 +319,20 @@ struct SpanReader: View {
     }
 }
 
+/// Stable reference-type sink so `HomeHeader` conforms to `Equatable` without recreating closures on every body eval.
+@MainActor
+final class HomeHeaderScrollSink {
+    var handler: (String, Bool) -> Void
+    init(handler: @escaping (String, Bool) -> Void = { _, _ in }) {
+        self.handler = handler
+    }
+    func report(sourceKey: String, scrolled: Bool) {
+        handler(sourceKey, scrolled)
+    }
+}
+
 /// What the pages under the floating home header need: where their content rests and where to report "scrolled".
-struct HomeHeader {
+struct HomeHeader: Equatable {
     /// False outside 发现, where the same pages have a bar of their own.
     var active = false
     /// True only when this pager cell is the active source AND the home tab is visible.
@@ -330,14 +342,39 @@ struct HomeHeader {
     /// Where the pager starts, and how far it reaches under the tab bar.
     var pagerTop: CGFloat = 0
     var tabBar: CGFloat = 0
-    var onScrolled: (Bool) -> Void = { _ in }
+    var sourceKey: String = ""
+    var scrollSink: HomeHeaderScrollSink? = nil
+
+    @MainActor func onScrolled(_ scrolled: Bool) {
+        scrollSink?.report(sourceKey: sourceKey, scrolled: scrolled)
+    }
+
+    static func == (lhs: HomeHeader, rhs: HomeHeader) -> Bool {
+        lhs.active == rhs.active
+            && lhs.pageVisible == rhs.pageVisible
+            && lhs.rest == rhs.rest
+            && lhs.pagerTop == rhs.pagerTop
+            && lhs.tabBar == rhs.tabBar
+            && lhs.sourceKey == rhs.sourceKey
+            && lhs.scrollSink === rhs.scrollSink
+    }
 }
 
 private struct HomeHeaderKey: EnvironmentKey { static let defaultValue = HomeHeader() }
+private struct UsesNativeLiquidTabBarKey: EnvironmentKey { static let defaultValue = false }
+private struct NativeTabBottomAccessoryActiveKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     var homeHeader: HomeHeader {
         get { self[HomeHeaderKey.self] }
         set { self[HomeHeaderKey.self] = newValue }
+    }
+    var usesNativeLiquidTabBar: Bool {
+        get { self[UsesNativeLiquidTabBarKey.self] }
+        set { self[UsesNativeLiquidTabBarKey.self] = newValue }
+    }
+    var nativeTabBottomAccessoryActive: Bool {
+        get { self[NativeTabBottomAccessoryActiveKey.self] }
+        set { self[NativeTabBottomAccessoryActiveKey.self] = newValue }
     }
 }
 
@@ -345,24 +382,42 @@ extension EnvironmentValues {
 /// compares where its content would start and end with where the header and the tab bar really are.
 private struct HomePageInset: ViewModifier {
     @Environment(\.homeHeader) private var header
+    @Environment(\.usesNativeLiquidTabBar) private var usesNativeLiquidTabBar
+    @Environment(\.nativeTabBottomAccessoryActive) private var hasBottomAccessory
     @State private var own: VSpan?
     /// A cell that is not on screen yet can report a frame of its own coordinate space: only believe plausible ones.
-    private var placed: VSpan? { own.flatMap { abs($0.top - header.pagerTop) < 40 ? $0 : nil } }
+    private var placed: VSpan? { own.flatMap { abs($0.top - header.pagerTop) < 90 || $0.top < 90 ? $0 : nil } }
     private var top: CGFloat {
-        guard let rest = header.rest else { return 114 }
+        guard let rest = header.rest else { return usesNativeLiquidTabBar ? 168 : 114 }
         return max(0, rest.top - (placed?.top ?? header.pagerTop))
     }
     private var bottom: CGFloat {
+        if usesNativeLiquidTabBar { return hasBottomAccessory ? 152 : 92 }
         guard let rest = header.rest, let placed else { return header.tabBar }
         return max(0, placed.bottom - rest.bottom)
     }
+    @ViewBuilder
     func body(content: Content) -> some View {
         if header.active {
-            content
+            let insetContent = content
                 .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: top) }
-                .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: bottom) }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if bottom > 0 { Color.clear.frame(height: bottom) }
+                }
                 .compatOnScrolled(threshold: 6) { header.onScrolled($0) }
                 .background { SpanReader(span: $own) }
+            #if compiler(>=6.2)
+            if #available(iOS 26.0, *), usesNativeLiquidTabBar {
+                // Hide synthetic UIScrollEdgeEffect blur bands triggered by the invisible Color.clear safe-area spacers
+                // so no milky horizontal cutoff band appears between the Music accessory and TabBar, and no foggy ghost
+                // smudges scrolled headers behind the status bar.
+                insetContent.scrollEdgeEffectHidden(true, for: .all)
+            } else {
+                insetContent
+            }
+            #else
+            insetContent
+            #endif
         } else {
             content
         }

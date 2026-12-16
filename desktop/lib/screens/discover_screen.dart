@@ -70,7 +70,7 @@ class _RankBoardTab extends StatelessWidget {
     final plugins = ctrl.rankCapablePlugins;
     if (plugins.isEmpty) {
       return _EmptyPluginHint(
-        title: '暂未安装视频 / 短剧插件',
+        title: '暂未安装视频 / 短剧 / 直播插件',
         subtitle: '前往「我的 → 插件与订阅」导入插件或订阅链接后即可查看榜单。',
         onAction: () => ctrl.setTab(NavTab.plugins),
       );
@@ -278,8 +278,15 @@ class _RankListRow extends StatelessWidget {
               ClipRRect(
                 borderRadius: BorderRadius.circular(8),
                 child: item.cover.isNotEmpty
-                    ? Image.network(item.cover, width: 46, height: 64, fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(width: 46, height: 64, color: c.surface))
+                    ? Image.network(
+                        item.cover,
+                        width: 46,
+                        height: 64,
+                        cacheWidth: (46 * MediaQuery.devicePixelRatioOf(context)).round(),
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => Container(width: 46, height: 64, color: c.surface),
+                      )
                     : Container(width: 46, height: 64, color: c.surface),
               ),
               const SizedBox(width: 12),
@@ -380,32 +387,98 @@ class _MultiFilterTab extends StatelessWidget {
                                         ),
                                       ),
                                       Expanded(
-                                        child: HorizontalWheelScrollView(
-                                          height: 32,
-                                          child: Row(
-                                            children: List.generate(allOpts.length, (idx) {
-                                              final opt = allOpts[idx];
-                                              final on = currentVal == opt.id;
-                                              return Padding(
-                                                padding: EdgeInsets.only(right: idx < allOpts.length - 1 ? 6 : 0),
-                                                child: YMControlSurface(
-                                                  radius: 999,
-                                                  focused: on,
-                                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                                                  onTap: () => ctrl.selectFilterOption(row.type, opt.id),
-                                                  child: Text(
-                                                    opt.name,
-                                                    style: TextStyle(
-                                                      color: on ? c.accent : c.secondary,
-                                                      fontSize: 12.2,
-                                                      fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                                        child: (row.type == 'year' || row.name.contains('年份') || row.name.contains('年代'))
+                                            ? Row(
+                                                children: [
+                                                  PopupMenuButton<String>(
+                                                    tooltip: '选择${row.name}',
+                                                    constraints: const BoxConstraints(maxHeight: 340, minWidth: 136),
+                                                    initialValue: currentVal,
+                                                    onSelected: (v) => ctrl.selectFilterOption(row.type, v),
+                                                    itemBuilder: (_) => allOpts.map((opt) {
+                                                      final on = currentVal == opt.id;
+                                                      return PopupMenuItem<String>(
+                                                        value: opt.id,
+                                                        height: 36,
+                                                        child: Row(
+                                                          children: [
+                                                            Expanded(
+                                                              child: Text(
+                                                                opt.id.isEmpty ? '全部${row.name}' : opt.name,
+                                                                style: TextStyle(
+                                                                  color: on ? c.accent : c.text,
+                                                                  fontSize: 13,
+                                                                  fontWeight: on ? FontWeight.w700 : FontWeight.w400,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            if (on) Icon(Icons.check_rounded, size: 15, color: c.accent),
+                                                          ],
+                                                        ),
+                                                      );
+                                                    }).toList(),
+                                                    child: YMControlSurface(
+                                                      radius: 999,
+                                                      focused: currentVal.isNotEmpty,
+                                                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                                      child: Row(
+                                                        mainAxisSize: MainAxisSize.min,
+                                                        children: [
+                                                          Text(
+                                                            currentVal.isEmpty
+                                                                ? '全部${row.name}'
+                                                                : allOpts.firstWhere((o) => o.id == currentVal, orElse: () => allOpts.first).name,
+                                                            style: TextStyle(
+                                                              color: currentVal.isNotEmpty ? c.accent : c.secondary,
+                                                              fontSize: 12.2,
+                                                              fontWeight: currentVal.isNotEmpty ? FontWeight.w700 : FontWeight.w500,
+                                                            ),
+                                                          ),
+                                                          const SizedBox(width: 4),
+                                                          Icon(Icons.unfold_more_rounded, size: 15, color: currentVal.isNotEmpty ? c.accent : c.tertiary),
+                                                        ],
+                                                      ),
                                                     ),
                                                   ),
+                                                  if (currentVal.isNotEmpty) ...[
+                                                    const SizedBox(width: 6),
+                                                    InkWell(
+                                                      borderRadius: BorderRadius.circular(999),
+                                                      onTap: () => ctrl.selectFilterOption(row.type, ''),
+                                                      child: Padding(
+                                                        padding: const EdgeInsets.all(4),
+                                                        child: Icon(Icons.close_rounded, size: 14, color: c.tertiary),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ],
+                                              )
+                                            : HorizontalWheelScrollView(
+                                                height: 32,
+                                                child: Row(
+                                                  children: List.generate(allOpts.length, (idx) {
+                                                    final opt = allOpts[idx];
+                                                    final on = currentVal == opt.id;
+                                                    return Padding(
+                                                      padding: EdgeInsets.only(right: idx < allOpts.length - 1 ? 6 : 0),
+                                                      child: YMControlSurface(
+                                                        radius: 999,
+                                                        focused: on,
+                                                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                                                        onTap: () => ctrl.selectFilterOption(row.type, opt.id),
+                                                        child: Text(
+                                                          opt.name,
+                                                          style: TextStyle(
+                                                            color: on ? c.accent : c.secondary,
+                                                            fontSize: 12.2,
+                                                            fontWeight: on ? FontWeight.w700 : FontWeight.w500,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  }),
                                                 ),
-                                              );
-                                            }),
-                                          ),
-                                        ),
+                                              ),
                                       ),
                                     ],
                                   ),
@@ -691,8 +764,14 @@ class _PodiumCard extends StatelessWidget {
                 ),
                 child: ClipOval(
                   child: actor.avatar.isNotEmpty
-                      ? Image.network(actor.avatar, fit: BoxFit.cover,
-                          errorBuilder: (_, _, _) => Container(color: c.surface, alignment: Alignment.center, child: Text(actor.name.isNotEmpty ? actor.name[0] : '?')))
+                      ? Image.network(
+                          actor.avatar,
+                          cacheWidth: (avatarSize * MediaQuery.devicePixelRatioOf(context)).round(),
+                          cacheHeight: (avatarSize * MediaQuery.devicePixelRatioOf(context)).round(),
+                          fit: BoxFit.cover,
+                          gaplessPlayback: true,
+                          errorBuilder: (_, _, _) => Container(color: c.surface, alignment: Alignment.center, child: Text(actor.name.isNotEmpty ? actor.name[0] : '?')),
+                        )
                       : Container(color: c.surface, alignment: Alignment.center, child: Text(actor.name.isNotEmpty ? actor.name[0] : '?')),
                 ),
               ),
@@ -745,8 +824,16 @@ class _ActorRankRowTile extends StatelessWidget {
               const SizedBox(width: 8),
               ClipOval(
                 child: actor.avatar.isNotEmpty
-                    ? Image.network(actor.avatar, width: 48, height: 48, fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) => Container(width: 48, height: 48, color: c.surface))
+                    ? Image.network(
+                        actor.avatar,
+                        width: 48,
+                        height: 48,
+                        cacheWidth: (48 * MediaQuery.devicePixelRatioOf(context)).round(),
+                        cacheHeight: (48 * MediaQuery.devicePixelRatioOf(context)).round(),
+                        fit: BoxFit.cover,
+                        gaplessPlayback: true,
+                        errorBuilder: (_, _, _) => Container(width: 48, height: 48, color: c.surface),
+                      )
                     : Container(width: 48, height: 48, color: c.surface),
               ),
               const SizedBox(width: 12),

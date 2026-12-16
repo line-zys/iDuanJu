@@ -43,6 +43,7 @@ actor NextDramaRecommender {
         seasons: [HGSeries],
         watched: Set<String>
     ) async -> NextDramaPick? {
+        guard !current.isLive, !current.source.isLivePlugin else { return nil }
         func allowed(_ s: HGSeries) -> Bool {
             !s.seriesId.isEmpty && s.seriesId != current.seriesId && !watched.contains(s.seriesId) && !skipped.contains(s.seriesId)
         }
@@ -55,6 +56,11 @@ actor NextDramaRecommender {
             }
         } else if let firstRelated = related.first(where: allowed) {
             return NextDramaPick(series: firstRelated, tier: 1)
+        }
+
+        // Plugin sources stay inside their own catalogue: the 红果 boards would switch the user to another source.
+        if let pluginID = current.source.pluginID {
+            return await pickWithinPlugin(current: current, pluginID: pluginID, watched: watched, allowed: allowed)
         }
 
         // Tier 2: same category + tag-matched popular pool
@@ -80,6 +86,36 @@ actor NextDramaRecommender {
             return NextDramaPick(series: picked, tier: 3)
         }
         return nil
+    }
+
+    /// Same-plugin fallback when the plugin declares no `seasons`: search the current title, prefer the next
+    /// season of the same show (season markers parsed by `SeasonParser`), else another drama from the plugin.
+    private func pickWithinPlugin(
+        current: HGSeriesDetail,
+        pluginID: String,
+        watched: Set<String>,
+        allowed: (HGSeries) -> Bool
+    ) async -> NextDramaPick? {
+        guard PluginStore.snapshot(pluginID)?.manifest.type == .shortdrama else { return nil }
+        let parsed = SeasonParser.parse(current.title)
+        let base = parsed.base.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = base.isEmpty ? current.title : base
+        guard !query.isEmpty else { return nil }
+        let provider = JSVideoProvider(source: .plugin(pluginID))
+        guard let page = try? await provider.search(query, page: 1) else { return nil }
+        let candidates = page.items.filter(allowed)
+        guard !candidates.isEmpty else { return nil }
+        func sameShow(_ s: HGSeries) -> Bool {
+            SeasonParser.parse(s.title).base.trimmingCharacters(in: .whitespacesAndNewlines)
+                .caseInsensitiveCompare(base) == .orderedSame
+        }
+        let nextSeason = candidates
+            .filter { sameShow($0) && SeasonParser.parse($0.title).number > parsed.number }
+            .min { SeasonParser.parse($0.title).number < SeasonParser.parse($1.title).number }
+        if let nextSeason { return NextDramaPick(series: nextSeason, tier: 1) }
+        let others = candidates.filter { !sameShow($0) }
+        guard let picked = Self.randomPopular(from: others.isEmpty ? candidates : others) else { return nil }
+        return NextDramaPick(series: picked, tier: 2)
     }
 
     private func pool(for genre: HGRankGenre) async -> [HGSeries] {

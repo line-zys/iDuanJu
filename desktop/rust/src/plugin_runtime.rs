@@ -1,6 +1,6 @@
 use crate::crypto_host::{
-    aes_crypt_aad, decode_bytes, encode_bytes, gunzip_bytes, hash_bytes, hmac_bytes, parse_m3u8,
-    random_hex, rsa_encrypt, rsa_verify, unpack_packer,
+    aes_crypt_aad, decode_bytes, encode_bytes, gunzip_bytes, hash_bytes, hmac_bytes, parse_m3u8, random_hex,
+    rsa_encrypt, rsa_verify, unpack_packer,
 };
 use crate::html_host::HtmlSession;
 use crate::models::{CookieShareRule, InstalledPlugin, PLUGIN_COMPAT_VERSION};
@@ -110,8 +110,10 @@ fn parent_cookie_domain(host: &str) -> Option<String> {
         return None;
     }
     let last2 = format!("{}.{}", parts[parts.len() - 2], parts[parts.len() - 1]);
-    let root = if matches!(last2.as_str(), "com.cn" | "net.cn" | "org.cn" | "co.kr" | "co.jp" | "co.uk")
-        && parts.len() >= 4
+    let root = if matches!(
+        last2.as_str(),
+        "com.cn" | "net.cn" | "org.cn" | "co.kr" | "co.jp" | "co.uk"
+    ) && parts.len() >= 4
     {
         format!("{}.{}", parts[parts.len() - 3], last2)
     } else {
@@ -180,17 +182,27 @@ pub fn import_raw_cookies(
                     .get("expirationDate")
                     .or_else(|| item.get("expires"))
                     .and_then(|v| v.as_f64())
-                    .map(|sec| if sec > 1e12 { sec as i64 } else { (sec * 1000.0) as i64 })
+                    .map(|sec| {
+                        if sec > 1e12 {
+                            sec as i64
+                        } else {
+                            (sec * 1000.0) as i64
+                        }
+                    })
                     .filter(|&ms| ms > now)
                     .or(Some(default_exp));
-                upsert(&mut jar, &mut added, StoredCookie {
-                    name: name.to_string(),
-                    value: value.to_string(),
-                    domain: dom,
-                    path,
-                    secure,
-                    expires_ms: exp,
-                });
+                upsert(
+                    &mut jar,
+                    &mut added,
+                    StoredCookie {
+                        name: name.to_string(),
+                        value: value.to_string(),
+                        domain: dom,
+                        path,
+                        secure,
+                        expires_ms: exp,
+                    },
+                );
             }
             if added > 0 {
                 save_plugin_cookies(dir, &jar, true);
@@ -207,7 +219,9 @@ pub fn import_raw_cookies(
     let parent_dom = parent_cookie_domain(&default_host);
     for seg in cleaned.split(|c| c == ';' || c == '\n' || c == '\r') {
         let part = seg.trim();
-        let Some((k, v)) = part.split_once('=') else { continue };
+        let Some((k, v)) = part.split_once('=') else {
+            continue;
+        };
         let name = k.trim();
         let val = v.trim();
         if !is_valid_cookie_name(name) || val.is_empty() {
@@ -221,14 +235,18 @@ pub fn import_raw_cookies(
             continue;
         }
         let target_dom = parent_dom.clone().unwrap_or_else(|| default_host.clone());
-        upsert(&mut jar, &mut added, StoredCookie {
-            name: name.to_string(),
-            value: val.to_string(),
-            domain: target_dom,
-            path: "/".into(),
-            secure: false,
-            expires_ms: Some(default_exp),
-        });
+        upsert(
+            &mut jar,
+            &mut added,
+            StoredCookie {
+                name: name.to_string(),
+                value: val.to_string(),
+                domain: target_dom,
+                path: "/".into(),
+                secure: false,
+                expires_ms: Some(default_exp),
+            },
+        );
     }
 
     if added == 0 {
@@ -337,7 +355,9 @@ fn parse_and_store_set_cookies(
         let Ok(raw) = hv.to_str() else { continue };
         let mut parts = raw.split(';');
         let Some(first) = parts.next() else { continue };
-        let Some((name, value)) = first.split_once('=') else { continue };
+        let Some((name, value)) = first.split_once('=') else {
+            continue;
+        };
         let name = name.trim().to_string();
         let value = value.trim().to_string();
         if name.is_empty() {
@@ -384,7 +404,12 @@ fn parse_and_store_set_cookies(
                                 .ok()
                                 .or_else(|| {
                                     chrono::NaiveDateTime::parse_from_str(avt, "%a, %d-%b-%Y %H:%M:%S GMT")
-                                        .or_else(|_| chrono::NaiveDateTime::parse_from_str(avt, "%a, %d %b %Y %H:%M:%S GMT"))
+                                        .or_else(|_| {
+                                            chrono::NaiveDateTime::parse_from_str(
+                                                avt,
+                                                "%a, %d %b %Y %H:%M:%S GMT",
+                                            )
+                                        })
                                         .ok()
                                         .map(|ndt| ndt.and_utc().timestamp_millis())
                                 });
@@ -402,11 +427,7 @@ fn parse_and_store_set_cookies(
             }
         }
 
-        jar.retain(|c| {
-            !(c.name == name
-                && c.domain.eq_ignore_ascii_case(&domain)
-                && c.path == path)
-        });
+        jar.retain(|c| !(c.name == name && c.domain.eq_ignore_ascii_case(&domain) && c.path == path));
         if !expired {
             jar.push(StoredCookie {
                 name,
@@ -514,6 +535,82 @@ delete globalThis.__host;
 
 const DEFAULT_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15";
 
+const CF_CHALLENGE_TITLES: &[&str] = &[
+    "just a moment",
+    "请稍候",
+    "請稍候",
+    "attention required",
+    "please wait",
+    "un instant",
+    "einen moment",
+    "しばらくお待ちください",
+    "잠시만 기다리",
+];
+
+fn prefix_chars(s: &str, max_chars: usize) -> &str {
+    match s.char_indices().nth(max_chars) {
+        Some((idx, _)) => &s[..idx],
+        None => s,
+    }
+}
+
+fn extract_html_title(html: &str) -> &str {
+    static TITLE_RE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| {
+        regex::Regex::new(r"(?i)<title[^>]*>([^<]*)</title>").expect("valid title regex")
+    });
+    TITLE_RE
+        .captures(prefix_chars(html, 20_000))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().trim())
+        .unwrap_or("")
+}
+
+pub fn is_cloudflare_challenge_title(title: &str) -> bool {
+    let lower = title.to_lowercase();
+    CF_CHALLENGE_TITLES.iter().any(|t| lower.contains(t))
+}
+
+/// Mirrors iOS/Android `CFDetect.isChallenge`: detects Cloudflare interstitial / managed challenges
+/// while ignoring real content pages that merely embed Cloudflare scripts.
+pub fn is_cloudflare_challenge(status: u16, headers: &HashMap<String, String>, body: &str) -> bool {
+    let header_ci = |name: &str| -> Option<&str> {
+        headers
+            .get(name)
+            .or_else(|| {
+                headers
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(name))
+                    .map(|(_, v)| v)
+            })
+            .map(|s| s.as_str())
+    };
+    if header_ci("cf-mitigated")
+        .map(|v| v.to_ascii_lowercase().contains("challenge"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if is_cloudflare_challenge_title(extract_html_title(body)) {
+        return true;
+    }
+    let head = prefix_chars(body, 8_000).to_lowercase();
+    if head.contains("window._cf_chl_opt")
+        || head.contains("cf_chl_opt")
+        || head.contains("id=\"challenge-form\"")
+        || head.contains("cf-browser-verification")
+        || head.contains("id=\"challenge-stage\"")
+    {
+        return true;
+    }
+    let cf_server = header_ci("server")
+        .map(|v| v.to_ascii_lowercase().contains("cloudflare"))
+        .unwrap_or(false);
+    if matches!(status, 403 | 503 | 429) && (cf_server || head.contains("cloudflare")) {
+        return body.chars().take(30_000).count() < 30_000 || head.contains("challenge-platform");
+    }
+    false
+}
+
 pub type LogSink = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
 
 struct HostBridgeState {
@@ -620,8 +717,7 @@ impl HostBridgeState {
                     .map_err(|e| ("E_INTERNAL".into(), e))?;
                 let data = decode_bytes(&s("data"), a.get("in").and_then(|v| v.as_str()))
                     .map_err(|e| ("E_INTERNAL".into(), e))?;
-                let mac =
-                    hmac_bytes(&s("alg"), &key, &data).map_err(|e| ("E_INTERNAL".into(), e))?;
+                let mac = hmac_bytes(&s("alg"), &key, &data).map_err(|e| ("E_INTERNAL".into(), e))?;
                 let out = encode_bytes(&mac, a.get("out").and_then(|v| v.as_str()))
                     .map_err(|e| ("E_INTERNAL".into(), e))?;
                 Ok(json!(out))
@@ -637,12 +733,11 @@ impl HostBridgeState {
                     ),
                     _ => None,
                 };
-                let in_enc = a
-                    .get("in")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(if enc { "utf8" } else { "base64" });
-                let data =
-                    decode_bytes(&s("data"), Some(in_enc)).map_err(|e| ("E_INTERNAL".into(), e))?;
+                let in_enc =
+                    a.get("in")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(if enc { "utf8" } else { "base64" });
+                let data = decode_bytes(&s("data"), Some(in_enc)).map_err(|e| ("E_INTERNAL".into(), e))?;
                 let aad = match a.get("aad").and_then(|v| v.as_str()) {
                     Some(v) if !v.is_empty() => Some(
                         decode_bytes(v, a.get("aadEncoding").and_then(|x| x.as_str()).or(kenc))
@@ -654,10 +749,10 @@ impl HostBridgeState {
                 let mode = a.get("mode").and_then(|v| v.as_str()).unwrap_or("cbc");
                 let res = aes_crypt_aad(enc, mode, &key, iv.as_deref(), &data, padding, aad.as_deref())
                     .map_err(|e| ("E_INTERNAL".into(), e))?;
-                let out_enc = a
-                    .get("out")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(if enc { "base64" } else { "utf8" });
+                let out_enc =
+                    a.get("out")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(if enc { "base64" } else { "utf8" });
                 let out = encode_bytes(&res, Some(out_enc)).map_err(|e| ("E_INTERNAL".into(), e))?;
                 Ok(json!(out))
             }
@@ -669,18 +764,13 @@ impl HostBridgeState {
                     let sig = decode_bytes(&s("signature"), Some("base64"))
                         .map_err(|e| ("E_INTERNAL".into(), e))?;
                     let hash = a.get("hash").and_then(|v| v.as_str()).unwrap_or("sha256");
-                    let ok =
-                        rsa_verify(&pem, &data, &sig, hash).map_err(|e| ("E_INTERNAL".into(), e))?;
+                    let ok = rsa_verify(&pem, &data, &sig, hash).map_err(|e| ("E_INTERNAL".into(), e))?;
                     Ok(json!(ok))
                 } else {
                     let oaep = s("padding").eq_ignore_ascii_case("oaep");
-                    let enc =
-                        rsa_encrypt(&pem, &data, oaep).map_err(|e| ("E_INTERNAL".into(), e))?;
-                    let out = encode_bytes(
-                        &enc,
-                        a.get("out").and_then(|v| v.as_str()).or(Some("base64")),
-                    )
-                    .map_err(|e| ("E_INTERNAL".into(), e))?;
+                    let enc = rsa_encrypt(&pem, &data, oaep).map_err(|e| ("E_INTERNAL".into(), e))?;
+                    let out = encode_bytes(&enc, a.get("out").and_then(|v| v.as_str()).or(Some("base64")))
+                        .map_err(|e| ("E_INTERNAL".into(), e))?;
                     Ok(json!(out))
                 }
             }
@@ -696,8 +786,7 @@ impl HostBridgeState {
                 Ok(json!(out))
             }
             "codec.gunzip" => {
-                let data =
-                    decode_bytes(&s("data"), Some("base64")).map_err(|e| ("E_INTERNAL".into(), e))?;
+                let data = decode_bytes(&s("data"), Some("base64")).map_err(|e| ("E_INTERNAL".into(), e))?;
                 let dec = gunzip_bytes(&data).map_err(|e| ("E_INTERNAL".into(), e))?;
                 Ok(json!(String::from_utf8_lossy(&dec).into_owned()))
             }
@@ -705,13 +794,19 @@ impl HostBridgeState {
             "m3u8.parse" => Ok(parse_m3u8(&s("text"), &s("base"))),
             "storage.get" => {
                 if !self.plugin.manifest.permissions.storage.unwrap_or(false) {
-                    return Err(("E_PERMISSION".into(), "manifest 未声明 permissions.storage".into()));
+                    return Err((
+                        "E_PERMISSION".into(),
+                        "manifest 未声明 permissions.storage".into(),
+                    ));
                 }
                 Ok(self.kv.get(&s("k")).cloned().unwrap_or(Value::Null))
             }
             "storage.set" | "storage.remove" => {
                 if !self.plugin.manifest.permissions.storage.unwrap_or(false) {
-                    return Err(("E_PERMISSION".into(), "manifest 未声明 permissions.storage".into()));
+                    return Err((
+                        "E_PERMISSION".into(),
+                        "manifest 未声明 permissions.storage".into(),
+                    ));
                 }
                 let k = s("k");
                 if name == "storage.remove" || a.get("v").map(|v| v.is_null()).unwrap_or(true) {
@@ -757,7 +852,10 @@ impl HostBridgeState {
 
     fn cookie_get(&self, a: &Value) -> Result<Value, (String, String)> {
         if self.plugin.manifest.permissions.login != Some(true) {
-            return Err(("E_PERMISSION".into(), "manifest 没有声明 permissions.login".into()));
+            return Err((
+                "E_PERMISSION".into(),
+                "manifest 没有声明 permissions.login".into(),
+            ));
         }
         let raw_url = a.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let resolved_url = substitute_secrets(raw_url, &self.plugin.settings);
@@ -800,7 +898,10 @@ impl HostBridgeState {
 
     fn cookie_set(&mut self, a: &Value) -> Result<(), (String, String)> {
         if self.plugin.manifest.permissions.login != Some(true) {
-            return Err(("E_PERMISSION".into(), "manifest 没有声明 permissions.login".into()));
+            return Err((
+                "E_PERMISSION".into(),
+                "manifest 没有声明 permissions.login".into(),
+            ));
         }
         let raw_url = a.get("url").and_then(|v| v.as_str()).unwrap_or("");
         let resolved_url = substitute_secrets(raw_url, &self.plugin.settings);
@@ -836,9 +937,8 @@ impl HostBridgeState {
             return Err(("E_PARSE".into(), "Cookie 值不合法".into()));
         }
         let expires_ms = chrono::Utc::now().timestamp_millis() + 30 * 24 * 3600 * 1000;
-        self.cookies.retain(|c| {
-            !(c.name == name && c.domain.eq_ignore_ascii_case(&host) && c.path == "/")
-        });
+        self.cookies
+            .retain(|c| !(c.name == name && c.domain.eq_ignore_ascii_case(&host) && c.path == "/"));
         self.cookies.push(StoredCookie {
             name: name.to_string(),
             value: val,
@@ -886,7 +986,10 @@ impl HostBridgeState {
             .unwrap_or(18_000)
             .clamp(1_000, 55_000);
         let follow = a.get("redirect").and_then(|v| v.as_str()).unwrap_or("follow") != "manual";
-        let direct = a.get("direct").and_then(|v| v.as_bool()).unwrap_or(false);
+        let direct = a
+            .get("direct")
+            .and_then(|v| v.as_bool())
+            .unwrap_or_else(|| self.plugin.manifest.permissions.prefers_direct());
         let extra_cookies = sanitize_cookie_map(a.get("cookies"), &self.plugin.settings);
 
         let mut req_headers: Vec<(String, String)> = Vec::new();
@@ -900,10 +1003,7 @@ impl HostBridgeState {
                 if k.eq_ignore_ascii_case("content-type") {
                     has_ct = true;
                 }
-                let val_str = substitute_secrets(
-                    v.as_str().unwrap_or(&v.to_string()),
-                    &self.plugin.settings,
-                );
+                let val_str = substitute_secrets(v.as_str().unwrap_or(&v.to_string()), &self.plugin.settings);
                 req_headers.push((k.clone(), val_str));
             }
         }
@@ -952,11 +1052,8 @@ impl HostBridgeState {
                         Some(serde_json::to_vec(body).unwrap_or_default())
                     }
                     _ => Some(
-                        substitute_secrets(
-                            body.as_str().unwrap_or(&body.to_string()),
-                            &self.plugin.settings,
-                        )
-                        .into_bytes(),
+                        substitute_secrets(body.as_str().unwrap_or(&body.to_string()), &self.plugin.settings)
+                            .into_bytes(),
                     ),
                 }
             }
@@ -969,6 +1066,12 @@ impl HostBridgeState {
             .and_then(|v| v.as_str())
             .unwrap_or("text")
             .to_string();
+        let cf_mode = a
+            .get("cloudflare")
+            .and_then(|v| v.as_str())
+            .unwrap_or("auto")
+            .trim()
+            .to_ascii_lowercase();
         let policy = self.policy.clone();
         let share_rules = self
             .plugin
@@ -992,7 +1095,13 @@ impl HostBridgeState {
         let (res, updated_cookies, cookies_dirty) = self.rt_handle.block_on(async move {
             let mut cur_url = match Url::parse(&resolved_url) {
                 Ok(u) => u,
-                Err(e) => return (Err(("E_PERMISSION".to_string(), e.to_string())), cookies_local, false),
+                Err(e) => {
+                    return (
+                        Err(("E_PERMISSION".to_string(), e.to_string())),
+                        cookies_local,
+                        false,
+                    )
+                }
             };
             let mut cur_method = method;
             let mut cur_body = body_bytes;
@@ -1082,7 +1191,11 @@ impl HostBridgeState {
 
                 let status = resp.status().as_u16();
                 if follow && matches!(status, 301 | 302 | 303 | 307 | 308) && hop < 6 {
-                    if let Some(loc) = resp.headers().get(reqwest::header::LOCATION).and_then(|v| v.to_str().ok()) {
+                    if let Some(loc) = resp
+                        .headers()
+                        .get(reqwest::header::LOCATION)
+                        .and_then(|v| v.to_str().ok())
+                    {
                         if let Ok(next_url) = cur_url.join(loc) {
                             if matches!(status, 301 | 302 | 303) {
                                 cur_method = reqwest::Method::GET;
@@ -1096,23 +1209,34 @@ impl HostBridgeState {
 
                 let final_url = resp.url().to_string();
                 let mut resp_headers = serde_json::Map::new();
+                let mut header_map: HashMap<String, String> = HashMap::new();
                 for (k, v) in resp.headers() {
                     if let Ok(vs) = v.to_str() {
                         let kl = k.as_str().to_ascii_lowercase();
                         if kl == "set-cookie" {
                             if let Some(Value::String(prev)) = resp_headers.get(&kl) {
-                                resp_headers.insert(kl, json!(format!("{}\n{}", prev, vs)));
+                                let joined = format!("{}\n{}", prev, vs);
+                                header_map.insert(kl.clone(), joined.clone());
+                                resp_headers.insert(kl, json!(joined));
                             } else {
+                                header_map.insert(kl.clone(), vs.to_string());
                                 resp_headers.insert(kl, json!(vs));
                             }
                         } else {
+                            header_map.insert(kl.clone(), vs.to_string());
                             resp_headers.insert(kl, json!(vs));
                         }
                     }
                 }
                 let bytes = match resp.bytes().await {
                     Ok(b) => b,
-                    Err(e) => return (Err(("E_NETWORK".to_string(), e.to_string())), cookies_local, dirty),
+                    Err(e) => {
+                        return (
+                            Err(("E_NETWORK".to_string(), e.to_string())),
+                            cookies_local,
+                            dirty,
+                        )
+                    }
                 };
                 (sink)(
                     &plugin_id,
@@ -1125,10 +1249,41 @@ impl HostBridgeState {
                         started.elapsed().as_millis()
                     ),
                 );
+                let body_text_for_cf = if response_type != "base64"
+                    || header_map
+                        .get("content-type")
+                        .map(|ct| ct.to_ascii_lowercase().contains("html"))
+                        .unwrap_or(false)
+                {
+                    String::from_utf8_lossy(&bytes).into_owned()
+                } else {
+                    String::new()
+                };
+                if cf_mode != "off" && is_cloudflare_challenge(status, &header_map, &body_text_for_cf) {
+                    (sink)(
+                        &plugin_id,
+                        "WARN",
+                        &format!(
+                            "⚠ Cloudflare 人机验证拦截: {} (HTTP {})",
+                            final_url, status
+                        ),
+                    );
+                    return (
+                        Err((
+                            "E_CF_REQUIRED".to_string(),
+                            format!(
+                                "站点触发 Cloudflare 人机验证（{}），请在浏览器完成验证后通过插件「Cookie 导入」同步会话重试",
+                                final_url
+                            ),
+                        )),
+                        cookies_local,
+                        dirty,
+                    );
+                }
                 let body_val = match response_type.as_str() {
                     "json" => serde_json::from_slice(&bytes).unwrap_or(Value::Null),
                     "base64" => json!(encode_bytes(&bytes, Some("base64")).unwrap_or_default()),
-                    _ => json!(String::from_utf8_lossy(&bytes).into_owned()),
+                    _ => json!(body_text_for_cf),
                 };
                 return (
                     Ok(json!({
@@ -1187,10 +1342,11 @@ pub async fn invoke_idj1(
         all_domains.extend(plugin.extra_domains.clone());
         let policy = DomainPolicy::new(&all_domains);
 
-        let http_client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .build()
-            .map_err(|e| ("E_INTERNAL".to_string(), e.to_string()))?;
+        let http_client = crate::net_proxy::apply_proxy_policy(
+            reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()),
+        )
+        .build()
+        .map_err(|e| ("E_INTERNAL".to_string(), e.to_string()))?;
         let direct_client = reqwest::Client::builder()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
@@ -1328,10 +1484,129 @@ fn extract_js_error<'js>(ctx: &rquickjs::Ctx<'js>, err: rquickjs::Error) -> (Str
     let exc = ctx.catch();
     if let Some(obj) = exc.as_object() {
         let code: String = obj.get("code").unwrap_or_else(|_| "E_INTERNAL".to_string());
-        let msg: String = obj
-            .get("message")
-            .unwrap_or_else(|_| format!("{}", err));
+        let msg: String = obj.get("message").unwrap_or_else(|_| format!("{}", err));
         return (code, msg);
     }
     ("E_INTERNAL".to_string(), format!("{}", err))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hdrs(pairs: &[(&str, &str)]) -> HashMap<String, String> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn detects_cf_mitigated_header_case_insensitively() {
+        assert!(is_cloudflare_challenge(
+            403,
+            &hdrs(&[("CF-Mitigated", "challenge")]),
+            "<html></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[("cf-mitigated", "Challenge")]),
+            ""
+        ));
+    }
+
+    #[test]
+    fn detects_english_and_chinese_challenge_titles() {
+        assert!(is_cloudflare_challenge(
+            503,
+            &hdrs(&[("server", "cloudflare")]),
+            "<html><head><title>Just a moment...</title></head></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><head><title>请稍候…</title></head></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><head><title>請稍候…</title></head></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            403,
+            &hdrs(&[("Server", "cloudflare")]),
+            "<html><head><title>Attention Required! | Cloudflare</title></head></html>"
+        ));
+    }
+
+    #[test]
+    fn detects_cf_challenge_dom_and_script_markers_on_200() {
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><script>window._cf_chl_opt={cvId:'3'};</script></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><script>var a = cf_chl_opt;</script></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><body><form id=\"challenge-form\"></form></body></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><div class=\"cf-browser-verification\"></div></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            200,
+            &hdrs(&[]),
+            "<html><div id=\"challenge-stage\"></div></html>"
+        ));
+    }
+
+    #[test]
+    fn detects_403_503_429_with_cloudflare_server_or_body() {
+        assert!(is_cloudflare_challenge(
+            403,
+            &hdrs(&[("server", "cloudflare")]),
+            "<html><body>Access denied</body></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            503,
+            &hdrs(&[]),
+            "<html><body>Service temporarily unavailable by Cloudflare</body></html>"
+        ));
+        assert!(is_cloudflare_challenge(
+            429,
+            &hdrs(&[("Server", "cloudflare")]),
+            "<html><body>Too Many Requests</body></html>"
+        ));
+    }
+
+    #[test]
+    fn ignores_real_content_pages_and_non_cf_errors() {
+        let real_page = format!(
+            "<html><head><title>视频首页</title></head><body>{}<script src=\"/cdn-cgi/challenge-platform/scripts/jsd/main.js\"></script></body></html>",
+            "<div class=\"card\">片单</div>".repeat(50)
+        );
+        assert!(!is_cloudflare_challenge(
+            200,
+            &hdrs(&[("server", "cloudflare")]),
+            &real_page
+        ));
+        assert!(!is_cloudflare_challenge(502, &hdrs(&[]), "Bad gateway"));
+        let large_soft_block = format!(
+            "<html><head><title>列表页</title></head><body>{}</body></html>",
+            "<div>正常中文内容卡片</div>".repeat(3000)
+        );
+        assert!(!is_cloudflare_challenge(
+            403,
+            &hdrs(&[("server", "cloudflare")]),
+            &large_soft_block
+        ));
+    }
 }

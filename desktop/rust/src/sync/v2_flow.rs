@@ -4,8 +4,8 @@
 //! 也不推进代际；只有新 manifest 提交成功后才清理 previous 独占的 blob。
 
 use super::base::{delete_base, load_base_for_mode, save_base, sync_target};
-use super::doc::SyncDoc;
-use super::flow::{merge_round, MergedRound, SyncError, MAX_SYNC_ATTEMPTS};
+use super::doc::{hash_doc, SyncDoc};
+use super::flow::{merge_round, push_only_round, MergedRound, SyncError, MAX_SYNC_ATTEMPTS};
 use super::fragment::local_view;
 use super::v2_blob::{deflate_raw, inflate_verified, sha256_hex};
 use super::v2_cache::BlobCache;
@@ -13,6 +13,7 @@ use super::v2_manifest::{Manifest, SegmentRef};
 use super::v2_paths::V2Paths;
 use super::v2_plan::{self, TransferPlan};
 use super::v2_segment::{self, Segments};
+use super::view::project_portable;
 use super::webdav::{precondition_for, PutOutcome, RemoteFile, WebDavRemote, WritePrecondition};
 use crate::library::{decode_idjbackup, LibraryStore};
 use crate::models::WebDavConfig;
@@ -55,15 +56,116 @@ pub async fn run(
     let paths = V2Paths::new(cfg);
     let cache = BlobCache::new(data_dir).map_err(SyncError::Internal)?;
     let target = sync_target(cfg);
-    let round = Round { remote: &remote, paths: &paths, cache: &cache, data_dir, target: &target };
+    let round = Round {
+        remote: &remote,
+        paths: &paths,
+        cache: &cache,
+        data_dir,
+        target: &target,
+    };
     let mut snapshot: Option<SyncDoc> = None;
     let v2_base = load_base_for_mode(data_dir, &target, true);
     for _ in 0..MAX_SYNC_ATTEMPTS {
-        if let Some(outcome) = round.attempt(store, base, v2_base.as_ref(), &mut snapshot).await? {
+        if let Some(outcome) = round
+            .attempt(store, base, v2_base.as_ref(), &mut snapshot)
+            .await?
+        {
             return Ok(outcome);
         }
     }
     Err(SyncError::Conflict(MAX_SYNC_ATTEMPTS))
+}
+
+/// 仅上传（pushOnly）：基于基线计算本机删除的 tombstones，将本机内容上传至云端（保留远端手机原生段），写基线。
+pub async fn run_push(
+    store: &RwLock<LibraryStore>,
+    cfg: &WebDavConfig,
+    data_dir: &Path,
+    base: Option<&SyncDoc>,
+) -> Result<V2Outcome, SyncError> {
+    let remote = WebDavRemote::new(cfg).map_err(SyncError::Network)?;
+    let paths = V2Paths::new(cfg);
+    let cache = BlobCache::new(data_dir).map_err(SyncError::Internal)?;
+    let target = sync_target(cfg);
+    let round = Round {
+        remote: &remote,
+        paths: &paths,
+        cache: &cache,
+        data_dir,
+        target: &target,
+    };
+    let v2_base = load_base_for_mode(data_dir, &target, true);
+    for _ in 0..MAX_SYNC_ATTEMPTS {
+        let state = round.read_remote().await?;
+        let effective_base = if state.manifest.is_some() {
+            v2_base.as_ref()
+        } else {
+            v2_base.as_ref().or(base)
+        };
+        let mut merged = {
+            let guard = store.read();
+            push_only_round(&guard, state.archive.as_ref(), effective_base)
+        };
+        preserve_metadata(&mut merged.upload, state.archive.as_ref());
+        let (segments, next, plan) = round.plan_upload(&state, &merged)?;
+        if plan.manifest_put {
+            let job = Upload {
+                segments: &segments,
+                next: &next,
+                state: &state,
+                plan: &plan,
+            };
+            if !round.commit(&job).await? {
+                continue;
+            }
+            round.cleanup_generations(&state, &next).await;
+        } else {
+            round.prune_cache(&state, &next);
+        }
+        return Ok(V2Outcome {
+            pulled: merged.pulled,
+            base: merged.base,
+        });
+    }
+    Err(SyncError::Conflict(MAX_SYNC_ATTEMPTS))
+}
+
+/// 仅拉取（pullOnly）：云端优先恢复本机（base = None），完成后以云端 R 写入基线，不上传。
+pub async fn run_pull(
+    store: &RwLock<LibraryStore>,
+    cfg: &WebDavConfig,
+    data_dir: &Path,
+) -> Result<V2Outcome, SyncError> {
+    let remote = WebDavRemote::new(cfg).map_err(SyncError::Network)?;
+    let paths = V2Paths::new(cfg);
+    let cache = BlobCache::new(data_dir).map_err(SyncError::Internal)?;
+    let target = sync_target(cfg);
+    let round = Round {
+        remote: &remote,
+        paths: &paths,
+        cache: &cache,
+        data_dir,
+        target: &target,
+    };
+    let state = round.read_remote().await?;
+    let Some(archive) = state.archive.as_ref() else {
+        return Err(SyncError::Parse(
+            "云端尚无同步备份文件，请先在另一台设备上传或执行双向同步".into(),
+        ));
+    };
+    let pulled = {
+        let mut guard = store.write();
+        let local = local_view(&guard);
+        let (pulled, _) = guard
+            .restore_archive(archive, &local, None)
+            .map_err(SyncError::Internal)?;
+        pulled
+    };
+    let remote_view = archive.get("portable").map(project_portable).unwrap_or_default();
+    Ok(V2Outcome {
+        pulled,
+        base: hash_doc(&remote_view),
+    })
 }
 
 struct Round<'a> {
@@ -85,7 +187,11 @@ impl Round<'_> {
     ) -> Result<Option<V2Outcome>, SyncError> {
         let state = self.read_remote().await?;
         // 云端已是 v2 时，不能把旧端在 v1 分叉期间写下的基线当成 v2 的共同祖先，否则会静默回滚旧端改动。
-        let effective_base = if state.manifest.is_some() { v2_base } else { v2_base.or(any_base) };
+        let effective_base = if state.manifest.is_some() {
+            v2_base
+        } else {
+            v2_base.or(any_base)
+        };
         let merged = self.merge(store, &state, effective_base, snapshot)?;
         // 本机已经写回，即使上传失败，也要避免下次把拉取的值误判为本机改动。
         if let Some(interim) = &merged.interim_base {
@@ -95,7 +201,12 @@ impl Round<'_> {
         }
         let (segments, next, plan) = self.plan_upload(&state, &merged)?;
         if plan.manifest_put {
-            let job = Upload { segments: &segments, next: &next, state: &state, plan: &plan };
+            let job = Upload {
+                segments: &segments,
+                next: &next,
+                state: &state,
+                plan: &plan,
+            };
             if !self.commit(&job).await? {
                 return Ok(None);
             }
@@ -103,38 +214,72 @@ impl Round<'_> {
         } else {
             self.prune_cache(&state, &next);
         }
-        Ok(Some(V2Outcome { pulled: merged.pulled, base: merged.base }))
+        Ok(Some(V2Outcome {
+            pulled: merged.pulled,
+            base: merged.base,
+        }))
     }
 
-    fn plan_upload(&self, state: &RemoteState, merged: &MergedRound) -> Result<(Segments, Manifest, TransferPlan), SyncError> {
+    fn plan_upload(
+        &self,
+        state: &RemoteState,
+        merged: &MergedRound,
+    ) -> Result<(Segments, Manifest, TransferPlan), SyncError> {
         let segments = v2_segment::split(&merged.upload).map_err(SyncError::Internal)?;
         let next = Manifest::from_segments(&segments).map_err(SyncError::Internal)?;
-        let plan = v2_plan::plan(state.manifest.as_ref(), Some(&next), &|seg| self.cache.has(&seg.sha256));
+        let plan = v2_plan::plan(state.manifest.as_ref(), Some(&next), &|seg| {
+            self.cache.has(&seg.sha256)
+        });
         self.cache.store_all(&segments).map_err(SyncError::Internal)?;
         Ok((segments, next, plan))
     }
 
     async fn read_remote(&self) -> Result<RemoteState, SyncError> {
-        let Some(file) = self.remote.fetch_at(&self.paths.manifest).await.map_err(SyncError::Network)? else {
+        let Some(file) = self
+            .remote
+            .fetch_at(&self.paths.manifest)
+            .await
+            .map_err(SyncError::Network)?
+        else {
             return self.read_v1().await;
         };
         let manifest = Manifest::decode(&file.bytes).map_err(SyncError::Parse)?;
-        let previous = match self.remote.fetch_at(&self.paths.previous).await.map_err(SyncError::Network)? {
+        let previous = match self
+            .remote
+            .fetch_at(&self.paths.previous)
+            .await
+            .map_err(SyncError::Network)?
+        {
             Some(previous) => Some(Manifest::decode(&previous.bytes).map_err(SyncError::Parse)?),
             None => None,
         };
         let segments = self.load_segments(&manifest).await?;
         let archive = v2_segment::join(&segments).map_err(SyncError::Parse)?;
-        Ok(RemoteState { archive: Some(archive), manifest: Some(manifest), manifest_file: Some(file), previous })
+        Ok(RemoteState {
+            archive: Some(archive),
+            manifest: Some(manifest),
+            manifest_file: Some(file),
+            previous,
+        })
     }
 
     /// manifest 不存在时回退 v1：只读，绝不修改 v1 文件。
     async fn read_v1(&self) -> Result<RemoteState, SyncError> {
-        let archive = match self.remote.fetch_at(&self.paths.v1).await.map_err(SyncError::Network)? {
+        let archive = match self
+            .remote
+            .fetch_at(&self.paths.v1)
+            .await
+            .map_err(SyncError::Network)?
+        {
             Some(file) => Some(decode_idjbackup(&file.bytes).map_err(SyncError::Parse)?),
             None => None,
         };
-        Ok(RemoteState { archive, manifest: None, manifest_file: None, previous: None })
+        Ok(RemoteState {
+            archive,
+            manifest: None,
+            manifest_file: None,
+            previous: None,
+        })
     }
 
     async fn load_segments(&self, manifest: &Manifest) -> Result<Segments, SyncError> {
@@ -155,7 +300,9 @@ impl Round<'_> {
             return Err(SyncError::Parse(format!("云端缺少同步段 {name} 的 blob")));
         };
         let raw = inflate_verified(&file.bytes, &segment.sha256, segment.bytes).map_err(SyncError::Parse)?;
-        self.cache.store(&segment.sha256, &raw).map_err(SyncError::Internal)?;
+        self.cache
+            .store(&segment.sha256, &raw)
+            .map_err(SyncError::Internal)?;
         Ok(raw)
     }
 
@@ -194,11 +341,18 @@ impl Round<'_> {
 
     async fn put_blobs(&self, job: &Upload<'_>) -> Result<(), SyncError> {
         for name in &job.plan.uploads {
-            let Some(raw) = job.segments.get(name) else { continue };
+            let Some(raw) = job.segments.get(name) else {
+                continue;
+            };
             let sha = sha256_hex(raw);
             let blob = deflate_raw(raw).map_err(SyncError::Internal)?;
             let path = self.paths.blob(&sha);
-            match self.remote.store_at(&path, blob, &WritePrecondition::IfAbsent).await.map_err(SyncError::Network)? {
+            match self
+                .remote
+                .store_at(&path, blob, &WritePrecondition::IfAbsent)
+                .await
+                .map_err(SyncError::Network)?
+            {
                 PutOutcome::Stored | PutOutcome::Conflict => {}
             }
         }
@@ -219,7 +373,12 @@ impl Round<'_> {
         let bytes = job.next.encode().map_err(SyncError::Internal)?;
         let condition = precondition_for(job.state.manifest_file.as_ref());
         let path = self.paths.manifest.clone();
-        match self.remote.store_at(&path, bytes, &condition).await.map_err(SyncError::Network)? {
+        match self
+            .remote
+            .store_at(&path, bytes, &condition)
+            .await
+            .map_err(SyncError::Network)?
+        {
             PutOutcome::Stored => Ok(true),
             PutOutcome::Conflict => Ok(false),
         }
@@ -248,8 +407,12 @@ impl Round<'_> {
 /// 双向同步以远端归档为写回底稿时保留它的 `createdAt` 与 `appVersion`，
 /// 避免时间戳或平台版本字符串制造伪变化。
 fn preserve_metadata(upload: &mut Value, remote: Option<&Value>) {
-    let Some(remote) = remote.and_then(Value::as_object) else { return };
-    let Some(root) = upload.as_object_mut() else { return };
+    let Some(remote) = remote.and_then(Value::as_object) else {
+        return;
+    };
+    let Some(root) = upload.as_object_mut() else {
+        return;
+    };
     for key in PRESERVED_METADATA {
         if let Some(value) = remote.get(key) {
             root.insert(key.to_string(), value.clone());

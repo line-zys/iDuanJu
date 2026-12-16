@@ -4,12 +4,7 @@
 
 use crate::models::WebDavConfig;
 use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
-use reqwest::{
-    header,
-    Method,
-    StatusCode,
-    Client,
-};
+use reqwest::{header, Client, Method, StatusCode};
 use std::time::Duration;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(25);
@@ -61,14 +56,16 @@ fn strong_etag(headers: &header::HeaderMap) -> Option<String> {
 
 impl WebDavRemote {
     pub fn new(cfg: &WebDavConfig) -> Result<Self, String> {
-        let client = Client::builder()
-            .timeout(REQUEST_TIMEOUT)
+        let client = crate::net_proxy::apply_proxy_policy(Client::builder().timeout(REQUEST_TIMEOUT))
             .build()
             .map_err(|e| format!("创建 WebDAV 客户端失败：{}", e))?;
         Ok(Self {
             client,
             base: cfg.url.trim().trim_end_matches('/').to_string(),
-            authorization: format!("Basic {}", B64.encode(format!("{}:{}", cfg.username, cfg.password))),
+            authorization: format!(
+                "Basic {}",
+                B64.encode(format!("{}:{}", cfg.username, cfg.password))
+            ),
         })
     }
 
@@ -97,8 +94,14 @@ impl WebDavRemote {
             return Err(format!("WebDAV 拉取返回 HTTP {}", resp.status()));
         }
         let etag = strong_etag(resp.headers());
-        let bytes = resp.bytes().await.map_err(|e| format!("WebDAV 读取响应失败：{}", e))?;
-        Ok(Some(RemoteFile { bytes: bytes.to_vec(), etag }))
+        let bytes = resp
+            .bytes()
+            .await
+            .map_err(|e| format!("WebDAV 读取响应失败：{}", e))?;
+        Ok(Some(RemoteFile {
+            bytes: bytes.to_vec(),
+            etag,
+        }))
     }
 
     /// 上传到相对路径；前置条件不满足时返回 `Conflict`。
@@ -118,7 +121,11 @@ impl WebDavRemote {
             WritePrecondition::IfAbsent => req.header(header::IF_NONE_MATCH, "*"),
             WritePrecondition::Unconditional => req,
         };
-        let resp = req.body(payload).send().await.map_err(|e| format!("WebDAV 上传失败：{}", e))?;
+        let resp = req
+            .body(payload)
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV 上传失败：{}", e))?;
         if resp.status() == StatusCode::PRECONDITION_FAILED {
             return Ok(PutOutcome::Conflict);
         }
@@ -148,6 +155,55 @@ impl WebDavRemote {
             return Ok(());
         }
         Err(format!("WebDAV 创建目录 {relative} 返回 HTTP {status}"))
+    }
+
+    /// 测试 WebDAV 连通性与鉴权（优先 PROPFIND Depth: 0，若服务器返回 405 则回退到 GET 目标路径）。
+    pub async fn test_connection(&self, check_path: &str) -> Result<u16, String> {
+        if self.base.is_empty() {
+            return Err("WebDAV 地址不能为空".to_string());
+        }
+        let propfind =
+            Method::from_bytes(b"PROPFIND").map_err(|e| format!("构造 PROPFIND 请求失败：{}", e))?;
+        let root_url = format!("{}/", self.base);
+        let resp = self
+            .client
+            .request(propfind, &root_url)
+            .header(header::AUTHORIZATION, &self.authorization)
+            .header("Depth", "0")
+            .send()
+            .await
+            .map_err(|e| format!("WebDAV 连接失败：{}", e))?;
+        let status = resp.status();
+        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            return Err(format!(
+                "WebDAV 认证失败（HTTP {}），请检查账号或应用密码",
+                status.as_u16()
+            ));
+        }
+        if status.is_success() || status.as_u16() == 207 {
+            return Ok(status.as_u16());
+        }
+        if status == StatusCode::METHOD_NOT_ALLOWED || status == StatusCode::NOT_FOUND {
+            let fallback = self
+                .client
+                .get(self.url(check_path))
+                .header(header::AUTHORIZATION, &self.authorization)
+                .send()
+                .await
+                .map_err(|e| format!("WebDAV 连接测试失败：{}", e))?;
+            let fb_status = fallback.status();
+            if fb_status == StatusCode::UNAUTHORIZED || fb_status == StatusCode::FORBIDDEN {
+                return Err(format!(
+                    "WebDAV 认证失败（HTTP {}），请检查账号或应用密码",
+                    fb_status.as_u16()
+                ));
+            }
+            if fb_status.is_success() || fb_status == StatusCode::NOT_FOUND {
+                return Ok(fb_status.as_u16());
+            }
+            return Err(format!("WebDAV 测试返回 HTTP {}", fb_status.as_u16()));
+        }
+        Err(format!("WebDAV 测试返回 HTTP {}", status.as_u16()))
     }
 
     /// 删除文件；404 视为成功。
