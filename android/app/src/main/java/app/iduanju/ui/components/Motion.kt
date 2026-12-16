@@ -27,6 +27,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -392,9 +393,10 @@ fun <T> ContinuityCapsuleTabs(
     BoxWithConstraints(
         modifier
             .fillMaxWidth()
-            .height(38.dp)
+            .height(40.dp)
             .clip(CircleShape)
-            .background(if (c.dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+            .background(if (c.dark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.06f))
+            .border(1.dp, if (c.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), CircleShape)
             .padding(3.dp),
     ) {
         val count = items.size.coerceAtLeast(1)
@@ -417,7 +419,7 @@ fun <T> ContinuityCapsuleTabs(
                     scaleY = squeezeY
                 }
                 .clip(CircleShape)
-                .background(if (c.dark) Color.White.copy(alpha = 0.18f) else c.surface),
+                .background(if (c.dark) Color(0xF2F2E3CF) else c.surface),
         )
 
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -440,9 +442,9 @@ fun <T> ContinuityCapsuleTabs(
                 ) {
                     Text(
                         text = label(item),
-                        color = if (isSelected) c.text else c.secondary,
+                        color = if (isSelected) Color(0xFF17100C) else Color.White.copy(alpha = 0.94f),
                         fontSize = 13.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )

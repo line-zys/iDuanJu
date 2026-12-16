@@ -60,6 +60,7 @@ import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.EpisodeCell
 import app.iduanju.ui.components.EpisodeNames
 import app.iduanju.ui.components.GlassStyle
+import app.iduanju.ui.components.GlassBlurMode
 import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.Motion
 import app.iduanju.ui.components.OptionChip
@@ -106,7 +107,7 @@ internal fun BoxScope.PanelHost(
         enter = when { centered -> Motion.modalEnter(reduceMotion); side -> Motion.sideEnter(reduceMotion); else -> Motion.riseEnter(reduceMotion) },
         exit = when { centered -> Motion.modalExit(reduceMotion); side -> Motion.sideExit(reduceMotion); else -> Motion.riseExit(reduceMotion) },
     ) {
-        val liquid = GlassStylePref.style == GlassStyle.LIQUID
+        val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
         val maxW = when { centered -> 540.dp; side -> if (dims.tablet) 380.dp else 340.dp; else -> 520.dp }
         val maxH = when { centered -> metrics.heightDp * 0.80f; side -> metrics.heightDp * 0.86f; danmaku -> metrics.heightDp * 0.48f; else -> metrics.heightDp * 0.74f }
         // Grids and channel lists scroll themselves; everything else scrolls as one column.

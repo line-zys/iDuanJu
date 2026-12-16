@@ -6,6 +6,9 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
@@ -141,10 +144,45 @@ private val Light = IdjColors(
 
 val LocalIdjColors = staticCompositionLocalOf { Dark }
 
+/** Dark-page ground: OLED true black or the default warm grey-black, chosen live from 我的 → 外观. */
+enum class DarkBg(val label: String) { DEFAULT("默认灰黑"), OLED("OLED 纯黑") }
+
+/** Reactive, SharedPreferences-backed holder for the dark background mode (default warm grey-black). */
+object DarkBgPref {
+    private const val PREFS = "idj"
+    private const val KEY = "ui.dark.bg"
+    private val prefs by lazy {
+        runCatching { app.iduanju.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
+    }
+
+    var mode: DarkBg by mutableStateOf(
+        prefs?.getString(KEY, null)?.let { n -> DarkBg.entries.firstOrNull { it.name == n } } ?: DarkBg.DEFAULT,
+    )
+        private set
+
+    fun update(m: DarkBg) {
+        if (mode == m) return
+        mode = m
+        prefs?.edit()?.putString(KEY, m.name)?.apply()
+    }
+}
+
 /** The player, image viewer and readers stay dark: wrap them in `IdjTheme(dark = true)`. */
 @Composable
 fun IdjTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    val colors = if (dark) Dark else Light
+    // OLED 纯黑 swaps the dark palette's ground surfaces for true black (the warm tint stays on accents).
+    val base = if (dark) Dark else Light
+    val colors = if (dark && DarkBgPref.mode == DarkBg.OLED) {
+        base.copy(
+            bg = Color.Black,
+            surface = Color(0xFF0A0A0A),
+            elevated = Color(0xFF161616),
+            sheet = Color(0xFF0A0A0A),
+            pin = Color(0xD1000000),
+            bar = Color(0xC7000000),
+            dim = Color(0x8F000000),
+        )
+    } else base
     val scheme = if (dark) darkColorScheme(
         primary = colors.accent, onPrimary = colors.onAccent, background = colors.bg,
         surface = colors.surface, onBackground = colors.text, onSurface = colors.text,
@@ -165,4 +203,8 @@ val IdjThemeColors: IdjColors
     @Composable get() = LocalIdjColors.current
 
 /** The player always renders on black with the dark palette (spec `.pl`), whatever the app theme is. */
-val IdjDarkColors: IdjColors get() = Dark
+/** Player-side dark palette honours the OLED ground too (it renders on black anyway). */
+val IdjDarkColors: IdjColors
+    @Composable get() = if (DarkBgPref.mode == DarkBg.OLED) {
+        Dark.copy(bg = Color.Black, surface = Color(0xFF0A0A0A), elevated = Color(0xFF161616), sheet = Color(0xFF0A0A0A), pin = Color(0xD1000000), bar = Color(0xC7000000), dim = Color(0x8F000000))
+    } else Dark

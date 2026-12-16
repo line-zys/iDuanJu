@@ -1,8 +1,6 @@
 package app.iduanju.ui.components
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -128,7 +126,7 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
         }
 }
 
-/** Draws a dashed pill outline (Yimeng hand-drawn sketch rim). */
+/** Draws a pill outline (duanjuzhijia-skin: solid hairline rim, was Yimeng dashed sketch rim). */
 internal fun Modifier.dashedCapsuleBorder(color: Color, width: Dp = 1.dp, dash: Dp = 5.dp, gap: Dp = 3.5.dp): Modifier =
     this.drawWithContent {
         drawContent()
@@ -142,7 +140,6 @@ internal fun Modifier.dashedCapsuleBorder(color: Color, width: Dp = 1.dp, dash: 
             style = androidx.compose.ui.graphics.drawscope.Stroke(
                 width = sw,
                 cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(dash.toPx(), gap.toPx())),
             ),
         )
     }
@@ -301,22 +298,11 @@ enum class YMTabGlyph {
     }
 }
 
-/** Double-pass hand-drawn crayon icon with animated stroke draw-in when activated. */
+/** Dock tab icon, duanjuzhijia skin: single-pass clean stroke (was Yimeng double-pass crayon with draw-in animation). */
 @Composable
 fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
     val ink = if (active) c.accent else c.text.copy(alpha = 0.68f)
-    val drawn = remember { Animatable(1f) }
-    var wasActive by remember { mutableStateOf(active) }
-    LaunchedEffect(active) {
-        if (active && !wasActive) {
-            drawn.snapTo(0.08f)
-            drawn.animateTo(1f, tween(380, easing = FastOutSlowInEasing))
-        } else if (!active) {
-            drawn.snapTo(1f)
-        }
-        wasActive = active
-    }
     val scale by animateFloatAsState(
         targetValue = if (active) 1.04f else 1f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = 420f),
@@ -324,48 +310,13 @@ fun YMTabIcon(glyph: YMTabGlyph, size: Dp = 21.dp, active: Boolean = false, modi
     )
     androidx.compose.foundation.Canvas(modifier.size(size).scale(scale)) {
         val s = this.size.minDimension
-        val subpaths = glyph.subpaths(s)
-        val progress = drawn.value.coerceIn(0f, 1f)
-        val drawList: List<androidx.compose.ui.graphics.Path> = if (progress >= 0.999f) {
-            subpaths
-        } else {
-            val pm = androidx.compose.ui.graphics.PathMeasure()
-            val lengths = subpaths.map { p -> pm.setPath(p, false); pm.length }
-            var remaining = lengths.sum() * progress
-            buildList {
-                subpaths.forEachIndexed { idx, p ->
-                    if (remaining <= 0f) return@forEachIndexed
-                    val len = lengths[idx]
-                    if (remaining >= len) {
-                        add(p)
-                        remaining -= len
-                    } else {
-                        pm.setPath(p, false)
-                        val seg = androidx.compose.ui.graphics.Path()
-                        pm.getSegment(0f, remaining, seg, true)
-                        add(seg)
-                        remaining = 0f
-                    }
-                }
-            }
-        }
-        val lw = (if (active) 1.85.dp else 1.55.dp).toPx()
-        val offX = 0.65.dp.toPx()
-        val offY = 0.7.dp.toPx()
-        val secondStyle = androidx.compose.ui.graphics.drawscope.Stroke(
-            width = lw * 0.82f,
-            cap = androidx.compose.ui.graphics.StrokeCap.Round,
-            join = androidx.compose.ui.graphics.StrokeJoin.Round,
-        )
-        val mainStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+        val lw = (if (active) 1.9.dp else 1.6.dp).toPx()
+        val style = androidx.compose.ui.graphics.drawscope.Stroke(
             width = lw,
             cap = androidx.compose.ui.graphics.StrokeCap.Round,
             join = androidx.compose.ui.graphics.StrokeJoin.Round,
         )
-        translate(offX, offY) {
-            drawList.forEach { p -> drawPath(p, color = ink.copy(alpha = 0.32f), style = secondStyle) }
-        }
-        drawList.forEach { p -> drawPath(p, color = ink, style = mainStyle) }
+        glyph.subpaths(s).forEach { p -> drawPath(p, color = ink, style = style) }
     }
 }
 
@@ -418,9 +369,6 @@ fun Modifier.ymDockSurface(
                     style = androidx.compose.ui.graphics.drawscope.Stroke(
                         width = sw,
                         cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                        pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                            floatArrayOf(6.dp.toPx(), 4.dp.toPx()),
-                        ),
                     ),
                 )
             }
@@ -428,8 +376,8 @@ fun Modifier.ymDockSurface(
 }
 
 /**
- * Unified Yimeng obsidian/paper control surface for search pills, nav circles, toolbar capsules and heart buttons.
- * Matches iOS `YMControlSurface`: crisp deep-ink translucency + signature dashed sketch rim (zero muddy grey fog).
+ * Unified obsidian control surface for search pills, nav circles, toolbar capsules and heart buttons.
+ * Duanjuzhijia skin: crisp translucent fill + solid hairline rim (was Yimeng dashed sketch rim).
  */
 @Composable
 fun Modifier.ymControlSurface(
@@ -459,10 +407,10 @@ fun Modifier.ymControlSurface(
         .then(if (shadowElev > 0.dp) Modifier.shadow(shadowElev, shape, ambientColor = shadowCol, spotColor = shadowCol) else Modifier)
         .clip(shape)
         .background(fill)
-        .ymDashedRim(shape, rim, strokeWidth = 1.dp, dashOn = 5.5.dp, dashOff = 3.8.dp)
+        .ymDashedRim(shape, rim, strokeWidth = 1.dp)
 }
 
-/** Draws an inset dashed sketch border along any Compose [Shape]. */
+/** Draws an inset solid rim along any Compose [Shape] (duanjuzhijia-skin; dash params kept for call-site compat). */
 fun Modifier.ymDashedRim(
     shape: Shape,
     color: Color,
@@ -484,9 +432,6 @@ fun Modifier.ymDashedRim(
             style = androidx.compose.ui.graphics.drawscope.Stroke(
                 width = sw,
                 cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
-                    floatArrayOf(dashOn.toPx(), dashOff.toPx()),
-                ),
             ),
         )
     }
@@ -620,31 +565,11 @@ fun <T> UnderlineTabs(items: List<T>, selected: T, label: (T) -> String, small: 
                         .testTag("tabs.${label(it)}"))
             }
         }
-        val strokeDrawn = remember { Animatable(1f) }
-        LaunchedEffect(idx) {
-            strokeDrawn.snapTo(0.05f)
-            strokeDrawn.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
-        }
-        if (target != null) androidx.compose.foundation.Canvas(
-            Modifier.align(Alignment.BottomStart).offset(x = x, y = 0.dp).size(if (small) 26.dp else 34.dp, 6.dp),
-        ) {
-            val fullPath = androidx.compose.ui.graphics.Path().apply {
-                moveTo(2f, size.height * 0.72f)
-                quadraticTo(size.width * 0.5f, size.height * 0.12f, size.width - 2f, size.height * 0.52f)
-            }
-            val pm = androidx.compose.ui.graphics.PathMeasure()
-            pm.setPath(fullPath, false)
-            val seg = androidx.compose.ui.graphics.Path()
-            pm.getSegment(0f, pm.length * strokeDrawn.value.coerceIn(0f, 1f), seg, true)
-            drawPath(
-                path = seg,
-                color = c.accent,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(
-                    width = (if (small) 2.5.dp else 3.2.dp).toPx(),
-                    cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                ),
-            )
-        }
+        if (target != null) Box(
+            Modifier.align(Alignment.BottomStart).offset(x = x, y = 0.dp)
+                .size(if (small) 26.dp else 34.dp, 3.dp)
+                .clip(CircleShape).background(c.accent),
+        )
     }
 }
 
@@ -827,22 +752,12 @@ fun DSSearchBar(placeholder: String = "搜索你想看的作品", modifier: Modi
     }
 }
 
-/** `.sech`: 19 sp bold title + note + trailing. */
+/** `.sech`: 19 sp bold title + note + trailing (duanjuzhijia skin: clean heading, no doodles). */
 @Composable
 fun SectionHeader2(title: String, note: String? = null, inset: Dp = 16.dp, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val c = IdjThemeColors
     Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        DoodleSparkle(c.accent, size = 11.dp)
-        Column {
-            Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-            androidx.compose.foundation.Canvas(Modifier.size(24.dp, 4.dp)) {
-                val p = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(1f, size.height * 0.7f)
-                    quadraticTo(size.width * 0.5f, size.height * 0.1f, size.width - 1f, size.height * 0.5f)
-                }
-                drawPath(p, color = c.accent.copy(alpha = 0.65f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-            }
-        }
+        Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
         if (note != null) Text(note, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp))
         Spacer(Modifier.weight(1f))
         trailing()
@@ -896,16 +811,12 @@ fun DSProgressBar(value: Float, modifier: Modifier = Modifier) {
     })
 }
 
-/** `.dot` / `.lico`: tinted icon well. */
+/** `.dot` / `.lico`: tinted icon well (duanjuzhijia skin: clean rounded base, no scribble ring). */
 @Composable
 fun IconWell(icon: ImageVector, size: Dp = 34.dp, corner: Dp? = null) {
     val c = IdjThemeColors
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(corner ?: (size / 2))).background(c.accentSoft)
-            .drawWithContent {
-                drawContent()
-                if (corner == null) drawScribbleEllipse(c.accent.copy(alpha = 0.68f), 1.4.dp.toPx(), seed = 17, inset = 1.dp.toPx())
-            },
+        Modifier.size(size).clip(RoundedCornerShape(corner ?: (size / 2))).background(c.accentSoft),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, null, Modifier.size(size * 0.5f), tint = c.accent)
@@ -954,10 +865,7 @@ fun PosterArt(url: String, modifier: Modifier = Modifier, corner: Dp = 12.dp, ra
                         .size(if (rank <= 3) 27.dp else 23.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = if (rank <= 3) 0.68f else 0.52f))
-                        .drawWithContent {
-                            drawContent()
-                            if (rank <= 3) drawScribbleEllipse(medal, 1.5.dp.toPx(), seed = rank * 29, inset = 1.dp.toPx())
-                        },
+                        .then(if (rank <= 3) Modifier.border(1.5.dp, medal, CircleShape) else Modifier),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(

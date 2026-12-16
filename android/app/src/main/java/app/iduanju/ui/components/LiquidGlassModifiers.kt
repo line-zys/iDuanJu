@@ -230,8 +230,11 @@ internal class GlassLens(
         aB = (shape.bounds.bottom - originY).toFloat()
         aRad = shape.radius
         val thickness = shape.bounds.height().toFloat().coerceAtLeast(1f)
-        band = max(min(thickness * 0.24f, 13f * density), 0.0001f)
-        depth = min(thickness * 0.26f, 15f * density)
+        // Duanjuzhijia panel: edge lens thickness and IOR come from GlassStylePref; refraction scales the depth.
+        val p = GlassStylePref
+        val iorBend = (p.ior - 1f) / 0.5f  // 1.50 -> 0, 2.00 -> 1
+        band = max(min(thickness * 0.24f * p.edgeLens, 13f * density * p.edgeLens), 0.0001f)
+        depth = min(thickness * 0.26f * p.refraction * (0.55f + 0.45f * iorBend), 24f * density)
         highlight = min(thickness * 0.22f, 3.6f * density)
     }
 
@@ -246,8 +249,8 @@ internal class GlassLens(
             s.setFloatUniform("radiusA", aRad)
             s.setFloatUniform("invBand", 1f / band)
             s.setFloatUniform("depth", depth * strength)
-            s.setFloatUniform("dispersion", 0.075f)
-            s.setFloatUniform("cyan", 0.14f * strength)
+            s.setFloatUniform("dispersion", 0.075f * GlassStylePref.dispersion)
+            s.setFloatUniform("cyan", 0.14f * strength * GlassStylePref.dispersion)
             s.setColorUniform("tint", tintColor)
             val rimAlpha = (if (dark) 0.34f else 0.72f) * strength
             s.setFloatUniform("rim", 1f, 1f, 1f, rimAlpha)
@@ -673,8 +676,12 @@ fun Modifier.liquidGlass(
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
-    val effectiveStrength = (strength ?: GlassStylePref.strength).coerceIn(0f, 1f)
-    val isLiquid = GlassStylePref.style == GlassStyle.LIQUID
+    val pref = GlassStylePref
+    val effectiveStrength = (strength ?: pref.strength).coerceIn(0f, 1f)
+    // 玻璃模式 OFF (or safe mode) → skip every blur path and fall through to the translucent fill.
+    val blurKilled = pref.blurMode == GlassBlurMode.OFF || GlassRenderSafety.hardwareBlurDisabled
+    val isLiquid = pref.style == GlassStyle.LIQUID && pref.blurMode == GlassBlurMode.ON
+    val isFrosted = pref.style == GlassStyle.FROSTED || pref.blurMode == GlassBlurMode.FROSTED
     val density = LocalDensity.current.density
     val baseColor = when {
         fallbackBase != Color.Unspecified -> fallbackBase
@@ -682,7 +689,7 @@ fun Modifier.liquidGlass(
         else -> Color(0xFF15171C)
     }
 
-    val useAgsl = isLiquid && backdrop != null && GlassRenderSafety.canUseAgsl
+    val useAgsl = isLiquid && !blurKilled && backdrop != null && GlassRenderSafety.canUseAgsl
 
     if (useAgsl && backdrop != null) {
         val renderer = remember(density) {
@@ -801,7 +808,7 @@ fun Modifier.liquidGlass(
     } else {
         // API 31+ hardware frosted blur when backdrop is available (covers FROSTED on API 31+ and LIQUID on API 31-32);
         // translucent fallback when backdrop is null or API < 31.
-        val useHardwareFrost = backdrop != null && GlassRenderSafety.canUseBackdropBlur
+        val useHardwareFrost = isFrosted && !blurKilled && backdrop != null && GlassRenderSafety.canUseBackdropBlur
         val frostRenderer = if (useHardwareFrost) {
             remember(density) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) FrostedBlurRenderer(density) else null
@@ -904,7 +911,10 @@ fun Modifier.liquidGlass(
                         drawRect(fill)
                         drawContent()
                     }
-                } else if (!isLiquid) {
+                } else if (blurKilled) {
+                    // 模式 OFF: pure translucent surface, no blur, no sheen — keep it readable and cheap.
+                    Modifier.background(baseColor.copy(alpha = (0.62f + 0.30f * pref.bubbleAlpha).coerceAtMost(0.96f)))
+                } else if (isFrosted) {
                     Modifier.background(frostOpaqueFallback)
                 } else {
                     Modifier
@@ -920,7 +930,9 @@ fun Modifier.liquidGlass(
             .then(if (tint.alpha > 0f) Modifier.background(tint) else Modifier)
             .then(if (activeOverlay.alpha > 0f) Modifier.background(activeOverlay) else Modifier)
             .then(
-                if (!isLiquid) {
+                if (blurKilled) {
+                    Modifier.border(0.7.dp, frostBorder, shape)
+                } else if (isFrosted) {
                     Modifier.border(0.7.dp, frostBorder, shape)
                 } else {
                     Modifier.border(0.6.dp, Brush.verticalGradient(listOf(rimTop, rimBottom)), shape)

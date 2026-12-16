@@ -1,7 +1,6 @@
 package app.iduanju.ui.home
 
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.iduanju.ui.components.*
@@ -1307,7 +1306,7 @@ internal fun HomeFolderEditorDialog(
     }
 }
 
-/** Yimeng-inspired editorial channel tab: 24 sp heavy ink + hand-drawn scribble ring & wavy crayon underline. */
+/** Channel tab, duanjuzhijia skin: clean iOS editorial tab — heavier ink when selected, thin underline, no doodles. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTab(
@@ -1319,13 +1318,13 @@ private fun ChannelTab(
     onLongClick: (() -> Unit)? = null,
 ) {
     val c = IdjThemeColors
-    val drawn = remember { Animatable(if (on) 1f else 0f) }
+    val underline = remember { Animatable(if (on) 1f else 0f) }
     LaunchedEffect(on) {
         if (on) {
-            drawn.snapTo(0.02f)
-            drawn.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+            underline.snapTo(0.02f)
+            underline.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
         } else {
-            drawn.snapTo(0f)
+            underline.snapTo(0f)
         }
     }
     Box(
@@ -1340,31 +1339,7 @@ private fun ChannelTab(
             .semantics { contentDescription = "home.channel.$label" },
         contentAlignment = Alignment.BottomStart,
     ) {
-        Box(
-            Modifier.padding(bottom = 7.dp).drawBehind {
-                val p = drawn.value.coerceIn(0f, 1f)
-                if (p > 0.03f) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val rx = size.width * 0.56f + 6.dp.toPx()
-                    val ry = size.height * 0.54f + 2.dp.toPx()
-                    val fullPath = androidx.compose.ui.graphics.Path()
-                    for (k in 0..32) {
-                        val t = k.toFloat() / 32f
-                        val ang = t * 2.0 * kotlin.math.PI * 1.08 - 0.35
-                        val wob = (1.0 + 0.045 * kotlin.math.sin(ang * 3.0 + label.hashCode())).toFloat()
-                        val x = cx + kotlin.math.cos(ang).toFloat() * wob * rx
-                        val y = cy + kotlin.math.sin(ang).toFloat() * wob * ry
-                        if (k == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
-                    }
-                    val pm = androidx.compose.ui.graphics.PathMeasure()
-                    pm.setPath(fullPath, false)
-                    val seg = androidx.compose.ui.graphics.Path()
-                    pm.getSegment(0f, pm.length * p, seg, true)
-                    drawPath(seg, color = c.accent.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                }
-            },
-        ) {
+        Box(Modifier.padding(bottom = 7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (leadingIcon != null) {
                     Icon(
@@ -1377,8 +1352,8 @@ private fun ChannelTab(
                 Text(
                     label,
                     color = if (on) c.text else c.secondary,
-                    fontSize = if (on) 24.sp else 17.sp,
-                    fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Normal,
+                    fontSize = if (on) 22.sp else 17.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1400,24 +1375,15 @@ private fun ChannelTab(
                 }
             }
         }
-        if (drawn.value > 0.03f) {
-            androidx.compose.foundation.Canvas(
-                Modifier.offset(x = 1.dp).size(34.dp, 7.dp),
-            ) {
-                val fullPath = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(2f, size.height * 0.72f)
-                    quadraticTo(size.width * 0.48f, size.height * 0.12f, size.width - 2f, size.height * 0.52f)
-                }
-                val pm = androidx.compose.ui.graphics.PathMeasure()
-                pm.setPath(fullPath, false)
-                val seg = androidx.compose.ui.graphics.Path()
-                pm.getSegment(0f, pm.length * drawn.value.coerceIn(0f, 1f), seg, true)
-                drawPath(
-                    path = seg,
-                    color = c.accent,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            }
+        if (underline.value > 0.03f) {
+            // Straight accent underline, width follows the label; drawn in on selection.
+            Box(
+                Modifier.offset(y = 2.dp)
+                    .height(3.dp)
+                    .fillMaxWidth(0.62f * underline.value.coerceIn(0f, 1f))
+                    .clip(CircleShape)
+                    .background(c.accent.copy(alpha = 0.9f)),
+            )
         }
     }
 }

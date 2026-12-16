@@ -157,7 +157,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
@@ -250,7 +250,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
@@ -312,7 +312,6 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
                 HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
                     picks.getOrNull(i)?.let { HeroPage(i, it, board, picks.size, pager, onOpen) }
                 }
-                HeroDots(pager, picks.size, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
             }
             if (withSide) HeroSideStack(board, picks, pager, Modifier.width(fullW * 0.36f).height(heroHeight), onOpen) { i ->
                 scope.launch { heroScrollTo(pager, i) }
@@ -330,7 +329,7 @@ private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
     Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url -> BlurredCover(url, Modifier.fillMaxSize().scale(1.5f), 0.85f) }
 }
 
-/** Duanjuzhijia-skin full-bleed page: poster cropped edge to edge, title/type/episodes on the bottom scrim. */
+/** Duanjuzhijia-skin full-bleed page: poster cropped edge to edge (face-biased crop), title/meta on the bottom scrim. */
 @Composable
 private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, onOpen: (String) -> Unit) {
     Box(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
@@ -338,29 +337,34 @@ private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: Page
             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
             onOpen(s.seriesId)
         }) {
-        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        // Bottom scrim so the info stays readable over any poster.
+        // Top-biased crop (poster art puts faces in the upper third) so heads survive the 4/5 aspect trim.
+        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+        // Bottom scrim so the info stays readable over any poster (calligraphy watermark included).
         Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Transparent, 0.45f to Color.Black.copy(0.10f), 1f to Color.Black.copy(0.72f))))
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp, vertical = 44.dp)) {
+            Brush.verticalGradient(0f to Color.Transparent, 0.42f to Color.Black.copy(0.06f), 0.74f to Color.Black.copy(0.42f), 1f to Color.Black.copy(0.80f))))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
             Text(s.title, Modifier.padding(top = 6.dp).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = heroMeta(s).firstOrNull().orEmpty()
             if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 6.dp).testTag("home.hero.meta.$i.0"),
-                color = Color.White.copy(0.78f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = Color.White.copy(0.82f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        // Dots in the bottom-corner safe zone, clear of the centered title block.
+        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 20.dp))
     }
 }
 
-/** Capsule dots indicator centered below the hero (duanjuzhijia style: active pill is wider white). */
+/** Capsule dots indicator (duanjuzhijia style: active pill is wider white; inactive dots get a dark base for visibility). */
 @Composable
 private fun HeroDots(pager: PagerState, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(modifier.testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier
+        .clip(CircleShape).background(Color.Black.copy(0.28f)).padding(horizontal = 8.dp, vertical = 5.dp)
+        .testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { n ->
-            val w by animateDpAsState(if (n == current) 22.dp else 7.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 7.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.34f)))
+            val w by animateDpAsState(if (n == current) 18.dp else 6.dp, DS.select(), label = "dot")
+            Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.42f)))
         }
     }
 }
@@ -447,7 +451,7 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
     }
     val cell = metrics.shelfCardWidth
     val gap = if (metrics.tier == SizeTier.Compact) 10.dp else 14.dp
-    Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(top = 30.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader2(b.title, if (failed) "加载失败，下拉重试" else null, inset = metrics.pagePadding) { MoreLink { go(b.route) } }
         if (!failed) {
             if (useTabletMatrix) {

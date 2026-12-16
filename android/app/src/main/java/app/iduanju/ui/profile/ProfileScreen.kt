@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -39,7 +38,6 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -593,48 +591,16 @@ internal fun CoverCell(title: String, cover: String, modifier: Modifier = Modifi
     }
 }
 
-/** 玻璃质感 + 通透度 + 电视端模式切换; its own scope so dragging the slider recomposes only these rows. */
+/** 玻璃质感 + Liquid Glass 主题面板; its own scope so dragging the slider recomposes only these rows. */
 @Composable
 private fun AppearanceRows() {
     val c = IdjThemeColors
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    var confirmTvSwitch by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("玻璃质感", color = c.text, fontSize = 16.sp)
             SegmentedTabs(GlassStyle.entries, GlassStylePref.style, { it.label }, { GlassStylePref.update(it) })
-            if (GlassStylePref.style == GlassStyle.LIQUID) {
-                val strength = GlassStylePref.strength
-                Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("通透度", color = c.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                    Text("${(strength * 100).roundToInt()}%", color = c.secondary, fontSize = 13.sp)
-                }
-                GlassSlider(strength, { GlassStylePref.updateStrength(it) }, Modifier.testTag("profile.glass.strength"),
-                    label = "通透度", valueText = { "${(it * 100).roundToInt()}%" })
-            }
+            GlassThemePanel()
         }
-        RowDivider()
-        LinkRow(
-            "切换为电视版界面",
-            Icons.Outlined.LiveTv,
-            sub = "横屏大字高对比焦点，适配电视与机顶盒遥控器",
-        ) {
-            confirmTvSwitch = true
-        }
-    }
-    if (confirmTvSwitch) {
-        GlassAlert(
-            onDismissRequest = { confirmTvSwitch = false },
-            title = "切换为电视版界面？",
-            message = "将进入横屏遥控器布局。随时可在左侧栏「我的 → 切换为触屏手机/平板界面」一键切回。",
-            actions = listOf(
-                DialogAction("进入电视版", ButtonTone.Primary) {
-                    confirmTvSwitch = false
-                    app.iduanju.ui.tv.TvModePrefs.switchToTvUi(ctx)
-                },
-                DialogAction("取消") { confirmTvSwitch = false },
-            ),
-        )
     }
 }
 

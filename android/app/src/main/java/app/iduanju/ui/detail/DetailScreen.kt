@@ -961,7 +961,7 @@ private fun Heart(sid: String, d: HGSeriesDetail, size: Dp, floating: Boolean = 
                     Modifier
                         .clip(CircleShape)
                         .background(c.favorite.copy(alpha = if (c.dark) 0.18f else 0.12f))
-                        .ymDashedRim(CircleShape, c.favorite.copy(alpha = 0.42f), strokeWidth = 1.1.dp, dashOn = 5.5.dp, dashOff = 3.8.dp)
+                        .border(1.1.dp, c.favorite.copy(alpha = 0.42f), CircleShape)
                 } else {
                     Modifier.ymControlSurface(CircleShape, floating = floating)
                 },

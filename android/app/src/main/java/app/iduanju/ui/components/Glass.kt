@@ -80,18 +80,57 @@ class SearchDockState(initialQuery: String = "") {
 /** Global glass material, switchable live from 我的 → 外观. */
 enum class GlassStyle(val label: String) { LIQUID("液态玻璃"), FROSTED("毛玻璃") }
 
+/** Glass blur mode: live liquid glass, frosted-only blur, or no blur at all (pure translucent fill). */
+enum class GlassBlurMode(val label: String) { ON("开启"), FROSTED("磨砂模糊"), OFF("完全关闭模糊") }
+
+/** One-shot parameter set applied by a 风格预设 button. */
+data class GlassPreset(
+    val label: String,
+    val strength: Float,        // 玻璃着色不透明度 (0 = densest, 1 = sheerest)
+    val bubbleAlpha: Float,     // 卡片/气泡不透明度
+    val refraction: Float,      // 折射强度 0..2 (1 = default depth)
+    val edgeLens: Float,        // 边缘透镜厚度 share 0..2 (1 = default band)
+    val ior: Float,             // 折射率 1.50..2.00
+    val dispersion: Float,      // 色散棱镜边 0..1
+)
+
 /** Reactive, SharedPreferences-backed holder for the app-wide [GlassStyle] (default [GlassStyle.LIQUID]). */
 object GlassStylePref {
     private const val PREFS = "idj"
     private const val KEY = "ui.glass.style"
     private const val KEY_STRENGTH = "ui.glass.strength"
+    private const val KEY_BLUR_MODE = "ui.glass.blurMode"
+    private const val KEY_BUBBLE = "ui.glass.bubbleAlpha"
+    private const val KEY_REFRACTION = "ui.glass.refraction"
+    private const val KEY_EDGE_LENS = "ui.glass.edgeLens"
+    private const val KEY_IOR = "ui.glass.ior"
+    private const val KEY_DISPERSION = "ui.glass.dispersion"
+    private const val KEY_SPREAD = "ui.glass.spreadToAll"
     private val prefs by lazy {
         runCatching { app.iduanju.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
     }
 
+    /** 风格预设 table (duanjuzhijia Liquid Glass panel). */
+    val presets = listOf(
+        GlassPreset("默认", strength = 0.55f, bubbleAlpha = 0.80f, refraction = 1.0f, edgeLens = 1.0f, ior = 1.65f, dispersion = 0.40f),
+        GlassPreset("iOS 26", strength = 0.70f, bubbleAlpha = 0.86f, refraction = 0.9f, edgeLens = 0.85f, ior = 1.58f, dispersion = 0.30f),
+        GlassPreset("水晶", strength = 0.90f, bubbleAlpha = 0.72f, refraction = 1.6f, edgeLens = 1.35f, ior = 2.00f, dispersion = 0.75f),
+        GlassPreset("轻柔", strength = 0.42f, bubbleAlpha = 0.90f, refraction = 0.6f, edgeLens = 0.65f, ior = 1.52f, dispersion = 0.18f),
+    )
+
     var style: GlassStyle by mutableStateOf(
         prefs?.getString(KEY, null)?.let { n -> GlassStyle.entries.firstOrNull { it.name == n } } ?: GlassStyle.LIQUID,
     )
+        private set
+
+    /** 玻璃模式：开启(实时液态玻璃) / 磨砂模糊 / 完全关闭模糊。OFF 时所有表面退回纯半透明深色底。 */
+    var blurMode: GlassBlurMode by mutableStateOf(
+        prefs?.getString(KEY_BLUR_MODE, null)?.let { n -> GlassBlurMode.entries.firstOrNull { it.name == n } } ?: GlassBlurMode.ON,
+    )
+        private set
+
+    /** 扩展至所有界面：把玻璃折射铺到更多菜单、悬浮面板与底部栏。 */
+    var spreadToAll: Boolean by mutableStateOf(prefs?.getBoolean(KEY_SPREAD, false) ?: false)
         private set
 
     fun update(newStyle: GlassStyle) {
@@ -103,17 +142,89 @@ object GlassStylePref {
         }
     }
 
+    fun updateBlurMode(mode: GlassBlurMode) {
+        blurMode = mode
+        prefs?.edit()?.putString(KEY_BLUR_MODE, mode.name)?.apply()
+    }
+
+    fun updateSpread(on: Boolean) {
+        spreadToAll = on
+        prefs?.edit()?.putBoolean(KEY_SPREAD, on)?.apply()
+    }
+
+    /** Apply a preset: overwrites the five tuned params (style/blur mode untouched). */
+    fun applyPreset(p: GlassPreset) {
+        updateStrength(p.strength)
+        updateBubbleAlpha(p.bubbleAlpha)
+        updateRefraction(p.refraction)
+        updateEdgeLens(p.edgeLens)
+        updateIor(p.ior)
+        updateDispersion(p.dispersion)
+    }
+
+    fun reset() = applyPreset(presets.first())
+
     /**
      * LIQUID 通透度 0..1 (我的 → 外观): 0 = densest tint / most readable, 1 = crystal-clear glass with the strongest lens
      * refraction. Every LIQUID surface and capsule interpolates continuously from it.
      */
-    var strength: Float by mutableFloatStateOf(prefs?.getFloat(KEY_STRENGTH, 0.72f)?.coerceIn(0f, 1f) ?: 0.72f)
+    var strength: Float by mutableFloatStateOf(prefs?.getFloat(KEY_STRENGTH, 0.55f)?.coerceIn(0f, 1f) ?: 0.55f)
         private set
 
     fun updateStrength(v: Float) {
         val c = v.coerceIn(0f, 1f)
         strength = c
         prefs?.edit()?.putFloat(KEY_STRENGTH, c)?.apply()
+    }
+
+    /** 卡片/气泡不透明度 0..1 — overlay surfaces (sheets/dialogs/menus) pick it up. */
+    var bubbleAlpha: Float by mutableFloatStateOf(prefs?.getFloat(KEY_BUBBLE, 0.80f)?.coerceIn(0.4f, 1f) ?: 0.80f)
+        private set
+
+    fun updateBubbleAlpha(v: Float) {
+        val c = v.coerceIn(0.4f, 1f)
+        bubbleAlpha = c
+        prefs?.edit()?.putFloat(KEY_BUBBLE, c)?.apply()
+    }
+
+    /** 折射强度 0..2 — multiplies the AGSL rim depth (1 = engine default). */
+    var refraction: Float by mutableFloatStateOf(prefs?.getFloat(KEY_REFRACTION, 1f)?.coerceIn(0f, 2f) ?: 1f)
+        private set
+
+    fun updateRefraction(v: Float) {
+        val c = v.coerceIn(0f, 2f)
+        refraction = c
+        prefs?.edit()?.putFloat(KEY_REFRACTION, c)?.apply()
+    }
+
+    /** 边缘透镜厚度 0..2 — scales the refraction band (1 = engine default). */
+    var edgeLens: Float by mutableFloatStateOf(prefs?.getFloat(KEY_EDGE_LENS, 1f)?.coerceIn(0f, 2f) ?: 1f)
+        private set
+
+    fun updateEdgeLens(v: Float) {
+        val c = v.coerceIn(0f, 2f)
+        edgeLens = c
+        prefs?.edit()?.putFloat(KEY_EDGE_LENS, c)?.apply()
+    }
+
+    /** 折射率 1.50..2.00 — IOR drives how far the rim bends the backdrop. */
+    var ior: Float by mutableFloatStateOf(prefs?.getFloat(KEY_IOR, 1.65f)?.coerceIn(1.5f, 2f) ?: 1.65f)
+        private set
+
+    fun updateIor(v: Float) {
+        val c = v.coerceIn(1.5f, 2f)
+        ior = c
+        prefs?.edit()?.putFloat(KEY_IOR, c)?.apply()
+    }
+
+    /** 色散棱镜边 0..1 — RGB channel separation at the rim. */
+    var dispersion: Float by mutableFloatStateOf(prefs?.getFloat(KEY_DISPERSION, 0.40f)?.coerceIn(0f, 1f) ?: 0.40f)
+        private set
+
+    fun updateDispersion(v: Float) {
+        val c = v.coerceIn(0f, 1f)
+        dispersion = c
+        prefs?.edit()?.putFloat(KEY_DISPERSION, c)?.apply()
     }
 }
 
