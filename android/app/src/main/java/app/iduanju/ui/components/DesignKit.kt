@@ -104,7 +104,7 @@ object DS {
 
 // MARK: surfaces
 
-/** `.card`: Yimeng hand-drawn dashed sketch card border + warm/obsidian surface. */
+/** `.card`: duanjuzhijia-skin clean glass card — solid hairline rim, warm surface (was Yimeng dashed sketch rim). */
 @Composable
 fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
     val c = IdjThemeColors; val s = RoundedCornerShape(radius)
@@ -113,7 +113,7 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
         .clip(s).background(c.card)
         .drawWithContent {
             drawContent()
-            val sw = 1.15.dp.toPx()
+            val sw = 1.2.dp.toPx()
             val cr = radius.toPx()
             drawRoundRect(
                 color = c.cardBorder,
@@ -123,7 +123,6 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
                 style = androidx.compose.ui.graphics.drawscope.Stroke(
                     width = sw,
                     cap = androidx.compose.ui.graphics.StrokeCap.Round,
-                    pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
                 ),
             )
         }
@@ -774,7 +773,7 @@ fun CapsuleButton(title: String, icon: ImageVector? = null, trailing: ImageVecto
 /** [Play]: the primary 播放 action — the same saturated brand-blue capsule in light and dark (never theme-inverted). */
 enum class PillTone { Accent, Ink, White, Play }
 
-private val PlayGradient = Brush.linearGradient(listOf(Color(0xFFC8F542), Color(0xFFA8DF28)))
+private val PlayGradient = Brush.linearGradient(listOf(Color(0xFFF2E3CF), Color(0xFFDFC79E)))
 
 /** `.btn`: 48 dp accent / ink / white / play capsule (32 dp small). */
 @Composable

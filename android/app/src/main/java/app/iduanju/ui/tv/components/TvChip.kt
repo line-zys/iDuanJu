@@ -38,7 +38,7 @@ import app.iduanju.ui.tv.theme.TvDimens
 
 private val PillShape = RoundedCornerShape(50)
 private val CircleShape = RoundedCornerShape(50)
-private val AccentStrongLine = Color(0x8CC8F542)
+private val AccentStrongLine = Color(0x8CF2E3CF)
 
 /** 一组可横向滚动的 Chip 行；上报可视裁剪区给焦点引擎，避免选项较多时挤压溢出。 */
 @Composable

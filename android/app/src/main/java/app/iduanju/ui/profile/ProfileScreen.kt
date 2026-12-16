@@ -167,32 +167,33 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val libraryGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("观看历史", ProfileIcons.history, trailing = lib.history.size.takeIf { it > 0 }?.toString()) { go("library/history") }
+            LinkRow("观看历史", ProfileIcons.history, iconTint = Color(0xFF5A8DEE)) { go("library/history") }
             RowDivider()
-            LinkRow("剧星榜", ProfileIcons.star) { go("actorRank") }
+            LinkRow("剧星榜", ProfileIcons.star, iconTint = Color(0xFFF2B55C)) { go("actorRank") }
             RowDivider()
-            LinkRow("我的收藏", ProfileIcons.heart, trailing = "${lib.favorites.size}") { go("library/favorites") }
+            LinkRow("我的收藏", ProfileIcons.heart, iconTint = Color(0xFFE75C94), trailing = "${lib.favorites.size}") { go("library/favorites") }
         }
     }
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, trailing = "${ia.tg.visible(ia.settings.adultUnlocked).size} 个") { go("home/channels") }
+            LinkRow("Telegram 频道", ProfileIcons.telegram, iconTint = Color(0xFF3BA3ED), trailing = "${ia.tg.visible(ia.settings.adultUnlocked).size} 个") { go("home/channels") }
             RowDivider()
-            LinkRow("漫画", ProfileIcons.manga, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
+            LinkRow("漫画", ProfileIcons.manga, iconTint = Color(0xFF9A7BF0), trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
             RowDivider()
-            LinkRow("小说", ProfileIcons.manga, sub = "TXT、阅读书源、搜索与发现") { go("novel") }
+            LinkRow("小说", ProfileIcons.manga, iconTint = Color(0xFF5FBB68), sub = "TXT、阅读书源、搜索与发现") { go("novel") }
             RowDivider()
             val loggedMusic = ia.musicStore.sourcePrefs.count { !it.customCookie.isNullOrBlank() }
             val totalMusicSrc = ia.musicStore.enabledOnlineSources.size + ia.musicStore.nasConfigs.size
             LinkRow(
                 "音乐与音源设置",
                 Icons.Filled.MusicNote,
+                iconTint = Color(0xFFE8613C),
                 sub = "账号登录、音源优先级、个人 NAS 与缓存",
                 trailing = if (loggedMusic > 0) "已登 $loggedMusic · $totalMusicSrc 源" else "$totalMusicSrc 源",
             ) { go("music/settings") }
             RowDivider()
-            LinkRow("下载管理", ProfileIcons.download, trailing = "离线缓存") { go("downloads") }
+            LinkRow("下载管理", ProfileIcons.download, iconTint = Color(0xFF3FBF7F), trailing = "离线缓存") { go("downloads") }
         }
     }
 
@@ -201,6 +202,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "WebDAV 多端同步",
                 ProfileIcons.cloud,
+                iconTint = Color(0xFF8A6FE8),
                 trailing = ia.webdav.statusBadge ?: "未配置",
                 sub = "iOS / Android 双向合并进度、收藏与已装插件",
             ) { go("webdav") }
@@ -208,6 +210,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 if (backupBusy) "正在处理备份…" else "导出完整备份（.idjbackup）",
                 ProfileIcons.backup,
+                iconTint = Color(0xFF3BA3ED),
                 sub = "无损打包插件、进度、收藏与书源",
             ) {
                 if (!backupBusy) {
@@ -219,6 +222,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "从备份文件恢复",
                 ProfileIcons.restore,
+                iconTint = Color(0xFFE8A23C),
                 sub = "智能合并导入，不覆盖本机更新的观看进度",
             ) {
                 if (!backupBusy) importBackupLauncher.launch(arrayOf("*/*"))
@@ -230,21 +234,22 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
         GroupItem {
             val adult = ia.settings.adultUnlocked
             val n = ia.plugins.plugins.count { !it.adult || adult }
-            LinkRow("片源管理", ProfileIcons.sources, trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
+            LinkRow("片源管理", ProfileIcons.sources, iconTint = Color(0xFF6366F1), trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
-            LinkRow("插件", ProfileIcons.plugin, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
+            LinkRow("插件", ProfileIcons.plugin, iconTint = Color(0xFF3FBF7F), trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
             RowDivider()
             LinkRow(
                 "内容过滤词表",
                 ProfileIcons.sources,
+                iconTint = Color(0xFFE8613C),
                 sub = "自维护未成年人与非自愿题材词表，保存后立即生效",
                 trailing = if (ia.contentFilter.isDefault) "默认" else "已自定义",
             ) { go("content-filter") }
             RowDivider()
-            LinkRow("开源许可", ProfileIcons.license) { go("licenses") }
+            LinkRow("开源许可", ProfileIcons.license, iconTint = Color(0xFF8A8F98)) { go("licenses") }
             RowDivider()
             val up = ia.updater
-            LinkRow("检查更新", ProfileIcons.update, trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
+            LinkRow("检查更新", ProfileIcons.update, iconTint = Color(0xFFE8A23C), trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
                 scope.launch { up.manualCheck()?.let(notify) }
             }
             RowDivider()
@@ -267,6 +272,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "更新加速镜像",
                 ProfileIcons.update,
+                iconTint = Color(0xFFE8A23C),
                 sub = "国内更新可配置 GitHub 镜像前缀，下载强制校验 SHA-256",
                 trailing = up.mirrorLabel,
             ) { editUpdateMirror = true }
@@ -636,4 +642,4 @@ private fun AppearanceRows() {
 @Composable
 private fun ActRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, scope: kotlinx.coroutines.CoroutineScope,
     onDone: (String) -> Unit, work: suspend () -> String) =
-LinkRow(title, icon) { scope.launch { onDone(runCatching { work() }.getOrElse { it.message ?: "失败" }) } }
+LinkRow(title, icon, iconTint = Color(0xFF5A8DEE)) { scope.launch { onDone(runCatching { work() }.getOrElse { it.message ?: "失败" }) } }
