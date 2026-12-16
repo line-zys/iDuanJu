@@ -304,7 +304,8 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
     // Duanjuzhijia-skin full-bleed hero: the poster fills the whole width edge to edge, info sits on the
     // bottom scrim, capsule dots centered below. Height ≈ 4/5 of screen width, capped.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val heroHeight = (maxWidth * 4f / 5f).coerceAtMost(460.dp).coerceAtLeast(300.dp)
+        val fullW = maxWidth
+        val heroHeight = (fullW * 4f / 5f).coerceAtMost(460.dp).coerceAtLeast(300.dp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             Box(Modifier.weight(1f).height(heroHeight)) {
                 HeroBackdrop(picks, pager)
@@ -313,7 +314,7 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
                 }
                 HeroDots(pager, picks.size, Modifier.align(Alignment.BottomCenter).padding(bottom = 14.dp))
             }
-            if (withSide) HeroSideStack(board, picks, pager, Modifier.width(maxWidth * 0.36f).height(heroHeight), onOpen) { i ->
+            if (withSide) HeroSideStack(board, picks, pager, Modifier.width(fullW * 0.36f).height(heroHeight), onOpen) { i ->
                 scope.launch { heroScrollTo(pager, i) }
             }
         }

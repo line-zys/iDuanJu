@@ -161,9 +161,10 @@ internal fun ProfileIconChip(icon: ImageVector, color: Color, modifier: Modifier
     }
 }
 
-/** iOS Toggle row with icon, title and caption; the whole row toggles. Duanjuzhijia skin: [iconTint] gives the icon a coloured circle chip. */
+/** iOS Toggle row with icon, title and caption; the whole row toggles. Duanjuzhijia skin: [iconTint] gives the icon a coloured circle chip.
+ * [iconTint] sits before [onChange] so existing trailing-lambda call sites keep compiling. */
 @Composable
-internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, onChange: (Boolean) -> Unit, iconTint: Color? = null) {
+internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, iconTint: Color? = null, onChange: (Boolean) -> Unit) {
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
