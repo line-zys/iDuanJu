@@ -37,15 +37,18 @@ private val Accent=Color(0xFF309714)
 private val Digits=TextStyle(fontFeatureSettings="tnum")
 
 /** The app palette on the reading theme's paper, so every shared control inside the reader follows it. */
-@Composable internal fun readerColors(theme:Int):IdjColors=remember(theme){
+@Composable internal fun readerColors(theme:Int):IdjColors{
     val p=ReaderPalette.of(theme);val ink=Color(p.ink);val secondary=Color(p.secondary);val track=Color(p.track)
-    IdjDarkColors.copy(
-        dark=theme==3,bg=Color(p.bg),surface=Color(p.panel),elevated=track,text=ink,secondary=secondary,tertiary=secondary.copy(alpha=.65f),
-        accent=Accent,accentSoft=Accent.copy(alpha=.12f),accentLine=Accent.copy(alpha=.6f),onAccent=Color.White,
-        glass=track.copy(alpha=.75f),glassBorder=secondary.copy(alpha=.2f),hairline=secondary.copy(alpha=.15f),
-        card=Color(p.bg).copy(alpha=.7f),cardBorder=secondary.copy(alpha=.12f),thumb=Color(p.thumb),sheet=Color(p.panel),
-        danger=if(theme==3)Color(0xFFFF6B6B) else Color(0xFFB34747),
-    )
+    val darkBase=IdjDarkColors
+    return remember(theme,darkBase){
+        darkBase.copy(
+            dark=theme==3,bg=Color(p.bg),surface=Color(p.panel),elevated=track,text=ink,secondary=secondary,tertiary=secondary.copy(alpha=.65f),
+            accent=Accent,accentSoft=Accent.copy(alpha=.12f),accentLine=Accent.copy(alpha=.6f),onAccent=Color.White,
+            glass=track.copy(alpha=.75f),glassBorder=secondary.copy(alpha=.2f),hairline=secondary.copy(alpha=.15f),
+            card=Color(p.bg).copy(alpha=.7f),cardBorder=secondary.copy(alpha=.12f),thumb=Color(p.thumb),sheet=Color(p.panel),
+            danger=if(theme==3)Color(0xFFFF6B6B) else Color(0xFFB34747),
+        )
+    }
 }
 
 @Composable internal fun ReaderTocPanel(chapters:List<NovelChapter>,current:Int,offset:Int,bodyLength:Int,pages:Int,s:ReaderSettings,onJump:(Int,Int)->Unit,onSearch:suspend(String)->List<NovelCache.SearchHit>){

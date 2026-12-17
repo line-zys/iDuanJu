@@ -145,7 +145,7 @@ internal fun GlassThemePanel() {
                 Text("为更多菜单、悬浮面板与底部栏启用该主题效果", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
             }
             Spacer(Modifier.width(10.dp))
-            GlassSwitch(p.spreadToAll, { p.updateSpread(it) }, null)
+            GlassSwitch(p.spreadToAll, { p.updateSpread(it) })
         }
         PanelHairline()
 
