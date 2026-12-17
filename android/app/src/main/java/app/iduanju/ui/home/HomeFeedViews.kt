@@ -84,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -304,12 +305,12 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
     val scope = rememberCoroutineScope()
     // Tablet: keep the side stack companion (non-compact tiers).
     val withSide = metrics.tier != SizeTier.Compact && picks.size > 1
-    // 双层结构：模糊氛围底 + 清晰主体；容器固定 264dp，深蓝黑地色，杜绝脏棕断层。
-    BoxWithConstraints(Modifier.fillMaxWidth().background(HeroGround)) {
+    // 双层结构：模糊氛围底 + 清晰主体；容器 264dp 纯黑地色、clipToBounds——图片必须铺满到四条边，无灰框。
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black).clipToBounds()) {
         val fullW = maxWidth
         val heroHeight = (fullW * 0.56f).coerceIn(240.dp, 280.dp)
         Row(Modifier.fillMaxWidth()) {
-            Box(Modifier.weight(1f).height(heroHeight)) {
+            Box(Modifier.weight(1f).height(heroHeight).clipToBounds()) {
                 HeroBackdrop(picks, pager)
                 HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
                     picks.getOrNull(i)?.let { HeroPage(i, it, board, picks.size, pager, onOpen) }
@@ -324,15 +325,15 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
 
 private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateScrollToPage(page, animationSpec = DS.panel())
 
-/** 深蓝黑地色（内容区统一底，杜绝暖棕断层）。 */
-private val HeroGround = Color(0xFF0B0D12)
+/** 深蓝黑地色已弃用：容器改纯黑 + clipToBounds，图片铺满到边。 */
 
-/** Ambience layer: same cover blurred + darkened, only this follows the page change. */
+
+/** Ambience layer: same cover blurred + darkened, oversized so the blur never exposes an edge (no grey ring). */
 @Composable
 private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
     val cover by remember(picks, pager) { derivedStateOf { picks.getOrNull(pager.currentPage)?.cover } }
     Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url ->
-        BlurredCover(url, Modifier.fillMaxSize().scale(1.15f), 0.9f)
+        BlurredCover(url, Modifier.fillMaxSize().scale(1.35f), 1f)
     }
     // 模糊层压暗，让清晰主体跳出来（object-fit:cover + blur(28px) + brightness(.35) 的等价物）。
     Box(Modifier.fillMaxSize().background(Color.Black.copy(0.62f)))
@@ -365,17 +366,18 @@ private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: Page
     }
 }
 
-/** Dots indicator bottom-right: 6dp translucent dots, active = white pill (duanjuzhijia spec). */
+/** Dots indicator bottom-right: translucent dark base pill (visible on bright covers), active = white capsule. */
 @Composable
 private fun HeroDots(pager: PagerState, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(modifier.testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
-        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier
+        .clip(CircleShape).background(Color.Black.copy(0.35f)).padding(horizontal = 8.dp, vertical = 5.dp)
+        .testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { n ->
             val w by animateDpAsState(if (n == current) 18.dp else 6.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 6.dp).clip(CircleShape)
-                .background(if (n == current) Color.White else Color.Black.copy(0.42f)))
+            Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.55f)))
         }
     }
 }
