@@ -81,6 +81,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
@@ -345,8 +346,9 @@ private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: Page
             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
             onOpen(s.seriesId)
         }) {
-        // 清晰主体层：人脸在上 1/3（object-position: center 22% 等价——Alignment y=-0.28）。
-        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment(0f, -0.28f))
+        // 清晰主体层：人脸在上 1/3（object-position: center 22% 等价——垂直偏上裁切）。
+        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(0f, -0.28f))
         // 底部 + 左侧双遮罩，标题区可读。
         Box(Modifier.fillMaxSize().background(
             Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(0.78f))))
