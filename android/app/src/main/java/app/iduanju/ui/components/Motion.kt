@@ -29,11 +29,11 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -348,11 +349,7 @@ fun Modifier.continuitySharedBounds(
     }
 }
 
-/**
- * Mode g — Shared sliding capsule tabs: leading edge moves first and trailing edge follows,
- * stretching in flight with ~15% mid-flight height compression (transform-only via [graphicsLayer]).
- * Degrades cleanly to instant/fade state change under [LocalReduceMotion].
- */
+/** Duanjuzhijia-skin sub-tab strip: independent glass pills (selected = cream fill), horizontally scrollable. */
 @Composable
 fun <T> ContinuityCapsuleTabs(
     items: List<T>,
@@ -364,91 +361,45 @@ fun <T> ContinuityCapsuleTabs(
     if (items.isEmpty()) return
     val c = IdjThemeColors
     val haptics = rememberHaptics()
-    val reduceMotion = LocalReduceMotion.current
     val selectedIdx = items.indexOf(selected).coerceAtLeast(0)
 
-    val leftEdge = remember { Animatable(selectedIdx.toFloat()) }
-    val rightEdge = remember { Animatable((selectedIdx + 1).toFloat()) }
-
-    LaunchedEffect(selectedIdx, reduceMotion) {
-        val targetLeft = selectedIdx.toFloat()
-        val targetRight = (selectedIdx + 1).toFloat()
-        if (reduceMotion) {
-            leftEdge.snapTo(targetLeft)
-            rightEdge.snapTo(targetRight)
-        } else {
-            val movingRight = targetLeft >= leftEdge.value
-            val leadDuration = (Motion.CAPSULE * 0.62f).toInt()
-            val trailDuration = Motion.CAPSULE
-            if (movingRight) {
-                launch { rightEdge.animateTo(targetRight, tween(leadDuration, easing = Motion.ContinuityEase)) }
-                launch { leftEdge.animateTo(targetLeft, tween(trailDuration, easing = Motion.ContinuityEase)) }
-            } else {
-                launch { leftEdge.animateTo(targetLeft, tween(leadDuration, easing = Motion.ContinuityEase)) }
-                launch { rightEdge.animateTo(targetRight, tween(trailDuration, easing = Motion.ContinuityEase)) }
-            }
-        }
-    }
-
-    BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
-            .height(40.dp)
-            .clip(CircleShape)
-            .background(if (c.dark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.06f))
-            .border(1.dp, if (c.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), CircleShape)
-            .padding(3.dp),
+    // Duanjuzhijia skin: independent glass pills in a wrapping row (iOS segmented look), no sliding track.
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        val count = items.size.coerceAtLeast(1)
-        val slotWidth = maxWidth / count
-        val slotWidthPx = with(LocalDensity.current) { slotWidth.toPx() }.coerceAtLeast(1f)
-
-        Box(
-            Modifier
-                .width(slotWidth)
-                .fillMaxHeight()
-                .graphicsLayer {
-                    val l = leftEdge.value.coerceIn(0f, count.toFloat())
-                    val r = rightEdge.value.coerceIn(l + 0.5f, count.toFloat())
-                    val span = (r - l).coerceAtLeast(1f)
-                    val extraStretch = (span - 1f).coerceIn(0f, 1.5f)
-                    val squeezeY = (1f - 0.15f * (extraStretch / 0.85f).coerceIn(0f, 1f)).coerceIn(0.85f, 1f)
-                    transformOrigin = TransformOrigin(0f, 0.5f)
-                    translationX = l * slotWidthPx
-                    scaleX = span
-                    scaleY = squeezeY
-                }
-                .clip(CircleShape)
-                .background(if (c.dark) Color(0xF2F2E3CF) else c.surface),
-        )
-
-        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            items.forEachIndexed { idx, item ->
-                val isSelected = idx == selectedIdx
-                val src = remember { MutableInteractionSource() }
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .semantics { this.selected = isSelected }
-                        .clickable(src, null, role = Role.Tab) {
-                            if (!isSelected) {
-                                haptics.select()
-                                onSelect(item)
-                            }
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label(item),
-                        color = if (isSelected) Color(0xFF17100C) else Color.White.copy(alpha = 0.94f),
-                        fontSize = 13.5.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+        items.forEachIndexed { idx, item ->
+            val isSelected = idx == selectedIdx
+            val src = remember { MutableInteractionSource() }
+            Box(
+                Modifier
+                    .clip(CircleShape)
+                    .background(
+                        if (isSelected) Color(0xF2F2E3CF)
+                        else if (c.dark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.06f),
                     )
-                }
+                    .then(
+                        if (isSelected) Modifier
+                        else Modifier.border(1.dp, if (c.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), CircleShape),
+                    )
+                    .clickable(src, null, role = Role.Tab) {
+                        if (!isSelected) {
+                            haptics.select()
+                            onSelect(item)
+                        }
+                    }
+                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label(item),
+                    color = if (isSelected) Color(0xFF17100C) else Color.White.copy(alpha = 0.94f),
+                    fontSize = 13.5.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
             }
         }
     }
