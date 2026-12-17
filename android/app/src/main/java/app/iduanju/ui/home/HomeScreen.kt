@@ -268,10 +268,11 @@ internal fun ReportScrolled(scrolled: () -> Boolean) {
 @Composable
 internal fun ReportScrolled(list: LazyListState) = ReportScrolled { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 12 }
 
-/** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page. */
+/** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page.
+ *  额外 16dp 安全余量：磨砂底栏悬浮在列表上，最后一张卡片要完整露出来不被遮。 */
 @Composable
 internal fun rootBottomInset(): Dp =
-    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 72.dp
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 88.dp
 
 @Composable
 fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
@@ -362,8 +363,8 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         showOnboarding = false
     }
 
+    // 内容区统一深底（OLED 模式时是纯黑），不再铺动态取色暖光晕——消除轮播下方的棕色断层。
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        Box(Modifier.fillMaxSize()) { AmbientGlow(visible = !pinned) }
         val metrics = LocalLayoutMetrics.current
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
@@ -388,6 +389,10 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     val obs = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_STOP) {
                             settings.relockFolders()
+                        }
+                        // 回到前台或跨 0 点：检查日期并刷新每日推荐轮换（日期变了才 bump）。
+                        if (event == Lifecycle.Event.ON_RESUME && DailyHero.maybeRefresh()) {
+                            HomeCacheRevision.bump()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(obs)

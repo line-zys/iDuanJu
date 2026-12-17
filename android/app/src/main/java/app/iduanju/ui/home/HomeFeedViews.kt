@@ -263,7 +263,8 @@ private const val HERO_PICKS = 5
 @Composable
 private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
     val items = board?.let { BoardCache.items[it.id] }
-    val picks = remember(items) { items?.take(HERO_PICKS).orEmpty() }
+    // 每日推荐轮换：dateKey 变化（跨 0 点 / 回前台）会触发 BoardCache 重建 → items 变 → 这里重洗。
+    val picks = remember(items, DailyHero.dateKey) { items?.let { DailyHero.pick(it) }.orEmpty() }
     val failed = board?.let { BoardCache.failed[it.id] }
     when {
         picks.isNotEmpty() -> PosterHero(board!!.title, picks, onOpen)
@@ -281,11 +282,12 @@ private val HeroSideScrim = Brush.linearGradient(listOf(Color.Black.copy(0.42f),
 
 private fun heroKicker(board: String, i: Int) = if (board.isEmpty()) "TOP ${i + 1}" else "$board · TOP ${i + 1}"
 private fun heroMeta(s: HGSeries) = listOf(
-    listOfNotNull(s.tags.take(2).joinToString(" · ").ifEmpty { null }, if (s.episodeCount > 0) "${s.episodeCount} 集" else null).joinToString(" · "),
-    if (s.playCount > 0) DS.count(s.playCount) + "热度" else ""
-).filter { it.isNotEmpty() }
+    // 副标题去重：tags 里互相包含的题材（"都市"+"都市玄幻"）只留最长的一个。
+    s.tags.filter { t -> s.tags.none { it != t && it.contains(t) } }.take(1).ifEmpty { s.tags.take(1) }
+        .joinToString("") + (if (s.episodeCount > 0) (if (s.tags.isNotEmpty()) " · " else "") + "${s.episodeCount}集" else "")
+).filter { it.isNotBlank() }
 
-/** Duanjuzhijia-skin full-bleed hero. */
+/** Duanjuzhijia-skin hero: blurred ambience layer + sharp face-centered subject on a dark ground. */
 @Composable
 internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -> Unit, horizontalPadding: Dp = LocalLayoutMetrics.current.pagePadding) {
     val pager = rememberPagerState { picks.size }
@@ -299,14 +301,13 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
     }
     val metrics = LocalLayoutMetrics.current
     val scope = rememberCoroutineScope()
-    // Tablet: keep the side stack companion (non-compact tiers), hero still bleeds full width.
+    // Tablet: keep the side stack companion (non-compact tiers).
     val withSide = metrics.tier != SizeTier.Compact && picks.size > 1
-    // Duanjuzhijia-skin full-bleed hero: the poster fills the whole width edge to edge, info sits on the
-    // bottom scrim, capsule dots centered below. Height ≈ 4/5 of screen width, capped.
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    // 双层结构：模糊氛围底 + 清晰主体；容器固定 264dp，深蓝黑地色，杜绝脏棕断层。
+    BoxWithConstraints(Modifier.fillMaxWidth().background(HeroGround)) {
         val fullW = maxWidth
-        val heroHeight = (fullW * 4f / 5f).coerceAtMost(460.dp).coerceAtLeast(300.dp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+        val heroHeight = (fullW * 0.56f).coerceIn(240.dp, 280.dp)
+        Row(Modifier.fillMaxWidth()) {
             Box(Modifier.weight(1f).height(heroHeight)) {
                 HeroBackdrop(picks, pager)
                 HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
@@ -322,14 +323,21 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
 
 private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateScrollToPage(page, animationSpec = DS.panel())
 
-/** Poster colours behind the hero; only this layer follows the page change. */
+/** 深蓝黑地色（内容区统一底，杜绝暖棕断层）。 */
+private val HeroGround = Color(0xFF0B0D12)
+
+/** Ambience layer: same cover blurred + darkened, only this follows the page change. */
 @Composable
 private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
     val cover by remember(picks, pager) { derivedStateOf { picks.getOrNull(pager.currentPage)?.cover } }
-    Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url -> BlurredCover(url, Modifier.fillMaxSize().scale(1.5f), 0.85f) }
+    Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url ->
+        BlurredCover(url, Modifier.fillMaxSize().scale(1.15f), 0.9f)
+    }
+    // 模糊层压暗，让清晰主体跳出来（object-fit:cover + blur(28px) + brightness(.35) 的等价物）。
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(0.62f)))
 }
 
-/** Duanjuzhijia-skin full-bleed page: poster cropped edge to edge (face-biased crop), title/meta on the bottom scrim. */
+/** Sharp subject page: face-biased crop (center 22%), bottom+left scrim, title bottom-left, dots bottom-right. */
 @Composable
 private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, onOpen: (String) -> Unit) {
     Box(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
@@ -337,34 +345,35 @@ private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: Page
             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
             onOpen(s.seriesId)
         }) {
-        // Top-biased crop (poster art puts faces in the upper third) so heads survive the 4/5 aspect trim.
-        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
-        // Bottom scrim so the info stays readable over any poster (calligraphy watermark included).
+        // 清晰主体层：人脸在上 1/3（object-position: center 22% 等价——Alignment y=-0.28）。
+        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment(0f, -0.28f))
+        // 底部 + 左侧双遮罩，标题区可读。
         Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Transparent, 0.42f to Color.Black.copy(0.06f), 0.74f to Color.Black.copy(0.42f), 1f to Color.Black.copy(0.80f))))
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(0.78f))))
+        Box(Modifier.fillMaxSize().background(
+            Brush.horizontalGradient(0f to Color.Black.copy(0.34f), 0.4f to Color.Transparent)))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 96.dp, bottom = 16.dp)) {
             Text(s.title, Modifier.padding(top = 6.dp).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = heroMeta(s).firstOrNull().orEmpty()
-            if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 6.dp).testTag("home.hero.meta.$i.0"),
+            if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 5.dp).testTag("home.hero.meta.$i.0"),
                 color = Color.White.copy(0.82f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        // Dots in the bottom-corner safe zone, clear of the centered title block.
-        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 20.dp))
+        // 指示器在右下角安全区，不压人物。
+        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp))
     }
 }
 
-/** Capsule dots indicator (duanjuzhijia style: active pill is wider white; inactive dots get a dark base for visibility). */
+/** Dots indicator bottom-right: 6dp translucent dots, active = white pill (duanjuzhijia spec). */
 @Composable
 private fun HeroDots(pager: PagerState, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(modifier
-        .clip(CircleShape).background(Color.Black.copy(0.28f)).padding(horizontal = 8.dp, vertical = 5.dp)
-        .testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
-        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { n ->
             val w by animateDpAsState(if (n == current) 18.dp else 6.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.42f)))
+            Box(Modifier.size(w, 6.dp).clip(CircleShape)
+                .background(if (n == current) Color.White else Color.Black.copy(0.42f)))
         }
     }
 }
