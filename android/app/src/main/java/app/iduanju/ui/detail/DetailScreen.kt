@@ -256,6 +256,8 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     }
     LaunchedEffect(eps, resume?.episodeNumber, activeSid) {
         if (eps.isEmpty() || !activeSid.all { it.isDigit() } || !IdjApp.instance.settings.prefetchEnabled) return@LaunchedEffect
+        // 离线模式不发起任何在线解析（与 OfflineGate 的约定一致）。
+        if (app.iduanju.download.OfflineGate.isOn()) return@LaunchedEffect
         kotlinx.coroutines.delay(1_200)
         val ep = eps.firstOrNull { it.ep == resume?.episodeNumber } ?: eps.first()
         app.iduanju.ui.player.EpisodeCache.warm(ep, lib.preferredQuality(activeSid))

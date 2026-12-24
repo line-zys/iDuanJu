@@ -233,6 +233,42 @@ object DownloadStore {
     /** 离线浏览用：有缓存记录的剧集 id 列表。 */
     fun cachedSeriesIds(): List<String> = series().map { it.seriesId }
 
+    /**
+     * 清理一集的下载中间产物。
+     *
+     * [keepResumable] = true（暂停 / 失败 / 重试）：保留 `.part` 与 cenc 的临时文件，下次能续传。
+     * [keepResumable] = false（用户删除任务）：连 cenc 子目录、分片目录、本地播放列表、
+     *   播放兜底副本一起删干净。
+     *
+     * 路径统一由 [DownloadEngine.tag] 生成，避免写入与清理两处字符串各自演化导致漏删。
+     */
+    fun deleteCacheArtifacts(item: DlEpisode, keepResumable: Boolean = false) {
+        val tag = DownloadEngine.tag(item)
+        val base = File(ctx.cacheDir, "idj-dl")
+        // cenc 的产物在子目录里：cenc/<tag>.mp4 与 cenc/<tag>.mp4.<id>.part
+        runCatching {
+            File(base, "cenc").listFiles()
+                ?.filter { it.name.startsWith("$tag.") }
+                ?.forEach { if (!keepResumable || !it.name.endsWith(".part")) it.delete() }
+        }
+        runCatching {
+            base.listFiles()
+                ?.filter { it.isFile && it.name.startsWith(tag) }
+                ?.forEach { if (!keepResumable && it.name.endsWith(".part")) it.delete() }
+        }
+        if (keepResumable) return
+        runCatching {
+            base.listFiles()
+                ?.filter { it.isDirectory && it.name.startsWith(tag) }
+                ?.forEach { it.deleteRecursively() }
+        }
+        runCatching { File(ctx.filesDir, "downloads/hls/$tag").deleteRecursively() }
+        runCatching {
+            val stamp = Integer.toHexString(item.seriesId.hashCode())
+            File(ctx.filesDir, "downloads/fallback/ep_${stamp}_${item.ep}.mp4").delete()
+        }
+    }
+
     /** 播放器的文件白名单：公共媒体库、SAF 授权目录、私有兜底目录都算本地可信。 */
     fun isLocalUri(uri: Uri): Boolean {
         val scheme = uri.scheme?.lowercase()

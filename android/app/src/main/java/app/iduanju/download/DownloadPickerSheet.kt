@@ -121,7 +121,9 @@ fun DownloadPickerSheet(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     segments.forEach { (start, end) ->
-                        val label = "${start + 1}-${end + 1}"
+                        // 用真实集号：插件源可能不是从第 1 集开始（分页/非连续编号），
+                        // 按下标显示会出现「1-50」但实际是 101-150 集的错位。
+                        val label = "${episodes[start].ep}-${episodes[end].ep}"
                         val rangeEps = episodes.subList(start, end + 1).filter { existing[it.ep]?.completed != true }
                         val on = rangeEps.isNotEmpty() && rangeEps.all { it.ep in selected }
                         ToneChip(label, on, small = true) { toggleRange(start, end) }

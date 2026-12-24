@@ -35,6 +35,10 @@ object DailyHero {
     // 展示历史：dateKey → 该日展示的 seriesId 集合（内存级即可，进程重启重新洗牌，结果一致）。
     private val history = LinkedHashMap<String, MutableSet<String>>()
 
+    /** 当天已算好的结果（dateKey + 候选池指纹）：同一天重复进入首页返回同一组，不至于切 Tab 就换片。 */
+    private var cacheKey = ""
+    private var cacheIds = emptyList<String>()
+
     fun todayKey(now: LocalDate = LocalDate.now()): String = now.format(DateTimeFormatter.BASIC_ISO_DATE)
 
     /**
@@ -56,11 +60,20 @@ object DailyHero {
         val pool = candidates.filter { it.cover.isNotBlank() && it.title.isNotBlank() && it.rank >= 0 }
         if (pool.isEmpty()) return emptyList()
 
+        // 同一批候选、同一天：直接复用当天结果。
+        val fingerprint = "$dateKey|${pool.size}|${pool.first().seriesId}"
+        if (cacheKey == fingerprint && cacheIds.isNotEmpty()) {
+            val byId = pool.associateBy { it.seriesId }
+            val restored = cacheIds.mapNotNull { byId[it] }
+            if (restored.size == cacheIds.size) return restored
+        }
+
         // ② 以 dateKey 洗牌（确定性：同日同序）。
         val shuffled = seededShuffle(pool, dateKey)
 
-        // ③ 近 3 天展示过的排到队尾，降低重复概率。
-        val recent = history.values.flatten().toSet()
+        // ③ 近 3 天展示过的排到队尾，降低重复概率。当天自己的记录要排除，
+        // 否则今天重新计算时会把自己上一轮的结果全部排到队尾，等于换了一批。
+        val recent = history.filterKeys { it != dateKey }.values.flatten().toSet()
         val ranked = shuffled.sortedByDescending { if (it.seriesId in recent) 0 else 1 }
 
         // ④ 题材软配额 + 高热度保底，取前 5。
@@ -93,6 +106,8 @@ object DailyHero {
         while (history.size > HISTORY_DAYS) history.remove(history.keys.first())
 
         todayPicks = chosen.map { it.seriesId }
+        cacheKey = fingerprint
+        cacheIds = todayPicks
         return chosen
     }
 
