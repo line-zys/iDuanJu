@@ -1,28 +1,20 @@
-name: android-offline-download
+name: Android 出包
 
-# 只做一件事：把 Android 端离线下载分支编译成可直接安装的 APK。
-# push 到开发分支、或在 Actions 页面手动 Run workflow 都会触发。
+# 只构建并发布 Android 版 APK（手机 / 平板 / TV 通用）。
+# 触发方式：Actions 手动 Run workflow，或由 sync-upstream.yml 同步上游后显式调用。
 on:
-  push:
-    branches:
-      - feat/android-offline-download
-      - feat/duanjuzhijia-skin
-    paths:
-      - 'android/**'
-      # 改本文件自身也要能触发：否则调整构建步骤必须先碰一下 android/ 才会生效。
-      - '.github/workflows/android-offline-download.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
 
 concurrency:
-  group: android-offline-${{ github.ref }}
-  cancel-in-progress: true
+  group: android-release
+  cancel-in-progress: false
 
 jobs:
   apk:
-    name: Build installable APK
+    name: Build installable Android APK
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -35,13 +27,6 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # Chaquopy 用同一个小版本号编译/嵌入 Python（与上游 package.yml 一致）
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-
-      # ubuntu-24.04 runner 自带 Android SDK：直接用，别让 setup-android 重下 cmdline-tools
       - name: Configure Android SDK
         shell: bash
         run: |
@@ -50,12 +35,12 @@ jobs:
           echo "ANDROID_HOME=${SDK}" >> "${GITHUB_ENV}"
           echo "SDK root: ${SDK}"
           ls "${SDK}/platforms" 2>/dev/null || true
-          ls "${SDK}/build-tools" 2>/dev/null || true
 
       - name: Set up Gradle (with cache)
         uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: false
+          gradle-home-cache-inclusion-paths: |
+            caches/modules-2/files-2.1/**
 
       - name: Restore optional signing key
         env:
@@ -68,7 +53,7 @@ jobs:
             echo "ANDROID_KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD}" >> "${GITHUB_ENV}"
             echo "使用仓库 Secret 中的正式签名。"
           else
-            echo "未配置签名 Secret，release 会自动退回到 debug 签名（仍可直接安装）。"
+            echo "未配置签名 Secret，release 会自动退回到项目内签名配置。"
           fi
 
       # 每次构建生成递增版本：v<base>.<run_number>-android，App 内更新器才认得出「比本机新」
@@ -87,59 +72,36 @@ jobs:
           echo "APP_VERSION_CODE=${NEWCODE}" >> "$GITHUB_ENV"
           grep -nE "versionCode|versionName" app/build.gradle.kts | head -3
 
-      - name: Build debug APK
-        working-directory: android
-        shell: bash
-        run: |
-          chmod +x gradlew
-          set +e
-          for attempt in 1 2; do
-            echo "::group::assembleDebug attempt ${attempt}"
-            ./gradlew :app:assembleDebug -Pidj.python=true --no-daemon --stacktrace 2>&1 \
-              | tee "${RUNNER_TEMP}/debug-${attempt}.log"
-            status=${PIPESTATUS[0]}
-            echo "::endgroup::"
-            if [ "${status}" -eq 0 ]; then exit 0; fi
-            if [ "${attempt}" -eq 1 ]; then sleep 20; fi
-          done
-          # 构建失败：把错误行抬成 ::error:: 注解。Actions 原始日志要仓库 admin 才能读，
-          # 而 check-run 注解是公开可读的——这是失败原因唯一能带出仓库的通道。
-          # GitHub 每步只展示 10 条注解，所以优先报 Kotlin 编译错误，其次报 Gradle 的 What went wrong。
-          LOG="${RUNNER_TEMP}/debug-2.log"
-          emit() { local m="${1//'%'/'%25'}"; echo "::error::${m}"; }
-          mapfile -t kt < <(grep -E '^e: ' "${LOG}" | head -10)
-          if [ "${#kt[@]}" -gt 0 ]; then
-            for l in "${kt[@]}"; do emit "$l"; done
-          else
-            mapfile -t gw < <(grep -A 8 -m 2 -E '^\* What went wrong:' "${LOG}" | head -10)
-            for l in "${gw[@]}"; do emit "$l"; done
-          fi
-          exit 1
-
-      - name: Build release APK
+      - name: Build Android release APK
         working-directory: android
         shell: bash
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
-          # 与上游 package.yml 一致：Chaquopy 首次拉 wheels 可能抖动，失败重试 3 次
+          chmod +x gradlew
+          set +e
           for attempt in 1 2 3; do
-            ./gradlew :app:assembleRelease -Pidj.python=true --no-daemon --stacktrace && exit 0
-            if [ "$attempt" -eq 3 ]; then exit 1; fi
+            echo "::group::assembleRelease attempt ${attempt}"
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace 2>&1 \
+              | tee "${RUNNER_TEMP}/release-${attempt}.log"
+            status=${PIPESTATUS[0]}
+            echo "::endgroup::"
+            if [ "${status}" -eq 0 ]; then exit 0; fi
             sleep $((attempt * 20))
           done
+          # 构建失败：把 Kotlin/Gradle 错误行抬成 ::error:: 注解方便阅读
+          LOG="${RUNNER_TEMP}/release-3.log"
+          emit() { local m="${1//'%'/'%25'}"; echo "::error::${m}"; }
+          mapfile -t kt < <(grep -E '^e: ' "${LOG}" | head -10)
+          if [ "${#kt[@]}" -gt 0 ]; then
+            for l in "${kt[@]}"; do emit "$l"; done
+          else
+            mapfile -t gw < <(grep -A 8 -m 2 -E '^\* What went wrong:' "${LOG}" | head -20)
+            for l in "${gw[@]}"; do emit "$l"; done
+          fi
+          exit 1
 
-      - name: Collect APKs
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "${RUNNER_TEMP}/apk"
-          find android/app/build/outputs/apk -name '*.apk' -type f -print -exec cp {} "${RUNNER_TEMP}/apk/" \;
-          ls -lh "${RUNNER_TEMP}/apk"
-
-      # 签名必须每次都一样，否则新包盖不上旧包（INSTALL_FAILED_UPDATE_INCOMPATIBLE），
-      # 只能卸载重装，而卸载会清掉书源/插件/下载记录。这里直接校验指纹，跑偏就让构建失败——
-      # 一个签名不同的包对自用来说等于废包，宁可不发版。
+      # 签名必须一致，否则新包盖不上旧包（INSTALL_FAILED_UPDATE_INCOMPATIBLE）
       - name: Verify release signature
         shell: bash
         run: |
@@ -152,59 +114,40 @@ jobs:
           fi
           BT=$(ls -d "${ANDROID_SDK_ROOT}"/build-tools/* 2>/dev/null | sort -V | tail -1)
           if [ -z "${BT}" ] || [ ! -x "${BT}/apksigner" ]; then
-            echo "::warning::找不到 apksigner，跳过签名校验"
-            exit 0
+            echo "::error::找不到 apksigner，无法校验签名"
+            exit 1
           fi
           CERT=$("${BT}/apksigner" verify --print-certs "${APK}" | grep -m1 'SHA-256 digest' | sed 's/.*: *//' | tr -d ':' | tr '[:upper:]' '[:lower:]')
           echo "release APK 签名指纹: ${CERT}"
           echo "期望指纹:            ${EXPECTED}"
           echo "APK_SIGNER_SHA256=${CERT}" >> "$GITHUB_ENV"
-          {
-            echo "### 签名校验"
-            echo ""
-            echo "- 实际：\`${CERT}\`"
-            echo "- 期望：\`${EXPECTED}\`"
-          } >> "$GITHUB_STEP_SUMMARY"
           if [ "${CERT}" != "${EXPECTED}" ]; then
-            echo "::error::签名指纹不符（实际 ${CERT}）。多为 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD 缺失或密钥被换过——这样的包装不到已有安装上。"
+            echo "::error::签名指纹不符（实际 ${CERT}）。请检查仓库 Secret ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD。"
             exit 1
           fi
 
-      - name: Upload debug APK
-        if: always()
+      - name: Upload release APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: iduanju-debug-apk
-          path: |
-            android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
+          name: iduanju-android-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
           retention-days: 30
 
-      - name: Upload release APK
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: iduanju-release-apk
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
-          retention-days: 30
-
-      - name: Publish GitHub Release
-        if: success()
+      - name: Publish Android GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION_NAME }}
-          name: i短剧 ${{ env.APP_VERSION_NAME }}
+          name: i短剧 ${{ env.APP_VERSION_NAME }}（Android）
           make_latest: true
           fail_on_unmatched_files: true
           body: |
-            Android 自动构建（含离线下载 + Chaquopy Python 运行时）。
+            Android 自动构建（仅 Android 版，含离线下载与定制 UI）。
 
             - 版本：`${{ env.APP_VERSION_NAME }}`（versionCode `${{ env.APP_VERSION_CODE }}`）
             - 提交：`${{ github.sha }}`
             - 构建：[run ${{ github.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})
-            - 签名：固定分发密钥 `${{ env.APK_SIGNER_SHA256 }}`（已校验，可覆盖安装）
+            - 签名：固定分发密钥 `${{ env.APK_SIGNER_SHA256 }}`（已校验，可直接覆盖安装）
           files: |
             android/app/build/outputs/apk/release/*.apk
         env:
