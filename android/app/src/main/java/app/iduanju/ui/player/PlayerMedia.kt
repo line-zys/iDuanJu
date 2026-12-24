@@ -273,6 +273,41 @@ internal object MediaHeadCache {
     }
 }
 
+/**
+ * U17: the long-video prefetch cache. Android equivalent of iOS `PrefetchStore` (same 2 GB LRU cap).
+ */
+internal object LongVideoCache {
+    private var opened = false
+    private var cache: SimpleCache? = null
+
+    @Synchronized fun get(): SimpleCache? {
+        if (!opened) {
+            opened = true
+            val idjApp = IdjApp.instance
+            cache = runCatching {
+                SimpleCache(
+                    File(idjApp.cacheDir, "long-prefetch"),
+                    LeastRecentlyUsedCacheEvictor(app.iduanju.core.playback.PrefetchSettings.CACHE_CAP_BYTES),
+                    StandaloneDatabaseProvider(idjApp),
+                )
+            }.onFailure { android.util.Log.w("IDJ", "long-video prefetch cache unavailable", it) }.getOrNull()
+        }
+        return cache
+    }
+
+    fun totalBytes(): Long = runCatching { get()?.cacheSpace ?: dirSize() }.getOrDefault(0L)
+
+    private fun dirSize(): Long {
+        val dir = File(IdjApp.instance.cacheDir, "long-prefetch")
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    @Synchronized fun clear() {
+        runCatching { cache?.release() }; cache = null; opened = false
+        runCatching { File(IdjApp.instance.cacheDir, "long-prefetch").deleteRecursively() }
+    }
+}
+
 internal object PlayerSources {
     fun http(headers: Map<String, String>, lan: Boolean = true, targetUrl: String? = null): DataSource.Factory {
         val safe = PlayerHttp.safe(headers)
@@ -282,7 +317,7 @@ internal object PlayerSources {
             .setDefaultRequestProperties(safe.filterKeys { !it.equals("user-agent", true) })
     }
 
-    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null): DataSource.Factory {
+    private fun data(context: Context, headers: Map<String, String>, live: Boolean, lan: Boolean, targetUrl: String? = null, longVideo: Boolean = false): DataSource.Factory {
         val http = http(headers, lan, targetUrl)
         val local = DefaultDataSource.Factory(context, http)
         return DataSource.Factory {
@@ -295,7 +330,7 @@ internal object PlayerSources {
                 },
                 local = { local.createDataSource() },
                 http = {
-                    val c = if (live) null else MediaHeadCache.get()
+                    val c = if (live) null else if (longVideo) LongVideoCache.get() else MediaHeadCache.get()
                     val base = if (c == null) http.createDataSource()
                     else CacheDataSource.Factory().setCache(c).setCacheWriteDataSinkFactory(null).setUpstreamDataSourceFactory(http)
                         .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR).createDataSource()
@@ -313,7 +348,7 @@ internal object PlayerSources {
         }
     }
 
-    fun create(context: Context, p: Playable, mediaId: String? = null): MediaSource {
+    fun create(context: Context, p: Playable, mediaId: String? = null, longVideo: Boolean = false): MediaSource {
         val uri = if (p.uri.startsWith("/")) Uri.fromFile(File(p.uri)) else Uri.parse(p.uri)
         val kind = p.kind ?: if (p.hls) MediaKind.Hls else null
         val item = MediaItem.Builder().setUri(uri)
@@ -326,7 +361,7 @@ internal object PlayerSources {
         val extractors = DefaultExtractorsFactory()
             .setConstantBitrateSeekingEnabled(true)
             .setTsExtractorFlags(DefaultTsPayloadReaderFactory.FLAG_ALLOW_NON_IDR_KEYFRAMES)
-        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri), extractors)
+        return DefaultMediaSourceFactory(data(context, p.headers, p.live, p.lan, p.uri, longVideo), extractors)
             .setLoadErrorHandlingPolicy(errorPolicy).createMediaSource(item)
     }
 

@@ -135,7 +135,7 @@ internal fun RowDivider() = Hairline(Modifier.padding(start = 60.dp))
 @Composable
 internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null, tint: Color? = null, iconTint: Color? = null, onClick: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().rowClick(onClick = onClick).heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().rowClick(onClick = onClick).semantics(mergeDescendants = true) {}.heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (icon != null) {
             if (iconTint != null) {
                 ProfileIconChip(icon, iconTint)
@@ -162,31 +162,33 @@ internal fun ProfileIconChip(icon: ImageVector, color: Color, modifier: Modifier
 }
 
 /** iOS Toggle row with icon, title and caption; the whole row toggles. Duanjuzhijia skin: [iconTint] gives the icon a coloured circle chip.
- * [iconTint] sits before [onChange] so existing trailing-lambda call sites keep compiling. */
+ * [enabled] and [iconTint] sit before [onChange] (both with defaults) so trailing-lambda call sites keep compiling. */
 @Composable
-internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, iconTint: Color? = null, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, enabled: Boolean = true, iconTint: Color? = null, onChange: (Boolean) -> Unit) {
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
     Row(
-        Modifier.fillMaxWidth().pressWash(src).toggleable(on, src, null, role = Role.Switch) { haptics.toggle(it); onChange(it) }
+        Modifier.fillMaxWidth().pressWash(src).toggleable(on, src, null, role = Role.Switch, enabled = enabled) { haptics.toggle(it); onChange(it) }
+            // U19：整行合并语义，TalkBack 一次读出标题 + 开关状态（iOS Toggle 行同款）。
+            .semantics(mergeDescendants = true) {}
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             if (iconTint != null) {
-                ProfileIconChip(icon, iconTint)
+                ProfileIconChip(icon, if (enabled) iconTint else iconTint.copy(alpha = 0.45f))
                 Spacer(Modifier.width(12.dp))
             } else {
-                Icon(icon, null, tint = c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp))
+                Icon(icon, null, tint = c.text.copy(alpha = if (enabled) 1f else 0.45f), modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp))
             }
         }
         Column(Modifier.weight(1f)) {
-            Text(title, color = c.text, fontSize = 16.sp)
-            sub?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }
+            Text(title, color = c.text.copy(alpha = if (enabled) 1f else 0.45f), fontSize = 16.sp)
+            sub?.let { Text(it, color = c.secondary.copy(alpha = if (enabled) 1f else 0.45f), fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }
         }
         Spacer(Modifier.width(10.dp))
-        GlassSwitch(on, null)
+        GlassSwitch(on, null, enabled = enabled)
     }
 }
 

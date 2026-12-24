@@ -254,7 +254,7 @@ internal fun NovelBookDetail(
                     icon = if (onShelf) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
                     label = if (onShelf) "已在书架" else "加入书架",
                     active = onShelf,
-                    enabled = enabled && !onShelf && !media,
+                    enabled = enabled && !onShelf,
                     modifier = Modifier.testTag("novel.detail.add"),
                     onClick = onAdd,
                 )
@@ -429,7 +429,7 @@ internal fun NovelBookDetail(
                     icon = if (onShelf) Icons.Rounded.Check else Icons.Rounded.BookmarkAdd,
                     label = if (onShelf) "已在书架" else "加入书架",
                     active = onShelf,
-                    enabled = enabled && !onShelf && !media,
+                    enabled = enabled && !onShelf,
                     size = 46.dp,
                     onClick = onAdd,
                 )

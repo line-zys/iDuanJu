@@ -180,7 +180,7 @@ fun SearchScreen(
 
     // Reactive multi-source list: enabled video/shortdrama/searchable-live plugins (zero built-in third-party sources)
     val sources by remember { derivedStateOf {
-        val adult = ia.settings.adultUnlocked
+        val adult = ia.settings.adultVisible
         val st = ia.settings
         ia.plugins.visible(adult).filter {
             app.iduanju.plugin.PluginStore.isVodType(it.type) ||
@@ -240,7 +240,7 @@ fun SearchScreen(
 
     suspend fun loadHot() {
         hotErr = null
-        val candidates = ia.plugins.videoPlugins(ia.settings.adultUnlocked)
+        val candidates = ia.plugins.videoPlugins(ia.settings.adultVisible)
         val firstPlugin = candidates.firstOrNull { !it.adult && ia.plugins.hasCapability(it.id, "peopleRank") }
             ?: candidates.firstOrNull { !it.adult && app.iduanju.plugin.PluginStore.isVodType(it.type) }
             ?: candidates.firstOrNull { !it.adult }
@@ -932,7 +932,7 @@ private fun GroupedSearchPosterCard(
     onClick: () -> Unit,
 ) {
     val c = IdjThemeColors
-    Column(Modifier.pressClick(0.97f, onClick = onClick)) {
+    Column(Modifier.pressClick(0.97f, label = series.title, onClick = onClick)) {
         Box(
             Modifier.fillMaxWidth().aspectRatio(3f / 4f)
                 .clip(RoundedCornerShape(10.dp))
@@ -1129,7 +1129,7 @@ private fun SearchSuggestionsList(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .pressClick(0.98f) { onSubmit(query) }
+                    .pressClick(0.98f, label = "搜索「$query」") { onSubmit(query) }
                     .padding(horizontal = 16.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1154,7 +1154,7 @@ private fun SearchSuggestionsList(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .pressClick(0.98f) { onSubmit(h) }
+                    .pressClick(0.98f, label = h) { onSubmit(h) }
                     .heightIn(min = 48.dp)
                     .padding(start = 16.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1180,7 +1180,7 @@ private fun SearchSuggestionsList(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pressClick(0.98f) {
+                        .pressClick(0.98f, label = s.title) {
                             if (s.seriesId.isNotEmpty() && !s.seriesId.endsWith(":")) {
                                 app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                                 onOpenDetail(s.seriesId)
@@ -1223,7 +1223,7 @@ private fun SearchSuggestionsList(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .pressClick(0.98f) {
+                        .pressClick(0.98f, label = s.title) {
                             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                             onOpenDetail(s.seriesId)
                         }
@@ -1250,7 +1250,7 @@ private fun SearchChip(text: String, badge: String?, removable: Boolean, modifie
     val c = IdjThemeColors
     Row(
         modifier
-            .pressClick(0.97f, label = if (removable) "删除 $text" else null, onClick = onClick)
+            .pressClick(0.97f, label = if (removable) "删除 $text" else text, onClick = onClick)
             .clip(CircleShape)
             .background(c.glass)
             .heightIn(min = 36.dp)
@@ -1285,7 +1285,7 @@ private fun TopRankCard(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
         Modifier
             .fillMaxWidth()
             .aspectRatio(0.6f)
-            .pressClick(0.97f) {
+            .pressClick(0.97f, label = "第 $rank 名 ${s.title}") {
                 app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                 onOpen(s.seriesId)
             }
@@ -1314,7 +1314,7 @@ private fun CompactRankRow(s: HGSeries, rank: Int, onOpen: (String) -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .pressClick(0.98f) {
+            .pressClick(0.98f, label = s.title) {
                 app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
                 onOpen(s.seriesId)
             }

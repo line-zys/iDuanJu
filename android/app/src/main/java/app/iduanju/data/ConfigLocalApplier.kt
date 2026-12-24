@@ -44,6 +44,9 @@ internal object ConfigLocalApplier {
             writePrefsCollections(ctx, local, merged)
             writeLegadoSources(ctx, local, merged)
             removedIds(local, merged, ConfigSyncNames.PLUGIN_BUNDLES).forEach { app.plugins.remove(it) }
+            if (local.collections[ConfigSyncNames.TOOL_ITEMS.name] != merged.collections[ConfigSyncNames.TOOL_ITEMS.name]) {
+                app.toolStore.replacePortableKeys(merged.collections[ConfigSyncNames.TOOL_ITEMS.name]?.keys.orEmpty())
+            }
         }
     }
 

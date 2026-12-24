@@ -97,7 +97,7 @@ fun TvMineScreen() {
             // PC 端同款顶部工作台通栏：分段胶囊 + 右侧状态统计胶囊
             MineWorkbenchHeader(
                 subTab = subTab,
-                pluginCount = idj.plugins.plugins.count { idj.settings.adultUnlocked || !it.adult },
+                pluginCount = idj.plugins.plugins.count { idj.settings.adultVisible || !it.adult },
                 onSelect = { subTab = it },
             )
 
@@ -194,7 +194,8 @@ private fun PluginsSummaryTab(actions: MineActions) {
     val app = IdjApp.instance
     val store = app.plugins
     val adult = app.settings.adultUnlocked
-    val visiblePlugins = store.plugins.filter { adult || !it.adult }
+    // U15：列表过滤走“总开关 AND 已验证”，开关本身的状态仍显示总开关（锁在手机端片源管理里验证）。
+    val visiblePlugins = store.plugins.filter { app.settings.adultVisible || !it.adult }
     val enabledCount = visiblePlugins.count { it.enabled }
     val adultPluginCount = store.plugins.count { it.adult }
     val adultSubCount = store.subscriptions.sumOf { sub -> sub.plugins.count { it.adult == true } }

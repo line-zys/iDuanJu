@@ -48,12 +48,14 @@ internal object ConfigSyncNames {
     val LEGADO_SOURCES = CollectionSpec("legadoSources", listOf("bookSourceUrl", "sourceUrl"))
     /** 只在 Android 出现的 TG 屏蔽规则，存在原生设置 idj/stv.tg.rules。 */
     val TG_RULES = CollectionSpec("android:${SyncPrefKeys.PREFS_IDJ}/${TGStore.RULES}", listOf("id"))
+    val TOOL_ITEMS = CollectionSpec("toolItems", listOf("key"))
 
     /** portable 段里直接是数组的集合：归档字段名 → 规格。 */
     val PORTABLE_ARRAYS = linkedMapOf(
         "pluginSubscriptions" to SUBSCRIPTIONS,
         "pluginBundles" to PLUGIN_BUNDLES,
         "tgChannels" to TG_CHANNELS,
+        "toolItems" to TOOL_ITEMS,
     )
 
     fun nativeGroup(prefName: String): String = NATIVE_GROUP_PREFIX + prefName

@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
@@ -407,7 +408,7 @@ fun GlassMenuItem(
             .clip(RoundedCornerShape(12.dp))
             .background(if (selected) c.accentSoft else Color.Transparent)
             .clickable(src, null, enabled = enabled, role = Role.Button, onClick = onClick)
-            .semantics { if (selected) this.selected = true }
+            .semantics { if (selected) this.selected = true; contentDescription = text }
             .heightIn(min = 44.dp)
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

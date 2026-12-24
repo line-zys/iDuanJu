@@ -1210,6 +1210,9 @@ extension AppControllerPlaybackExt on AppController {
       if (windowFullScreen) {
         await togglePlayerFullScreen(false);
       }
+      if (desktopFullScreen) {
+        await toggleDesktopFullScreen(false);
+      }
       if (miniDramaWindowMode) {
         await toggleMiniDramaWindow();
       }
@@ -1277,6 +1280,9 @@ extension AppControllerPlaybackExt on AppController {
         if (windowFullScreen) {
           await windowManager.setFullScreen(false);
           windowFullScreen = false;
+        }
+        if (desktopFullScreen) {
+          await toggleDesktopFullScreen(false);
         }
         _savedWindowBounds = await windowManager.getBounds();
         _verticalModeBeforeMini = verticalDramaMode;

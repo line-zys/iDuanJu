@@ -105,4 +105,135 @@ final class LiquidTopBarStabilityTests: XCTestCase {
         XCTAssertEqual(counters.contentMakeCount, 1, "切换 collapsible 时内容子树不得重建")
         XCTAssertEqual(counters.contentDismantleCount, 0, "切换 collapsible 时内容子树不得销毁")
     }
+
+    private struct ZoomPushHostView: View {
+        @State var path: [String] = []
+        @State var query = "test"
+        @State var submitted = "test"
+        @FocusState var searchFocused: Bool
+        let counters: ProbeCounters
+        let onReady: (_ focus: @escaping () -> Void, _ push: @escaping () -> Void, _ pop: @escaping () -> Void) -> Void
+        @Namespace private var ns
+
+        var body: some View {
+            NavigationStack(path: $path) {
+                ScrollView {
+                    VStack(spacing: 12) {
+                        LifecycleProbe(
+                            onMake: { counters.contentMakeCount += 1 },
+                            onDismantle: { counters.contentDismantleCount += 1 }
+                        )
+                        .frame(height: 40)
+
+                        NavigationLink(value: "series-1") {
+                            RoundedRectangle(cornerRadius: 12)
+                                .fill(Color.blue)
+                                .frame(width: 120, height: 160)
+                                .zoomSource("series-1", ns)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .liquidTopBar(collapsible: !searchFocused && !submitted.isEmpty) {
+                    HStack {
+                        TextField("搜索", text: $query)
+                            .focused($searchFocused)
+                        LifecycleProbe(
+                            onMake: { counters.barMakeCount += 1 },
+                            onDismantle: { counters.barDismantleCount += 1 }
+                        )
+                        .frame(width: 20, height: 44)
+                    }
+                }
+                .navigationDestination(for: String.self) { id in
+                    VStack {
+                        Text("Detail \(id)")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .continuityZoomDestination(id, in: ns)
+                }
+            }
+            .environment(\.zoomNS, ns)
+            .onAppear {
+                onReady(
+                    { searchFocused = true },
+                    { path.append("series-1") },
+                    { if !path.isEmpty { path.removeLast() } }
+                )
+            }
+        }
+    }
+
+    func testNavigationZoomPushAndPopWhileCollapsibleTogglesKeepsSourceAndReturnsCleanly() async throws {
+        guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else {
+            XCTFail("Expected active UIWindowScene")
+            return
+        }
+
+        let counters = ProbeCounters()
+        var focusAction: (() -> Void)?
+        var pushAction: (() -> Void)?
+        var popAction: (() -> Void)?
+
+        let host = UIHostingController(
+            rootView: ZoomPushHostView(counters: counters) { focus, push, pop in
+                focusAction = focus
+                pushAction = push
+                popAction = pop
+            }
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(counters.barMakeCount, 1)
+        XCTAssertEqual(counters.contentMakeCount, 1)
+
+        func findNav(_ vc: UIViewController) -> UINavigationController? {
+            if let nav = vc as? UINavigationController { return nav }
+            for child in vc.children {
+                if let found = findNav(child) { return found }
+            }
+            return nil
+        }
+
+        let nav = try XCTUnwrap(findNav(host), "Expected UINavigationController inside NavigationStack")
+        XCTAssertEqual(nav.viewControllers.count, 1)
+
+        // Simulate keyboard open (`searchFocused == true`, `collapsible == false`),
+        // then pushing detail while keyboard is up and letting UIKit resign focus on push.
+        focusAction?()
+        try await Task.sleep(for: .milliseconds(300))
+        pushAction?()
+
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 2 && nav.transitionCoordinator == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        XCTAssertEqual(nav.viewControllers.count, 2, "Detail should push cleanly")
+        XCTAssertNil(nav.transitionCoordinator, "Push transition must finish cleanly")
+        XCTAssertEqual(counters.contentMakeCount, 1, "Push + focus resign must not rebuild search ScrollView/zoomSource")
+        XCTAssertEqual(counters.contentDismantleCount, 0, "Push + focus resign must not dismantle search ScrollView/zoomSource")
+
+        // Pop back via zoom transition and verify transition completes without freezing.
+        popAction?()
+        for _ in 0..<40 {
+            if nav.viewControllers.count == 1 && nav.transitionCoordinator == nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        XCTAssertEqual(nav.viewControllers.count, 1, "Zoom pop back to search must complete cleanly")
+        XCTAssertNil(nav.transitionCoordinator, "Navigation transition must not remain stuck after zoom pop")
+        XCTAssertEqual(counters.barMakeCount, 1)
+        XCTAssertEqual(counters.barDismantleCount, 0)
+        XCTAssertEqual(counters.contentMakeCount, 1)
+        XCTAssertEqual(counters.contentDismantleCount, 0)
+    }
 }

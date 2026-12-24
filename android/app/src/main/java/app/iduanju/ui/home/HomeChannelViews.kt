@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
@@ -54,6 +56,7 @@ import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Widgets
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Headphones
@@ -112,6 +115,7 @@ import app.iduanju.IdjApp
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
+import app.iduanju.data.BottomTabPrefs
 import app.iduanju.data.WatchProgress
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.Routes
@@ -402,6 +406,7 @@ private fun ChannelWorkbenchBody(
 ) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
+    var namingKey by remember { mutableStateOf<String?>(null) }
     val autoExpand = q.isNotEmpty() || filter != "全部"
     val anyCollapsed = activeBuckets.any { it in collapsedBuckets }
     val firstVisibleKey = visibleItems.firstOrNull()?.key
@@ -627,7 +632,7 @@ private fun ChannelWorkbenchBody(
             val p = page.target as? HomeSource ?: return@forEach
             val subs: List<String> = when (p) {
                 HomeSource.huangguo -> listOf("视频站", "App 源")
-                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.settings.adultUnlocked) listOf("黄果 AI 站") else emptyList()
+                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.settings.showHuangguo) listOf("黄果 AI 站") else emptyList()
                 HomeSource.hongguo -> p.subs().map { it.subLabel }
                 else -> emptyList()
             }
@@ -649,11 +654,15 @@ private fun ChannelWorkbenchBody(
     }
 
     // Collapsible feature & navigation switches
-    val featureSwitches = listOf(
-        settings.showChannelsTab, settings.showMangaTab, settings.showNovelTab,
-        settings.showMusicTab,
+    val features = listOf(
+        Triple("channels", "频道", settings.showChannelsTab),
+        Triple("manga", "漫画", settings.showMangaTab),
+        Triple(BottomTabPrefs.KEY_NOVEL, settings.bottomTabDisplayLabel(BottomTabPrefs.KEY_NOVEL), settings.showNovelTab),
+        Triple(BottomTabPrefs.KEY_MUSIC, settings.bottomTabDisplayLabel(BottomTabPrefs.KEY_MUSIC), settings.showMusicTab),
+        Triple(BottomTabPrefs.KEY_RSS, settings.bottomTabDisplayLabel(BottomTabPrefs.KEY_RSS), settings.showRssTab),
+        Triple(BottomTabPrefs.KEY_TOOLS, settings.bottomTabDisplayLabel(BottomTabPrefs.KEY_TOOLS), settings.showToolsTab),
     )
-    val enabledFeatureCount = featureSwitches.count { it }
+    val enabledFeatureCount = features.count { it.third }
     Column(Modifier.fillMaxWidth().dsCard(16.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onToggleFeaturesExpanded).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -661,9 +670,7 @@ private fun ChannelWorkbenchBody(
         ) {
             Icon(
                 if (featuresExpanded) Icons.Outlined.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                null,
-                tint = c.secondary,
-                modifier = Modifier.size(18.dp),
+                null, tint = c.secondary, modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(6.dp))
             Box(Modifier.size(26.dp).clip(RoundedCornerShape(8.dp)).background(c.glass), contentAlignment = Alignment.Center) {
@@ -673,24 +680,68 @@ private fun ChannelWorkbenchBody(
             Text("功能频道与导航开关", color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(7.dp))
             Text(
-                "$enabledFeatureCount/${featureSwitches.size}",
-                color = c.secondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = FontFamily.Monospace,
+                "$enabledFeatureCount/${features.size}", color = c.secondary, fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace,
                 modifier = Modifier.clip(CircleShape).background(c.glass).padding(horizontal = 7.dp, vertical = 2.dp),
             )
         }
         if (featuresExpanded) {
             Hairline(Modifier.padding(start = 12.dp))
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("频道", settings.showChannelsTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowChannelsTab(!settings.showChannelsTab) }
-                    SheetTile("漫画", settings.showMangaTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMangaTab(!settings.showMangaTab) }
-                    SheetTile("底部小说", settings.showNovelTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowNovelTab(!settings.showNovelTab) }
+                features.chunked(3).forEach { row ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (key, label, enabled) ->
+                            SheetTile(label, enabled, Modifier.weight(1f).fillMaxHeight().testTag("feature_$key")) {
+                                when (key) {
+                                    "channels" -> settings.updateShowChannelsTab(!enabled)
+                                    "manga" -> settings.updateShowMangaTab(!enabled)
+                                    BottomTabPrefs.KEY_NOVEL -> settings.updateShowNovelTab(!enabled)
+                                    BottomTabPrefs.KEY_MUSIC -> settings.updateShowMusicTab(!enabled)
+                                    BottomTabPrefs.KEY_RSS -> settings.updateShowRssTab(!enabled)
+                                    BottomTabPrefs.KEY_TOOLS -> settings.updateShowToolsTab(!enabled)
+                                }
+                            }
+                        }
+                        repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
                 }
-                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SheetTile("底部音乐", settings.showMusicTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMusicTab(!settings.showMusicTab) }
+                GlassTextButton(
+                    "自定义导航名称", Modifier.fillMaxWidth().testTag("customize_navigation_names"),
+                    icon = Icons.Outlined.Edit,
+                ) { namingKey = BottomTabPrefs.KEY_RSS }
+            }
+        }
+    }
+    namingKey?.let { selectedKey ->
+        var draft by remember(selectedKey) { mutableStateOf(settings.bottomTabDisplayLabel(selectedKey)) }
+        GlassDialog(onDismissRequest = { namingKey = null }, title = "自定义导航名称") {
+            Column(Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+                BottomTabPrefs.DEFAULT_ORDER.forEach { key ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable {
+                            settings.setBottomTabLabel(selectedKey, draft)
+                            namingKey = key
+                        }.background(if (key == selectedKey) c.accentSoft else Color.Transparent)
+                            .testTag("nav_name_$key").padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(settings.bottomTabDisplayLabel(key), Modifier.weight(1f), color = if (key == selectedKey) c.accent else c.text)
+                        if (key == selectedKey) Icon(Icons.Rounded.Check, null, tint = c.accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            GlassTextField(
+                draft, { draft = it }, Modifier.fillMaxWidth().padding(top = 14.dp).testTag("nav_name_input"),
+                label = "短标签名称", placeholder = "建议 2–4 字，最多 12 字", singleLine = true,
+            )
+            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassTextButton("恢复默认", Modifier.weight(1f)) {
+                    settings.setBottomTabLabel(selectedKey, null)
+                    namingKey = null
+                }
+                GlassTextButton("保存", Modifier.weight(1f)) {
+                    settings.setBottomTabLabel(selectedKey, draft)
+                    namingKey = null
                 }
             }
         }

@@ -57,7 +57,7 @@ private val KIND_ICONS = mapOf("短剧" to TvIcon.Bolt, "长视频" to TvIcon.Mo
 fun TvSourcesScreen() {
     val app = IdjApp.instance
     val store = app.plugins
-    val adult = app.settings.adultUnlocked
+    val adult = app.settings.adultVisible
     val plugins = store.plugins.filter { adult || !it.adult }
     val subscriptions = store.subscriptions.toList()
     val adultPluginCount = store.plugins.count { it.adult }
@@ -169,9 +169,9 @@ private fun openSubscriptionPicker(
     toast: app.iduanju.ui.tv.focus.TvToast,
 ) {
     val store = IdjApp.instance.plugins
-    val adultUnlocked = IdjApp.instance.settings.adultUnlocked
+    val adultVisible = IdjApp.instance.settings.adultVisible
     val installedIds = store.plugins.associateBy { it.id }
-    val visibleEntries = sub.plugins.filter { it.adult != true || adultUnlocked }
+    val visibleEntries = sub.plugins.filter { it.adult != true || adultVisible }
     val videoEntries = visibleEntries.filter { it.type?.let(PluginStore::isPlayableVideoType) ?: true }
 
     val options = buildList {

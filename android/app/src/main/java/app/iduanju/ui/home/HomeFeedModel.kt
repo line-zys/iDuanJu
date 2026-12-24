@@ -83,7 +83,7 @@ internal fun homeTopBarEntries(allManageable: List<HomePageRef> = allManageableH
 /** All enabled sources/features eligible for Home, including folded ones, in user's persisted custom order. */
 internal fun allManageableHomePages(): List<HomePageRef> {
     val app = IdjApp.instance
-    val adult = app.settings.adultUnlocked
+    val adult = app.settings.adultVisible
     fun built(s: HomeSource, kind: HomePageKind = HomePageKind.FEATURE) = HomePageRef(s.name, s.label, s, kind)
     val dynamicSources = buildList {
         app.plugins.visible(adult).filter { PluginStore.isPlayableVideoType(it.type) }

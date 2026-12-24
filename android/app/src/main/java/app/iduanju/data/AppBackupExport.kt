@@ -55,6 +55,9 @@ import java.util.zip.Inflater
 import app.iduanju.data.AppBackup.BackupException
 import app.iduanju.data.AppBackup.RemoteCarryover
 import app.iduanju.data.AppBackup.RestoreSummary
+import app.iduanju.rss.RssBackup
+import app.iduanju.rss.RssStoreStorage
+import app.iduanju.tool.ToolBackup
 
 
 /** 未压缩的归档 JSON；WebDAV 同步在上传前还要往里写删除记录（portable.configTombstones）。 */
@@ -139,6 +142,14 @@ internal suspend fun AppBackup.createBackupJsonImpl(
                         novelFiles.put("android-books/$dirName/book.json", b64(bytes))
                         novelBytes += bytes.size
                     }
+                }
+            }
+            val rssFiles = RssBackup(RssStoreStorage(app.rssStore)).writeV2Files()
+            for ((path, text) in rssFiles) {
+                val bytes = text.toByteArray(Charsets.UTF_8)
+                if (bytes.size <= 8 shl 20 && novelBytes + bytes.size <= 24 shl 20) {
+                    novelFiles.put(path, b64(bytes))
+                    novelBytes += bytes.size
                 }
             }
             // Carry over iOS local novel files untouched when syncing cross-platform.
@@ -507,6 +518,8 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         out.put("pluginAccounts", accts)
     }
 
+    out.put("toolItems", ToolBackup(app.toolStore).exportJson().optJSONArray("items"))
+
     // Home ordering, folded sources & feature tab switches
     val st = app.settings
     // 排序、隐藏、别名、置顶为空时也导出空值：三方合并要靠它区分「全部取消」和「对端没导出」
@@ -538,9 +551,16 @@ private fun AppBackup.buildPortable(ctx: Context, app: IdjApp): JSONObject {
         put("showMangaTab", st.showMangaTab)
         put("showNovelTab", st.showNovelTab)
         put("showMusicTab", st.showMusicTab)
+        put("showRssTab", st.showRssTab)
+        put("showToolsTab", st.showToolsTab)
+        // U14/U25：三分开关与总开关也进 homePrefs（与 iOS homePrefs.adultChannels / adultManga 同键）。
+        put("adultChannels", st.adultChannels)
+        put("adultManga", st.adultManga)
+        put("adultMaster", st.adultUnlocked)
     })
 
-    out.put("adultUnlocked", app.settings.adultUnlocked)
+    // U14/U25：adultUnlocked 保持 iOS 语义（黄果），总开关另存 homePrefs.adultMaster。
+    out.put("adultUnlocked", app.settings.adultHuangguo)
     out.put("adStripEnabled", app.settings.adStripEnabled)
     return out
 }

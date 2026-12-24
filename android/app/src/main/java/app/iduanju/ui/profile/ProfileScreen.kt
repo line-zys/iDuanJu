@@ -8,8 +8,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.RssFeed
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,6 +23,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
+import app.iduanju.core.theme.AppAppearanceMode
 import app.iduanju.data.WatchProgress
 import app.iduanju.data.displayCover
 import app.iduanju.data.displayTitle
@@ -104,7 +110,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val loginPlugins by remember {
         derivedStateOf {
-            val adult = ia.settings.adultUnlocked
+            val adult = ia.settings.adultVisible
             // Music plugin logins live inside 「听歌 / 音乐与音源设置」, not stacked on the Profile header.
             ia.plugins.visible(adult).filter { it.type != "music" && ia.plugins.manifest(it.id)?.login == true }
         }
@@ -133,7 +139,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                     if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}",
                     color = c.secondary,
                     fontSize = 14.sp,
-                    modifier = Modifier.pressClick { go("library/favorites") },
+                    modifier = Modifier.pressClick(label = if (lib.favorites.isEmpty()) "全部 0" else "管理 · 全部 ${lib.favorites.size}") { go("library/favorites") },
                 )
             }
             if (favorites.isEmpty()) Text("在详情页或播放页点 ♥ 收藏 · 长按卡片可移出", color = c.secondary, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 16.dp))
@@ -175,11 +181,25 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, iconTint = Color(0xFF3BA3ED), trailing = "${ia.tg.visible(ia.settings.adultUnlocked).size} 个") { go("home/channels") }
+            LinkRow("Telegram 频道", ProfileIcons.telegram, iconTint = Color(0xFF3BA3ED), trailing = "${ia.tg.visible(ia.settings.showAdultChannels).size} 个") { go("home/channels") }
             RowDivider()
             LinkRow("漫画", ProfileIcons.manga, iconTint = Color(0xFF9A7BF0), trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
             RowDivider()
             LinkRow("小说", ProfileIcons.manga, iconTint = Color(0xFF5FBB68), sub = "TXT、阅读书源、搜索与发现") { go("novel") }
+            RowDivider()
+            LinkRow(
+                "RSS 阅读",
+                Icons.Outlined.RssFeed,
+                sub = "RSS、Atom、OPML 与阅读插件",
+                trailing = ia.rssRepository.feeds.size.takeIf { it > 0 }?.let { "$it 个订阅" },
+            ) { go("rss") }
+            RowDivider()
+            LinkRow(
+                "工具",
+                Icons.Outlined.Build,
+                sub = "接口配方、原生小程序与受控网页工具",
+                trailing = ia.plugins.plugins.count { it.type == "tool" }.takeIf { it > 0 }?.let { "$it 个插件" },
+            ) { go("tools") }
             RowDivider()
             val loggedMusic = ia.musicStore.sourcePrefs.count { !it.customCookie.isNullOrBlank() }
             val totalMusicSrc = ia.musicStore.enabledOnlineSources.size + ia.musicStore.nasConfigs.size
@@ -202,7 +222,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 ProfileIcons.cloud,
                 iconTint = Color(0xFF8A6FE8),
                 trailing = ia.webdav.statusBadge ?: "未配置",
-                sub = "iOS / Android 双向合并进度、收藏与已装插件",
+                sub = "iOS / Android 双向合并进度、收藏与插件",
             ) { go("webdav") }
             RowDivider()
             LinkRow(
@@ -230,7 +250,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val manageGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            val adult = ia.settings.adultUnlocked
+            val adult = ia.settings.adultVisible
             val n = ia.plugins.plugins.count { !it.adult || adult }
             LinkRow("片源管理", ProfileIcons.sources, iconTint = Color(0xFF6366F1), trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
@@ -546,7 +566,7 @@ private fun ContinueShelf(list: List<WatchProgress>, onOpen: (String) -> Unit, o
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("继续观看", color = c.text, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f).semantics { heading() })
-            Text("全部", color = c.secondary, fontSize = 15.sp, modifier = Modifier.pressClick(onClick = onAll))
+            Text("全部", color = c.secondary, fontSize = 15.sp, modifier = Modifier.pressClick(label = "全部", onClick = onAll))
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(list, key = { it.seriesId }, contentType = { "watching" }) { p -> ContinueCover(p, onOpen, onRemove, Modifier.animateItem()) }
@@ -564,6 +584,7 @@ private fun ContinueCover(p: WatchProgress, onOpen: (String) -> Unit, onRemove: 
         Column(Modifier.pressLongClick(label = "${p.displayTitle()}，${p.resumeLabel}", longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
             verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Box(Modifier.size(112.dp, 150.dp).clip(PosterShape).background(c.glass)) {
+                Icon(Icons.Outlined.Movie, null, tint = c.secondary.copy(alpha = 0.45f), modifier = Modifier.align(Alignment.Center).size(26.dp))
                 AsyncImage(p.displayCover(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                 Box(Modifier.matchParentSize().background(CoverScrim))
                 Column(Modifier.align(Alignment.BottomCenter).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -585,6 +606,7 @@ internal fun CoverCell(title: String, cover: String, modifier: Modifier = Modifi
     val c = IdjThemeColors
     Column(modifier.pressClick(0.97f, label = title, onClick = onClick), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.75f).clip(PosterShape).background(c.glass)) {
+            Icon(Icons.Outlined.Movie, null, tint = c.secondary.copy(alpha = 0.45f), modifier = Modifier.align(Alignment.Center).size(26.dp))
             AsyncImage(cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
         Text(title, color = c.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -597,6 +619,9 @@ private fun AppearanceRows() {
     val c = IdjThemeColors
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            // U18 外观三档（对标 iOS ProfileAppearanceSection 的 SegmentedTabs）。
+            Text("主题", color = c.text, fontSize = 16.sp)
+            SegmentedTabs(AppAppearanceMode.entries, IdjApp.instance.settings.appearance, { it.title }, { IdjApp.instance.settings.appearance = it }, Modifier.testTag("profile.theme.appearance"))
             Text("玻璃质感", color = c.text, fontSize = 16.sp)
             SegmentedTabs(GlassStyle.entries, GlassStylePref.style, { it.label }, { GlassStylePref.update(it) })
             GlassThemePanel()

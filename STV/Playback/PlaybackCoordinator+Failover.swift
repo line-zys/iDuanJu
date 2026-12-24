@@ -207,7 +207,7 @@ extension PlaybackCoordinator {
         transportPaused = false
         clock.update { $0 = PlaybackSample(time: 0, duration: isLive ? 0 : Double(episodes[nextIndex].duration)) }
         audioOptions = []; subtitleOptions = []; audioSelected = nil; subtitleSelected = nil
-        externalSubtitles.attach(chosen[nextIndex]?.subtitles ?? [], lan: chosen[nextIndex]?.lan)
+        attachExternalSubtitles(for: nextIndex)
         if let nextSrc {
             thumbnails.attach(Self.thumbnailAsset(nextSrc, stream: chosen[nextIndex]))
             bindEngineLifecycleCallbacks(for: nextIndex, src: nextSrc, container: nextContainer, engine: engine, token: token)
@@ -248,6 +248,9 @@ extension PlaybackCoordinator {
         guard readyIndex != nil, episodes.indices.contains(nextIndex), nextIndex == (current ?? -1) + 1, observer != nil else { return }
         let prevIndex = current ?? (nextIndex - 1)
         let prevDur = max(0, duration > 0 ? duration : (episodes.indices.contains(prevIndex) ? Double(episodes[prevIndex].duration) : 0))
+        previousEpisodeDuration = prevDur
+        lastAdvanceWasAuto = true
+        lastTransitionKind = .seamlessAuto
         transitionSequence &+= 1
         completeQueuedAdvance(to: nextIndex, autoAdvance: true, prevDuration: prevDur)
     }
@@ -389,7 +392,7 @@ extension PlaybackCoordinator {
                 if let av = next as? AVPlayerEngine { av.prefersLowLatency = isLive }
                 switchEngine(to: next)
                 audioOptions = []; subtitleOptions = []; audioSelected = nil; subtitleSelected = nil
-                externalSubtitles.attach(chosen[i]?.subtitles ?? [], lan: chosen[i]?.lan)
+                attachExternalSubtitles(for: i)
                 if case .file(let localURL) = src, firstFrames[i] == nil {
                     Task { [weak self] in
                         if let frame = await Self.extractFirstFrame(from: localURL) {

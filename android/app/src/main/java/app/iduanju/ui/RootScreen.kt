@@ -17,12 +17,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.RssFeed
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -87,7 +89,7 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** The root tab pages: they cross-fade, everything else is pushed. */
-private val RootRoutes = setOf("home", "category", "music", "novel", "profile")
+private val RootRoutes = setOf("home", "category", "music", "novel", "rss", "tools", "profile")
 
 /** Lets deep rows (继续观看 · 全部) open a route without threading callbacks through every page. */
 val LocalNavigate = androidx.compose.runtime.staticCompositionLocalOf<(String) -> Unit> { {} }
@@ -136,10 +138,12 @@ fun RootScreen(initialRoute: String? = null) {
     val settings = app.iduanju.IdjApp.instance.settings
     val showMusicTab = settings.showMusicTab
     val showNovelTab = settings.showNovelTab
+    val showRssTab = settings.showRssTab
+    val showToolsTab = settings.showToolsTab
     val bottomTabOrder = settings.bottomTabOrder
     val bottomTabLabels = settings.bottomTabLabels
-    val tabKeys = remember(bottomTabOrder, showMusicTab, showNovelTab) {
-        settings.orderedBottomTabKeys(showMusicTab, showNovelTab)
+    val tabKeys = remember(bottomTabOrder, showMusicTab, showNovelTab, showRssTab, showToolsTab) {
+        settings.orderedBottomTabKeys(showMusicTab, showNovelTab, showRssTab, showToolsTab)
     }
     val tabRoutes = remember(tabKeys) {
         tabKeys.mapNotNull { app.iduanju.data.BottomTabPrefs.routeForKey(it) }
@@ -152,9 +156,10 @@ fun RootScreen(initialRoute: String? = null) {
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
     LaunchedEffect(activeTab) { tab = activeTab }
-    LaunchedEffect(showMusicTab, showNovelTab) {
+    LaunchedEffect(showMusicTab, showNovelTab, showRssTab, showToolsTab) {
         val cur = nav.currentBackStackEntry?.destination?.route
-        if ((!showMusicTab && cur == "music") || (!showNovelTab && cur == "novel")) {
+        if ((!showMusicTab && cur == "music") || (!showNovelTab && cur == "novel") ||
+            (!showRssTab && cur == "rss") || (!showToolsTab && cur == "tools")) {
             nav.navigate("home") {
                 popUpTo(nav.graph.id) { inclusive = true }
                 launchSingleTop = true
@@ -184,6 +189,22 @@ fun RootScreen(initialRoute: String? = null) {
                     app.iduanju.data.BottomTabPrefs.KEY_NOVEL -> { on ->
                         Icon(
                             Icons.Filled.MenuBook,
+                            contentDescription = null,
+                            tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    app.iduanju.data.BottomTabPrefs.KEY_RSS -> { on ->
+                        Icon(
+                            Icons.Filled.RssFeed,
+                            contentDescription = null,
+                            tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
+                            modifier = Modifier.size(21.dp),
+                        )
+                    }
+                    app.iduanju.data.BottomTabPrefs.KEY_TOOLS -> { on ->
+                        Icon(
+                            Icons.Filled.Build,
                             contentDescription = null,
                             tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
                             modifier = Modifier.size(21.dp),
@@ -425,6 +446,35 @@ fun RootScreen(initialRoute: String? = null) {
                         composable("plugins") { app.iduanju.ui.profile.PluginsScreen(onBack = { nav.popBackStack() }) }
                         composable("content-filter") { app.iduanju.ui.profile.ContentFilterScreen(onBack = { nav.popBackStack() }) }
                         composable("novel") { app.iduanju.novel.NovelScreen(onBack = { nav.popBackStack() }, embedded = showNovelTab, isRootTab = showNovelTab, onFullScreenChange = { novelImmersive = it }) }
+                        composable("rss") {
+                            app.iduanju.ui.rss.RssHomeScreen(
+                                onOpenArticle = { nav.navigate("rss/article/" + android.net.Uri.encode(it)) },
+                                onSettings = { nav.navigate("rss/settings") },
+                            )
+                        }
+                        composable("rss/article/{id}") { entry ->
+                            app.iduanju.ui.rss.RssArticleScreen(
+                                id = android.net.Uri.decode(entry.arguments?.getString("id").orEmpty()),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
+                        composable("rss/settings") { app.iduanju.ui.rss.RssSettingsScreen(onBack = { nav.popBackStack() }) }
+                        composable("tools") {
+                            app.iduanju.ui.tool.ToolLibraryScreen(
+                                onOpen = { pluginId, toolId ->
+                                    nav.navigate("tool/" + android.net.Uri.encode(pluginId) + "/" + android.net.Uri.encode(toolId))
+                                },
+                                onMarket = { nav.navigate("tools/market") },
+                            )
+                        }
+                        composable("tools/market") { app.iduanju.ui.tool.ToolMarketScreen(onBack = { nav.popBackStack() }) }
+                        composable("tool/{pluginId}/{toolId}") { entry ->
+                            app.iduanju.ui.tool.ToolWorkspaceScreen(
+                                pluginId = android.net.Uri.decode(entry.arguments?.getString("pluginId").orEmpty()),
+                                toolId = android.net.Uri.decode(entry.arguments?.getString("toolId").orEmpty()),
+                                onBack = { nav.popBackStack() },
+                            )
+                        }
                         composable("music") { app.iduanju.music.MusicHomePage(isRootTab = showMusicTab, onBack = { nav.popBackStack() }) }
                         composable("music/daily") { app.iduanju.music.MusicDailyRecScreen(onBack = { nav.popBackStack() }) }
                         composable("music/settings") { app.iduanju.music.MusicSettingsScreen(onBack = { nav.popBackStack() }) }

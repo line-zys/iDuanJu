@@ -999,6 +999,18 @@ extension _PluginsScreenWorkbenchExt on _PluginsScreenState {
                             context: context,
                             builder: (_) => PluginConfigDialog(ctrl: ctrl, pluginId: pl.id),
                           );
+                        case 'cookies':
+                          await showDialog(
+                            context: context,
+                            builder: (_) => QrLoginDialog(
+                              ctrl: ctrl,
+                              pluginId: pl.id,
+                              pluginName: pl.name,
+                              allowsLogin: pl.allowsLogin,
+                              supportsQr: pl.supportsQrLogin,
+                              loginUrl: pl.resolvedLoginUrl,
+                            ),
+                          );
                         case 'test':
                           await ctrl.testPlugin(pl.id);
                         case 'logs':
@@ -1029,6 +1041,20 @@ extension _PluginsScreenWorkbenchExt on _PluginsScreenState {
                           ],
                         ),
                       ),
+                      if (pl.supportsCookieImport)
+                        PopupMenuItem(
+                          value: 'cookies',
+                          child: Row(
+                            children: [
+                              Icon(Icons.cookie_outlined, size: 16, color: c.accent),
+                              const SizedBox(width: 8),
+                              Text(
+                                pl.allowsLogin ? '账号登录 / 导入 Cookie' : '导入 Cookie',
+                                style: TextStyle(color: c.text, fontSize: 13),
+                              ),
+                            ],
+                          ),
+                        ),
                       PopupMenuItem(
                         value: 'test',
                         child: Row(

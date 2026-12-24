@@ -372,18 +372,12 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
                 val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
-                var pendingAuthAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-                val credentialLauncher = rememberLauncherForActivityResult(
-                    ActivityResultContracts.StartActivityForResult(),
-                ) { result ->
-                    val action = pendingAuthAction
-                    pendingAuthAction = null
-                    if (result.resultCode == Activity.RESULT_OK) {
-                        action?.invoke()
-                    } else {
-                        homeToast = "身份验证未通过，文件夹保持锁定"
-                    }
-                }
+                val deviceAuth = rememberDeviceAuth(
+                    onUnavailable = { homeToast = it },
+                    onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
+                )
+                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) =
+                    deviceAuth(title, desc, onVerified)
                 val lifecycleOwner = LocalLifecycleOwner.current
                 DisposableEffect(lifecycleOwner) {
                     val obs = LifecycleEventObserver { _, event ->
@@ -397,22 +391,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     }
                     lifecycleOwner.lifecycle.addObserver(obs)
                     onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-                }
-                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) {
-                    val km = ctx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    @Suppress("DEPRECATION")
-                    val intent = if (km?.isDeviceSecure == true) {
-                        km.createConfirmDeviceCredentialIntent(title, desc)
-                    } else {
-                        null
-                    }
-                    if (intent != null) {
-                        pendingAuthAction = onVerified
-                        credentialLauncher.launch(intent)
-                    } else {
-                        homeToast = "设备未设置锁屏密码，已直接通过验证"
-                        onVerified()
-                    }
                 }
                 fun enterFolder(f: app.iduanju.data.HomeFolder, members: List<HomePageRef>) {
                     if (members.any { it.key == current.key }) {
@@ -822,7 +800,7 @@ private fun MobileOnboardingSheet(
 /** iOS AI剧: 红果 AI剧 | 黄果 AI 站 (the latter only behind the adult gate). */
 @Composable
 private fun AiPage(onOpen: (String) -> Unit) {
-    if (!IdjApp.instance.settings.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
+    if (!IdjApp.instance.settings.showHuangguo) { FeedPage(HomeSource.ai, onOpen); return }
     val aiTabs = remember { listOf("红果 AI剧", "黄果 AI 站") }
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current

@@ -235,13 +235,13 @@ internal fun NovelShelf(
             }
         } else if (entries.isEmpty()) {
             item(key = "empty") {
-                EmptyNovel("书架空空的", "导入本地 TXT，或添加书源后搜索并缓存喜欢的小说。")
+                EmptyNovel("书架空空的", "导入本地 TXT / EPUB，或添加书源后搜索并缓存喜欢的小说。")
             }
         } else if (filtered.isEmpty()) {
             item(key = "empty-filter") {
                 EmptyNovel(
                     if (filter == ShelfFilter.Local) "暂无本地书籍" else "暂无阅读记录",
-                    if (filter == ShelfFilter.Local) "点击上方「导入」选择本地 TXT 文件。" else "打开书架里的任意书籍开始阅读，进度会自动同步到这里。",
+                    if (filter == ShelfFilter.Local) "点击上方「导入」选择本地 TXT / EPUB 文件。" else "打开书架里的任意书籍开始阅读，进度会自动同步到这里。",
                 )
             }
         } else {
@@ -374,7 +374,7 @@ private fun ContinueHeroBanner(
                     modifier = Modifier.padding(top = 4.dp),
                 )
                 val subtitle = entry.currentChapterTitle.ifBlank {
-                    listOf(entry.book.author, entry.book.kind, if (entry.isLocal) "TXT 文件" else "").filter { it.isNotBlank() }.joinToString(" · ")
+                    listOf(entry.book.author, entry.book.kind, if (entry.isLocal) entry.book.kind else "").filter { it.isNotBlank() }.joinToString(" · ")
                 }
                 if (subtitle.isNotBlank()) {
                     Text(
@@ -456,7 +456,7 @@ private fun ShelfBookCell(
             NovelPoster(
                 book = entry.book,
                 modifier = Modifier.fillMaxSize(),
-                badge = if (entry.isLocal) "TXT" else null,
+                badge = if (entry.isLocal) (if (entry.book.kind == "EPUB 文件") "EPUB" else "TXT") else null,
                 progress = frac,
             )
             if (managing) {

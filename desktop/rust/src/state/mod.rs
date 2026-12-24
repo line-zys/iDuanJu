@@ -27,6 +27,7 @@ mod helpers;
 mod media;
 mod music;
 mod plugins;
+mod resources;
 mod telegram;
 
 use self::helpers::str_vec;
@@ -38,6 +39,8 @@ pub struct CoreEngine {
     pub proxy: ProxyServer,
     pub logs: Arc<RwLock<VecDeque<CoreLogEntry>>>,
     pub tg: Arc<TgMtprotoManager>,
+    pub rss: crate::rss::RssStore,
+    pub tools: crate::tool::ToolStore,
 }
 
 impl CoreEngine {
@@ -73,6 +76,8 @@ impl CoreEngine {
         let proxy = rt.block_on(ProxyServer::start_with_logs(Some(proxy_log_sink.clone())))?;
         proxy.set_hls_ad_filter(store.state.settings.hls_ad_filter);
         let tg = TgMtprotoManager::new(store.data_dir.clone(), proxy.port, Some(proxy_log_sink));
+        let rss = crate::rss::RssStore::open(&store.data_dir)?;
+        let tools = crate::tool::ToolStore::open(&store.data_dir)?;
         proxy.set_tg_handler(tg.clone());
         tg.maybe_auto_restore(&rt);
         let engine = Self {
@@ -82,6 +87,8 @@ impl CoreEngine {
             proxy,
             logs,
             tg,
+            rss,
+            tools,
         };
         engine.push_log(
             "core",
@@ -156,6 +163,61 @@ impl CoreEngine {
                     "settings": s.state.settings
                 }))
             }
+            "rss.reload" => {
+                self.rss.reload().map_err(|e| ("E_INTERNAL".into(), e))?;
+                Ok(json!(true))
+            }
+            "rss.list" => Ok(self.rss.list(&p)),
+            "rss.add" => {
+                let groups = str_vec(p.get("groups"));
+                self.rss_add(&str_p("url"), &str_p("name"), groups).await
+            }
+            "rss.plugin_add" => self.rss_plugin_add(&str_p("pluginId")).await,
+            "rss.refresh" => self.rss_refresh(&str_p("feedId")).await,
+            "rss.open" => self.rss_open(&str_p("id")).await,
+            "rss.remove" => Ok(
+                json!({"removed": self.rss.remove_feed(&str_p("id")).map_err(|e| ("E_INTERNAL".into(), e))?}),
+            ),
+            "rss.state" => Ok(json!(self
+                .rss
+                .set_state(
+                    &str_p("id"),
+                    &str_p("field"),
+                    p.get("value").and_then(|v| v.as_bool()).unwrap_or(false)
+                )
+                .map_err(|e| ("E_INTERNAL".into(), e))?)),
+            "rss.mark_read" => {
+                Ok(json!({"count": self.rss.mark_read(&p).map_err(|e| ("E_INTERNAL".into(), e))?}))
+            }
+            "tool.state" => Ok(self.tools.snapshot()),
+            "tool.catalog" => self.tool_catalog(&str_p("pluginId")).await,
+            "tool.execute" => {
+                let values = p
+                    .get("values")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                self.tool_execute(&str_p("pluginId"), &str_p("toolId"), values)
+                    .await
+            }
+            "tool.favorite" => self
+                .tools
+                .favorite(
+                    &str_p("key"),
+                    p.get("enabled").and_then(|v| v.as_bool()).unwrap_or(false),
+                )
+                .map_err(|e| ("E_INTERNAL".into(), e)),
+            "tool.open" => self
+                .tools
+                .record_open(&str_p("key"))
+                .map_err(|e| ("E_INTERNAL".into(), e)),
+            "tool.clear" => self
+                .tools
+                .clear(
+                    p.get("history").and_then(|v| v.as_bool()).unwrap_or(false),
+                    p.get("recent").and_then(|v| v.as_bool()).unwrap_or(false),
+                )
+                .map_err(|e| ("E_INTERNAL".into(), e)),
             "logs.list" => {
                 let scope = str_p("scope");
                 let list: Vec<CoreLogEntry> = self

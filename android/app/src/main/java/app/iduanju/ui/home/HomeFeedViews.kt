@@ -515,7 +515,7 @@ fun HomePosterCard(s: HGSeries, onOpen: (String) -> Unit) {
     val slotHash = androidx.compose.runtime.currentCompositeKeyHash
     val cardKey = remember(slotHash, s.seriesId) { "$slotHash:${s.seriesId}" }
     val shareActive by remember(cardKey) { derivedStateOf { HomeSharedCardGate.activeKey == cardKey } }
-    Column(Modifier.pressClick(0.97f) {
+    Column(Modifier.pressClick(0.97f, label = s.title) {
         HomeSharedCardGate.activeKey = cardKey
         app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
         onOpen(s.seriesId)

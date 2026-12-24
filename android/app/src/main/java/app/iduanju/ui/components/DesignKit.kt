@@ -57,6 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -631,7 +632,7 @@ fun ToneChip(title: String, on: Boolean, neutral: Boolean = false, small: Boolea
         .clip(CircleShape).background(fill)
         .then(if (on) Modifier.border(0.9.dp, borderCol, CircleShape) else Modifier.dashedCapsuleBorder(c.hairline, width = 0.9.dp, dash = 4.5.dp, gap = 3.5.dp))
         .pressClick(0.97f, enabled, onClick = onClick)
-        .semantics { selected = on }
+        .semantics { selected = on; contentDescription = title + (count?.let { " $it" } ?: "") }
         .testTag("chip.$title")
         .heightIn(min = if (small) 28.dp else 32.dp).padding(horizontal = if (small) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -757,7 +758,7 @@ fun DSSearchBar(placeholder: String = "搜索你想看的作品", modifier: Modi
 fun SectionHeader2(title: String, note: String? = null, inset: Dp = 16.dp, modifier: Modifier = Modifier, trailing: @Composable () -> Unit = {}) {
     val c = IdjThemeColors
     Row(modifier.fillMaxWidth().padding(horizontal = inset), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        Text(title, color = c.text, fontSize = 19.sp, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { heading() })
         if (note != null) Text(note, color = c.secondary, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp))
         Spacer(Modifier.weight(1f))
         trailing()
