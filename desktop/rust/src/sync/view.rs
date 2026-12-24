@@ -13,11 +13,11 @@ pub const HOME_GROUP: &str = "homePrefs";
 pub const TOP_GROUP: &str = "portable";
 /// 桌面能表示的 `portable.homePrefs` 键（`homeFolders` 是集合，单独处理）。
 pub const HOME_KEYS: [&str; 6] = [
-    "showTVBoxTab",
-    "enableCMS",
     "homeOrder",
     "homeHidden",
     "homeAliases",
+    "bottomTabOrder",
+    "bottomTabLabels",
     "pinnedSearchSources",
 ];
 /// 桌面能表示的 `portable` 顶层标量。
@@ -45,14 +45,6 @@ pub struct CollectionSpec {
     accepts: fn(&Fields) -> bool,
 }
 
-pub const CMS_SITES: CollectionSpec = CollectionSpec {
-    name: "cmsSites",
-    id_field: "key",
-    fields: &["key", "name", "api", "adult", "enabled", "origin"],
-    location: Location::Portable("cmsSites"),
-    legacy_key: None,
-    accepts: accepts_cms_site,
-};
 pub const PLUGIN_SUBSCRIPTIONS: CollectionSpec = CollectionSpec {
     name: "pluginSubscriptions",
     id_field: "url",
@@ -77,6 +69,14 @@ pub const PLUGIN_BUNDLES: CollectionSpec = CollectionSpec {
     legacy_key: None,
     accepts: accepts_plugin_bundle,
 };
+pub const TG_CHANNELS: CollectionSpec = CollectionSpec {
+    name: "tgChannels",
+    id_field: "username",
+    fields: &["username", "title", "isAdult", "adBlock"],
+    location: Location::Portable("tgChannels"),
+    legacy_key: None,
+    accepts: accepts_tg_channel,
+};
 pub const HOME_FOLDERS: CollectionSpec = CollectionSpec {
     name: "homeFolders",
     id_field: "id",
@@ -85,8 +85,12 @@ pub const HOME_FOLDERS: CollectionSpec = CollectionSpec {
     legacy_key: None,
     accepts: accepts_home_folder,
 };
-pub const COLLECTIONS: [&CollectionSpec; 4] =
-    [&CMS_SITES, &PLUGIN_SUBSCRIPTIONS, &PLUGIN_BUNDLES, &HOME_FOLDERS];
+pub const COLLECTIONS: [&CollectionSpec; 4] = [
+    &PLUGIN_SUBSCRIPTIONS,
+    &PLUGIN_BUNDLES,
+    &TG_CHANNELS,
+    &HOME_FOLDERS,
+];
 
 fn str_field<'a>(f: &'a Fields, key: &str) -> Option<&'a str> {
     f.get(key)
@@ -98,8 +102,8 @@ fn accepts_any(_: &Fields) -> bool {
     true
 }
 
-fn accepts_cms_site(f: &Fields) -> bool {
-    str_field(f, "api").is_some() && f.get("name").is_some_and(Value::is_string)
+fn accepts_tg_channel(f: &Fields) -> bool {
+    str_field(f, "username").is_some()
 }
 
 fn accepts_plugin_bundle(f: &Fields) -> bool {
@@ -182,7 +186,12 @@ pub fn project_item(item: &Value, spec: &CollectionSpec) -> Option<(String, Fiel
             }
         }
     }
-    let id = str_field(&fields, spec.id_field)?.to_string();
+    let raw_id = str_field(&fields, spec.id_field)?;
+    let id = if spec.name == TG_CHANNELS.name {
+        raw_id.to_ascii_lowercase()
+    } else {
+        raw_id.to_string()
+    };
     (spec.accepts)(&fields).then_some((id, fields))
 }
 
@@ -227,6 +236,27 @@ fn home_values(portable: &Value) -> BTreeMap<String, Value> {
             .map(Value::String)
             .collect();
         values.insert("pinnedSearchSources".into(), Value::Array(norm));
+    }
+    if let Some(order) = values.get("bottomTabOrder").and_then(Value::as_array) {
+        let norm: Vec<Value> = order
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| Value::String(s.to_string()))
+            .collect();
+        values.insert("bottomTabOrder".into(), Value::Array(norm));
+    }
+    if let Some(labels) = values.get("bottomTabLabels").and_then(Value::as_object) {
+        let norm: Map<String, Value> = labels
+            .iter()
+            .filter_map(|(k, v)| {
+                let nk = k.trim();
+                let nv = v.as_str()?.trim();
+                (!nk.is_empty() && !nv.is_empty()).then(|| (nk.to_string(), Value::String(nv.to_string())))
+            })
+            .collect();
+        values.insert("bottomTabLabels".into(), Value::Object(norm));
     }
     values
 }
@@ -283,7 +313,15 @@ pub fn project_portable(portable: &Value) -> SyncDoc {
 /// 本机条目覆盖到云端同 id 条目上：桌面认识的字段以本机为准（本机没有就删掉），其余字段保留。
 /// 云端里桌面无法表示的条目原样追加。
 fn overlay_items(remote: &[Value], local: &[Value], spec: &CollectionSpec) -> Vec<Value> {
-    let id_of = |v: &Value| v.get(spec.id_field).and_then(Value::as_str).map(str::to_string);
+    let id_of = |v: &Value| {
+        v.get(spec.id_field).and_then(Value::as_str).map(|s| {
+            if spec.name == TG_CHANNELS.name {
+                s.to_ascii_lowercase()
+            } else {
+                s.to_string()
+            }
+        })
+    };
     let local_ids: HashSet<String> = local.iter().filter_map(id_of).collect();
     let mut out: Vec<Value> = local
         .iter()
@@ -352,15 +390,14 @@ fn write_tombstones(portable: &mut Map<String, Value>, tombstones: &Tombstones) 
     }
 }
 
-/// 记录云端原本携带移动端前缀的源 key，写回时还原前缀，避免破坏移动端的 `site:cms:` / `plugin:` 区分。
+/// 记录云端原本携带移动端前缀的源 key，写回时还原前缀，避免破坏移动端的 `plugin:` 区分。
 struct PrefixMap {
     home: HashMap<String, String>,
     search: HashMap<String, String>,
-    cms_keys: HashSet<String>,
 }
 
 impl PrefixMap {
-    fn from_remote(portable: &Map<String, Value>, fragment: &Value) -> Self {
+    fn from_remote(portable: &Map<String, Value>, _fragment: &Value) -> Self {
         let mut home = HashMap::new();
         let mut search = HashMap::new();
         let record_home = |map: &mut HashMap<String, String>, raw: &str| {
@@ -396,30 +433,13 @@ impl PrefixMap {
                 }
             }
         }
-        let mut cms_keys = HashSet::new();
-        for src in [items_in(portable, &CMS_SITES), items_at(fragment, &CMS_SITES)] {
-            if let Some(arr) = src {
-                for s in arr {
-                    if let Some(k) = s.get("key").and_then(Value::as_str) {
-                        cms_keys.insert(k.to_string());
-                    }
-                }
-            }
-        }
-        Self {
-            home,
-            search,
-            cms_keys,
-        }
+        Self { home, search }
     }
 
     fn restore_home(&self, raw: &str) -> String {
         let bare = strip_home_prefix(raw);
         if let Some(orig) = self.home.get(&bare) {
             return orig.clone();
-        }
-        if !self.home.is_empty() && bare == raw && self.cms_keys.contains(&bare) {
-            return format!("site:cms:{bare}");
         }
         raw.to_string()
     }
@@ -428,9 +448,6 @@ impl PrefixMap {
         let bare = strip_search_prefix(raw);
         if let Some(orig) = self.search.get(&bare) {
             return orig.clone();
-        }
-        if !self.search.is_empty() && bare == raw && self.cms_keys.contains(&bare) {
-            return format!("cms:{bare}");
         }
         raw.to_string()
     }

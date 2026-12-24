@@ -35,19 +35,19 @@ final class SourceGate: ObservableObject {
     @Published private(set) var homeFolders: [HomeFolder] = []
     /// User-defined short aliases for Home / Search source labels (`HomeSource.key -> alias`).
     @Published private(set) var homeAliases: [String: String] = [:]
+    /// Persisted custom ordering of bottom navigation tabs (`home`, `discover`, `music`, `novel`, `profile`, plus foreign desktop keys). Empty = default order.
+    @Published private(set) var bottomTabOrder: [String] = []
+    /// Persisted custom display labels for bottom navigation tabs (`key -> label`, trimmed, max 12 chars).
+    @Published private(set) var bottomTabLabels: [String: String] = [:]
     /// Starred source keys (`DramaSource.rawValue`) pinned to the front of Search source strip.
     @Published private(set) var pinnedSearchSources: [String] = []
     /// Session-unlocked folder IDs for folders with `locked == true`.
     @Published private(set) var unlockedFolderIDs: Set<String> = []
-    /// User-configurable visibility for Home feature tabs (频道 / 漫画 / 小说 / 音乐 / TVBox) & MacCMS adapter.
+    /// User-configurable visibility for Home feature tabs (频道 / 漫画 / 小说 / 音乐).
     @Published private(set) var showChannelsTab: Bool
     @Published private(set) var showMangaTab: Bool
     @Published private(set) var showNovelTab: Bool
     @Published private(set) var showMusicTab: Bool
-    /// Bottom tab / iPad rail TVBox entry. Default OFF (opt-in via 片源管理 or 频道开关).
-    @Published private(set) var showTVBoxTab: Bool
-    /// Built-in MacCMS (苹果 CMS 采集站) adapter visibility. Default OFF (opt-in via 片源管理).
-    @Published private(set) var enableCMS: Bool
     /// Bumped after every state mutation so views observing `$revision` always read post-mutation values.
     @Published private(set) var revision = 0
     private let d = UserDefaults.standard
@@ -55,6 +55,8 @@ final class SourceGate: ObservableObject {
     private static let homeHiddenKey = "stv.home.hiddenSources"
     private static let homeFoldersKey = "stv.home.folders"
     private static let homeAliasesKey = "stv.home.sourceAliases"
+    static let bottomTabOrderKey = "stv.home.bottomTabOrder"
+    static let bottomTabLabelsKey = "stv.home.bottomTabLabels"
     private static let pinnedSearchKey = "stv.search.pinnedSources"
     nonisolated private static let aliasLock = NSLock()
     nonisolated(unsafe) private static var aliasSnap: [String: String] = [:]
@@ -62,8 +64,6 @@ final class SourceGate: ObservableObject {
     private static let showMangaKey = "stv.home.showManga"
     private static let showNovelKey = "stv.home.showNovel"
     private static let showMusicKey = "stv.home.showMusic"
-    private static let showTVBoxKey = "stv.home.showTVBox"
-    private static let enableCMSKey = "stv.sources.enableCMS"
 
     private init() {
         let raw = d.stringArray(forKey: "stv.sources.enabled") ?? []
@@ -79,16 +79,14 @@ final class SourceGate: ObservableObject {
         let loadedAliases = (d.dictionary(forKey: Self.homeAliasesKey) as? [String: String]) ?? [:]
         homeAliases = loadedAliases
         Self.updateAliasSnap(loadedAliases)
+        bottomTabOrder = Self.sanitizeBottomTabOrder(d.stringArray(forKey: Self.bottomTabOrderKey) ?? [])
+        bottomTabLabels = Self.sanitizeBottomTabLabels((d.dictionary(forKey: Self.bottomTabLabelsKey) as? [String: String]) ?? [:])
         pinnedSearchSources = d.stringArray(forKey: Self.pinnedSearchKey) ?? []
         showChannelsTab = (d.object(forKey: Self.showChannelsKey) as? Bool) ?? true
         showMangaTab = (d.object(forKey: Self.showMangaKey) as? Bool) ?? true
         showNovelTab = (d.object(forKey: Self.showNovelKey) as? Bool) ?? true
         showMusicTab = (d.object(forKey: Self.showMusicKey) as? Bool) ?? true
-        showTVBoxTab = (d.object(forKey: Self.showTVBoxKey) as? Bool) ?? false
-        enableCMS = (d.object(forKey: Self.enableCMSKey) as? Bool) ?? false
         #if DEBUG
-        if ProcessInfo.processInfo.environment["STV_TAB"] == "1" { showTVBoxTab = true }
-        if ProcessInfo.processInfo.environment["STV_CMS_FIXTURE"] == "1" { enableCMS = true }
         // Simulator screenshot hook: STV_SOURCES=jable,missav enables those sites for this run.
         if let e = ProcessInfo.processInfo.environment["STV_SOURCES"], !e.isEmpty {
             enabled = Set(e.split(separator: ",").compactMap { DramaSource(rawValue: String($0)) })
@@ -100,22 +98,18 @@ final class SourceGate: ObservableObject {
     }
 
     /// Sites currently shown in 首页 / 搜索 / 继续观看.
-    /// Dynamic plugins & CMS sites already carry their own per-entry `enabled` switch in `PluginStore` / `CMSStore`
+    /// Dynamic plugins already carry their own per-entry `enabled` switch in `PluginStore`
     /// (`Sites.all` includes only enabled entries); adult entries additionally require the 18+ lock to be open.
     var visibleSites: [DramaSource] {
         Sites.all.filter { s in
-            if s.cmsKey != nil && !enableCMS { return false }
             if s.isDynamic { return !s.isAdult || unlocked }
             return unlocked && enabled.contains(s)
         }
     }
     var enabledCount: Int {
-        enabled.filter { !$0.isDynamic }.count + Sites.all.filter { $0.isDynamic && ($0.cmsKey == nil || enableCMS) }.count
+        enabled.filter { !$0.isDynamic }.count + Sites.all.filter { $0.isDynamic }.count
     }
     func isVisible(_ s: DramaSource) -> Bool {
-        // TVBox sites follow the TVBox switch (default off) + adult lock.
-        if s.isTVBox { return showTVBoxTab && (!s.isAdult || unlocked) }
-        if s.cmsKey != nil && !enableCMS { return false }
         if s.isDynamic { return (!s.isAdult || unlocked) && Sites.all.contains(s) }
         return s == .huangguo ? showHuangguo : s.isBuiltin || (unlocked && enabled.contains(s))
     }
@@ -124,8 +118,21 @@ final class SourceGate: ObservableObject {
         guard s.source == .telegram else { return isVisible(s.source) }
         return !(s.tags.contains(TGVideoProvider.adultTag)) || showAdultChannels
     }
-    /// Sources offered in the search tab strip (installed video/shortdrama plugins + CMS sites).
-    var searchSources: [DramaSource] { visibleSites }
+    /// Sources offered in the search tab strip (installed video/shortdrama plugins, plus live plugins that support `search`).
+    var searchSources: [DramaSource] {
+        visibleSites.filter { s in
+            guard let pid = s.pluginID, s.isLivePlugin else { return true }
+            return PluginRuntime.supportsCapability(pid, "search")
+        }
+    }
+    /// VOD-only sources eligible for cross-source drama switching (`换源`), excluding `type: "live"` plugins.
+    var vodSwitchSources: [DramaSource] {
+        let vodIDs = Set(PluginStore.vodPlugins().map(\.id))
+        return searchSources.filter { s in
+            guard let pid = s.pluginID else { return true }
+            return vodIDs.contains(pid)
+        }
+    }
 
     var showAdultChannels: Bool { unlocked && adultChannels }
     var showAdultManga: Bool { unlocked && adultManga }
@@ -137,17 +144,10 @@ final class SourceGate: ObservableObject {
     func setShowMangaTab(_ on: Bool) { showMangaTab = on; d.set(on, forKey: Self.showMangaKey); revision += 1 }
     func setShowNovelTab(_ on: Bool) { showNovelTab = on; d.set(on, forKey: Self.showNovelKey); revision += 1 }
     func setShowMusicTab(_ on: Bool) { showMusicTab = on; d.set(on, forKey: Self.showMusicKey); revision += 1 }
-    func setShowTVBoxTab(_ on: Bool) { showTVBoxTab = on; d.set(on, forKey: Self.showTVBoxKey); revision += 1 }
-    func setEnableCMS(_ on: Bool) { enableCMS = on; d.set(on, forKey: Self.enableCMSKey); revision += 1 }
 
     func set(_ s: DramaSource, on: Bool) {
         if let pid = s.pluginID {
             PluginStore.shared.setEnabled(pid, on)
-            revision += 1
-            return
-        }
-        if let key = s.cmsKey {
-            CMSStore.shared.setEnabled(key, on)
             revision += 1
             return
         }
@@ -171,13 +171,13 @@ final class SourceGate: ObservableObject {
         let loadedAliases = (d.dictionary(forKey: Self.homeAliasesKey) as? [String: String]) ?? [:]
         homeAliases = loadedAliases
         Self.updateAliasSnap(loadedAliases)
+        bottomTabOrder = Self.sanitizeBottomTabOrder(d.stringArray(forKey: Self.bottomTabOrderKey) ?? [])
+        bottomTabLabels = Self.sanitizeBottomTabLabels((d.dictionary(forKey: Self.bottomTabLabelsKey) as? [String: String]) ?? [:])
         pinnedSearchSources = d.stringArray(forKey: Self.pinnedSearchKey) ?? []
         showChannelsTab = (d.object(forKey: Self.showChannelsKey) as? Bool) ?? true
         showMangaTab = (d.object(forKey: Self.showMangaKey) as? Bool) ?? true
         showNovelTab = (d.object(forKey: Self.showNovelKey) as? Bool) ?? true
         showMusicTab = (d.object(forKey: Self.showMusicKey) as? Bool) ?? true
-        showTVBoxTab = (d.object(forKey: Self.showTVBoxKey) as? Bool) ?? false
-        enableCMS = (d.object(forKey: Self.enableCMSKey) as? Bool) ?? false
         revision += 1
     }
 
@@ -238,6 +238,109 @@ final class SourceGate: ObservableObject {
         homeOrder = []
         d.removeObject(forKey: Self.homeOrderKey)
         revision += 1
+    }
+
+    // MARK: Bottom tab ordering & naming
+
+    nonisolated static let bottomTabLabelMaxLength = 12
+    nonisolated static let defaultBottomTabKeys: [String] = ["home", "discover", "music", "novel", "profile"]
+
+    nonisolated static func sanitizeBottomTabOrder(_ raw: [String]) -> [String] {
+        var seen = Set<String>()
+        var out: [String] = []
+        for entry in raw {
+            let trimmed = entry.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, seen.insert(trimmed).inserted else { continue }
+            out.append(trimmed)
+        }
+        return out
+    }
+
+    nonisolated static func sanitizeBottomTabLabels(_ raw: [String: String]) -> [String: String] {
+        var out: [String: String] = [:]
+        for (rawKey, rawVal) in raw {
+            let key = rawKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let val = String(rawVal.trimmingCharacters(in: .whitespacesAndNewlines).prefix(bottomTabLabelMaxLength))
+            guard !key.isEmpty, !val.isEmpty else { continue }
+            out[key] = val
+        }
+        return out
+    }
+
+    nonisolated static func orderedBottomTabKeys(showMusic: Bool, showNovel: Bool, savedOrder: [String]) -> [String] {
+        var visible: [String] = ["home", "discover"]
+        if showMusic { visible.append("music") }
+        if showNovel { visible.append("novel") }
+        visible.append("profile")
+        let cleanOrder = sanitizeBottomTabOrder(savedOrder)
+        guard !cleanOrder.isEmpty else { return visible }
+        var rank: [String: Int] = [:]
+        for (i, k) in cleanOrder.enumerated() where rank[k] == nil { rank[k] = i }
+        let known = visible.filter { rank[$0] != nil }.sorted { rank[$0]! < rank[$1]! }
+        let fresh = visible.filter { rank[$0] == nil }
+        return known + fresh
+    }
+
+    func orderedBottomTabKeys(showMusic: Bool? = nil, showNovel: Bool? = nil) -> [String] {
+        Self.orderedBottomTabKeys(
+            showMusic: showMusic ?? showMusicTab,
+            showNovel: showNovel ?? showNovelTab,
+            savedOrder: bottomTabOrder
+        )
+    }
+
+    nonisolated static func bottomTabDisplayTitle(for key: String, defaultTitle: String, labels: [String: String]) -> String {
+        if let raw = labels[key] {
+            let trimmed = String(raw.trimmingCharacters(in: .whitespacesAndNewlines).prefix(bottomTabLabelMaxLength))
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return defaultTitle
+    }
+
+    func bottomTabDisplayTitle(for key: String, defaultTitle: String) -> String {
+        Self.bottomTabDisplayTitle(for: key, defaultTitle: defaultTitle, labels: bottomTabLabels)
+    }
+
+    /// Updates bottom tab ordering while preserving any hidden tabs and foreign keys (e.g. desktop `"comic"`, `"telegram"`).
+    func setBottomTabOrder(_ orderedVisibleKeys: [String]) {
+        let cleanVisible = Self.sanitizeBottomTabOrder(orderedVisibleKeys)
+        let visibleSet = Set(cleanVisible)
+        let preserved = bottomTabOrder.filter { !visibleSet.contains($0) }
+        let merged = cleanVisible + preserved
+        guard merged != bottomTabOrder else { return }
+        bottomTabOrder = merged
+        d.set(merged, forKey: Self.bottomTabOrderKey)
+        revision += 1
+    }
+
+    /// Sets or clears a custom short label for a bottom tab (trimmed, max 12 chars; empty removes override).
+    func setBottomTabLabel(_ label: String?, for key: String) {
+        let cleanKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanKey.isEmpty else { return }
+        let cleanVal = String((label ?? "").trimmingCharacters(in: .whitespacesAndNewlines).prefix(Self.bottomTabLabelMaxLength))
+        var next = bottomTabLabels
+        if cleanVal.isEmpty {
+            next.removeValue(forKey: cleanKey)
+        } else {
+            next[cleanKey] = cleanVal
+        }
+        guard next != bottomTabLabels else { return }
+        bottomTabLabels = next
+        d.set(next, forKey: Self.bottomTabLabelsKey)
+        revision += 1
+    }
+
+    /// Explicitly resets bottom tab order to `[]` and custom labels to `{}`.
+    func resetBottomTabs() {
+        let hadOrder = !bottomTabOrder.isEmpty
+        let hadLabels = !bottomTabLabels.isEmpty
+        bottomTabOrder = []
+        bottomTabLabels = [:]
+        d.set([String](), forKey: Self.bottomTabOrderKey)
+        d.set([String: String](), forKey: Self.bottomTabLabelsKey)
+        if hadOrder || hadLabels {
+            revision += 1
+        }
     }
 
     func setLock(_ on: Bool) async {

@@ -120,12 +120,12 @@ internal fun TopBar(
                 CircleBtn(Icons.Filled.PictureInPictureAlt, "画中画", enabled, dims.button, dims.buttonIcon, onClick = onPip)
                 if (!session.queued) {
                     if (session.channelList) {
-                        val tv = IdjApp.instance.tvbox
+                        val st = IdjApp.instance.settings
                         val name = session.episode?.title.orEmpty()
-                        val fav = tv.isFavorite(name)
+                        val fav = st.isLiveFavorite(name)
                         CircleBtn(if (fav) Icons.Filled.Star else Icons.Filled.StarBorder, if (fav) "取消收藏频道" else "收藏频道", enabled && name.isNotEmpty(), dims.button, dims.buttonIcon,
                             tint = if (fav) pc.accent else Color.White) {
-                            tv.toggleFavorite(name)
+                            st.toggleLiveFavorite(name)
                             session.hint = if (fav) "已取消收藏" else "已收藏频道"
                         }
                     } else {
@@ -194,7 +194,6 @@ internal fun BottomConsole(
             MetaRow(session, ui, label, enabled)
             Spacer(Modifier.height(8.dp))
         }
-        if (session.live && !dims.wide) LiveProgramLine(session, Modifier.padding(horizontal = 6.dp).padding(bottom = 10.dp))
         Column(Modifier.fillMaxWidth()
             .then(if (dims.wide) Modifier.glassSurface(RoundedCornerShape(26.dp), backdrop = backdrop, dark = true, base = PlayerGlass, shadowRadius = 16.dp, fallbackAlpha = 0.44f)
                 .padding(horizontal = 16.dp, vertical = 10.dp) else Modifier.padding(horizontal = 4.dp))
@@ -223,18 +222,14 @@ internal fun BottomConsole(
                         HudIcon(if (dims.landscape) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, if (dims.landscape) "退出全屏" else "横屏全屏", onOrientation)
                     }
                 }
-                if (session.channelList) ReplayControls(session, ui, dims, enabled) else VodControls(session, ui, dims, enabled)
+                VodControls(session, ui, dims, enabled)
             } else {
                 // Uncrowded portrait cinema layout (matches iOS Build 45): full-width smooth scrubber + airy 44 dp dock.
                 PlayerTimeBar(session.clock, false, seekPreview, Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                     if (!ui.locked) { session.seekTo(it); ui.showChrome = true }
                 }
                 Spacer(Modifier.height(6.dp))
-                if (session.channelList) {
-                    ReplayControls(session, ui, dims, enabled)
-                } else {
-                    PortraitDock(session, ui, enabled, canToggleOrientation, onOrientation)
-                }
+                PortraitDock(session, ui, enabled, canToggleOrientation, onOrientation, landscape = dims.landscape)
             }
         }
     }
@@ -252,7 +247,7 @@ internal fun portraitEpisodePillText(queued: Boolean, epIndex: Int, episodeEp: I
 
 /** Airy 44 dp portrait dock: Play/Pause + Episode pill on left; Speed pill + Danmaku + Fullscreen on right. */
 @Composable
-private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean, canToggleOrientation: Boolean, onOrientation: () -> Unit) {
+private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean, canToggleOrientation: Boolean, onOrientation: () -> Unit, landscape: Boolean = false) {
     val activeSpeed = if (session.holdLocked) session.holdSpeed else session.speed
     val speedActive = ui.panel == PlayerPanel.Speed || activeSpeed != 1f
     val dm = session.danmakuCapable
@@ -271,6 +266,7 @@ private fun PortraitDock(session: PlayerSession, ui: PlayerUi, enabled: Boolean,
         danmakuOn = ui.danmaku,
         enabled = enabled,
         canToggleOrientation = canToggleOrientation,
+        landscape = landscape,
         onTogglePlay = {
             session.togglePlay()
             ui.showChrome = true
@@ -299,6 +295,7 @@ internal fun PortraitDockRow(
     danmakuOn: Boolean,
     enabled: Boolean,
     canToggleOrientation: Boolean,
+    landscape: Boolean = false,
     onTogglePlay: () -> Unit,
     onEpisodes: () -> Unit,
     onSpeed: () -> Unit,
@@ -361,19 +358,23 @@ internal fun PortraitDockRow(
                 style = TextStyle(fontFeatureSettings = "tnum"),
             )
         }
-        CircleBtn(
-            icon = Icons.Filled.Subtitles,
-            label = if (danmakuOn) "关闭弹幕" else "开启弹幕",
-            enabled = enabled && danmakuCapable,
-            size = 38.dp,
-            iconSize = 19.dp,
-            tint = if (danmakuCapable && danmakuOn) pc.accent else Color.White,
-            onClick = onDanmaku,
-        )
+        // 弹幕不可用（直播 / 无弹幕源）时整颗按钮隐藏，别占掉右侧最后一个位置把全屏按钮挤掉
+        if (danmakuCapable) {
+            CircleBtn(
+                icon = Icons.Filled.Subtitles,
+                label = if (danmakuOn) "关闭弹幕" else "开启弹幕",
+                enabled = enabled,
+                size = 38.dp,
+                iconSize = 19.dp,
+                tint = if (danmakuOn) pc.accent else Color.White,
+                onClick = onDanmaku,
+            )
+        }
         if (canToggleOrientation) {
             CircleBtn(
-                icon = Icons.Filled.Fullscreen,
-                label = "横屏全屏",
+                // 横屏时给出「退出全屏」，否则用户无法从全屏回到竖屏
+                icon = if (landscape) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                label = if (landscape) "退出全屏" else "横屏全屏",
                 enabled = enabled,
                 size = 38.dp,
                 iconSize = 21.dp,
@@ -406,7 +407,7 @@ private fun VodControls(session: PlayerSession, ui: PlayerUi, dims: PlayerDimens
 @Composable
 private fun SkipIntro(session: PlayerSession, enabled: Boolean) {
     // derivedStateOf: recomposes only when the chip appears / disappears, not every tick.
-    val show by remember(session) { derivedStateOf { session.clock.pos < 15_000 && session.clock.dur > 45_000 } }
+    val show by remember(session) { derivedStateOf { !session.live && session.clock.pos < 15_000 && session.clock.dur > 45_000 } }
     if (show) LandChip(Icons.Filled.SkipNext, "跳过片头", null, false, enabled) { session.seekTo(15_000) }
 }
 

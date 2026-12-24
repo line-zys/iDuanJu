@@ -69,7 +69,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Folder
@@ -82,8 +81,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
@@ -101,15 +102,12 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
@@ -161,7 +159,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
@@ -254,7 +252,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 24.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
         }
@@ -267,7 +265,8 @@ private const val HERO_PICKS = 5
 @Composable
 private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
     val items = board?.let { BoardCache.items[it.id] }
-    val picks = remember(items) { items?.take(HERO_PICKS).orEmpty() }
+    // 每日推荐轮换：dateKey 变化（跨 0 点 / 回前台）会触发 BoardCache 重建 → items 变 → 这里重洗。
+    val picks = remember(items, DailyHero.dateKey) { items?.let { DailyHero.pick(it) }.orEmpty() }
     val failed = board?.let { BoardCache.failed[it.id] }
     when {
         picks.isNotEmpty() -> PosterHero(board!!.title, picks, onOpen)
@@ -279,30 +278,18 @@ private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
 private val HeroShape = RoundedCornerShape(22.dp)
 private val HeroGold = Color(0xFFF2B55C)
 private val NoFontPadding = PlatformTextStyle(includeFontPadding = false)
-private val HeroKicker = TextStyle(fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.6.sp, platformStyle = NoFontPadding)
-private val HeroTitle = TextStyle(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.Bold, platformStyle = NoFontPadding)
-private val HeroMeta = TextStyle(fontSize = 12.sp, lineHeight = 18.sp, platformStyle = NoFontPadding)
-private val HeroButton = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, platformStyle = NoFontPadding)
-private val HeroScrim = Brush.linearGradient(listOf(Color.Black.copy(0.18f), Color.Black.copy(0.62f)))
+private val HeroTitle = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, platformStyle = NoFontPadding)
+private val HeroMeta = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, platformStyle = NoFontPadding)
 private val HeroSideScrim = Brush.linearGradient(listOf(Color.Black.copy(0.42f), Color.Black.copy(0.70f)))
-private const val HERO_CTA = "查看详情"
-private val CtaPad = 14.dp
-private val CtaIcon = 14.dp
-private val CtaGap = 6.dp
 
 private fun heroKicker(board: String, i: Int) = if (board.isEmpty()) "TOP ${i + 1}" else "$board · TOP ${i + 1}"
 private fun heroMeta(s: HGSeries) = listOf(
-    listOfNotNull(s.tags.take(2).joinToString(" · ").ifEmpty { null }, if (s.episodeCount > 0) "${s.episodeCount} 集" else null).joinToString(" · "),
-    if (s.playCount > 0) DS.count(s.playCount) + "热度" else ""
-).filter { it.isNotEmpty() }
+    // 副标题去重：tags 里互相包含的题材（"都市"+"都市玄幻"）只留最长的一个。
+    s.tags.filter { t -> s.tags.none { it != t && it.contains(t) } }.take(1).ifEmpty { s.tags.take(1) }
+        .joinToString("") + (if (s.episodeCount > 0) (if (s.tags.isNotEmpty()) " · " else "") + "${s.episodeCount}集" else "")
+).filter { it.isNotBlank() }
 
-/** Sizes shared by every hero page, measured once per (picks, width, font scale). */
-@Immutable
-private class HeroMetrics(val poster: Dp, val cardHeight: Dp, val ctaWidth: Dp, val pillHeight: Dp, val touchHeight: Dp, val footerHeight: Dp, val stackedFooter: Boolean)
-
-/** Spec 10/11: intrinsic-height poster/info grid. Android font metrics must never
- * consume the footer's measurement budget (a constrained Column shrank the CTA).
- * Measure all real pager titles first so every page shares one sufficient height. */
+/** Duanjuzhijia-skin hero: blurred ambience layer + sharp face-centered subject on a dark ground. */
 @Composable
 internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -> Unit, horizontalPadding: Dp = LocalLayoutMetrics.current.pagePadding) {
     val pager = rememberPagerState { picks.size }
@@ -314,60 +301,22 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
             if (!pager.isScrollInProgress) heroScrollTo(pager, (page + 1) % picks.size)
         }
     }
-    val density = LocalDensity.current
-    val measurer = rememberTextMeasurer()
-    // Material Text merges the ambient style (including letter spacing). Measure
-    // that same resolved style, not a partial style that underestimates the label.
-    val ambient = LocalTextStyle.current
-    val buttonStyle = remember(ambient) { ambient.merge(HeroButton) }
     val metrics = LocalLayoutMetrics.current
     val scope = rememberCoroutineScope()
-    // Tablet: the hero card takes ~62 % and a 「热播速览」 stack fills the rest, so a wide window never shows one
-    // small poster in front of an empty dark gradient.
+    // Tablet: keep the side stack companion (non-compact tiers).
     val withSide = metrics.tier != SizeTier.Compact && picks.size > 1
-    BoxWithConstraints(Modifier.padding(horizontal = horizontalPadding).fillMaxWidth()) {
-        val sideGap = 16.dp
-        val heroWidth = if (withSide) (maxWidth - sideGap) * 0.64f else maxWidth
-        // Ambient Glass Stage cinema proportions on tablets; exact 112 dp poster preserved on phones.
-        val posterMax = when (metrics.tier) {
-            SizeTier.Expanded -> 152.dp
-            SizeTier.Medium -> 134.dp
-            SizeTier.Compact -> 112.dp
-        }
-        val m = remember(picks, board, heroWidth, posterMax, density, measurer, buttonStyle) {
-            val posterWidth = minOf(posterMax, (heroWidth - 28.dp - 14.dp - 160.dp).coerceAtLeast(80.dp))
-            val infoWidth = heroWidth - 28.dp - posterWidth - 14.dp
-            val infoPx = with(density) { infoWidth.roundToPx() }
-            fun textHeight(text: String, style: TextStyle, lines: Int) = with(density) {
-                measurer.measure(text, style, maxLines = lines, overflow = TextOverflow.Ellipsis,
-                    constraints = Constraints(maxWidth = infoPx)).size.height.toDp()
-            }
-            val ctaWidth = with(density) {
-                val labelWidth = measurer.measure(HERO_CTA, buttonStyle, maxLines = 1, softWrap = false).size.width
-                (labelWidth + 2 * CtaPad.roundToPx() + CtaIcon.roundToPx() + CtaGap.roundToPx()).toDp()
-            }
-            val pillHeight = with(density) { 16.sp.toDp() + 12.dp }.coerceAtLeast(32.dp)
-            val touchHeight = maxOf(48.dp, pillHeight)
-            val dotsWidth = if (picks.size > 1) (14 + (picks.size - 1) * 9).dp else 0.dp
-            val stackedFooter = picks.size > 1 && infoWidth < ctaWidth + dotsWidth + 8.dp
-            val footerHeight = touchHeight + if (stackedFooter) 12.dp else 0.dp
-            val infoHeight = picks.mapIndexed { i, s ->
-                val meta = heroMeta(s)
-                4.dp + textHeight(heroKicker(board, i), HeroKicker, 1) + 6.dp + textHeight(s.title, HeroTitle, 2) +
-                    (if (meta.isEmpty()) 0.dp else 7.dp + meta.map { textHeight(it, HeroMeta, 1) }.fold(0.dp) { a, b -> a + b }) +
-                    8.dp + footerHeight
-            }.maxOrNull() ?: 149.dp
-            HeroMetrics(posterWidth, maxOf(posterWidth * 4 / 3, infoHeight) + 28.dp, ctaWidth, pillHeight, touchHeight, footerHeight, stackedFooter)
-        }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(sideGap)) {
-            Box(Modifier.width(heroWidth).height(m.cardHeight)
-                .shadow(15.dp, HeroShape, ambientColor = Color.Black.copy(0.22f), spotColor = Color.Black.copy(0.22f))
-                .clip(HeroShape).background(Color(0xFF241A1A))) {
+    // 双层结构：模糊氛围底 + 清晰主体；容器 264dp 纯黑地色、clipToBounds——图片必须铺满到四条边，无灰框。
+    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black).clipToBounds()) {
+        val fullW = maxWidth
+        val heroHeight = (fullW * 0.56f).coerceIn(240.dp, 280.dp)
+        Row(Modifier.fillMaxWidth()) {
+            Box(Modifier.weight(1f).height(heroHeight).clipToBounds()) {
                 HeroBackdrop(picks, pager)
-                Box(Modifier.fillMaxSize().background(HeroScrim))
-                HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i -> picks.getOrNull(i)?.let { HeroPage(i, it, board, picks.size, pager, m, buttonStyle, onOpen) } }
+                HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
+                    picks.getOrNull(i)?.let { HeroPage(i, it, board, picks.size, pager, onOpen) }
+                }
             }
-            if (withSide) HeroSideStack(board, picks, pager, Modifier.weight(1f).height(m.cardHeight), onOpen) { i ->
+            if (withSide) HeroSideStack(board, picks, pager, Modifier.width(fullW * 0.36f).height(heroHeight), onOpen) { i ->
                 scope.launch { heroScrollTo(pager, i) }
             }
         }
@@ -376,86 +325,59 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
 
 private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateScrollToPage(page, animationSpec = DS.panel())
 
-/** Poster colours behind the hero; only this layer follows the page change. */
+/** 深蓝黑地色已弃用：容器改纯黑 + clipToBounds，图片铺满到边。 */
+
+
+/** Ambience layer: same cover blurred + darkened, oversized so the blur never exposes an edge (no grey ring). */
 @Composable
 private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
     val cover by remember(picks, pager) { derivedStateOf { picks.getOrNull(pager.currentPage)?.cover } }
-    Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url -> BlurredCover(url, Modifier.fillMaxSize().scale(1.5f), 0.85f) }
+    Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url ->
+        BlurredCover(url, Modifier.fillMaxSize().scale(1.35f), 1f)
+    }
+    // 模糊层压暗，让清晰主体跳出来（object-fit:cover + blur(28px) + brightness(.35) 的等价物）。
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(0.62f)))
 }
 
+/** Sharp subject page: face-biased crop (center 22%), bottom+left scrim, title bottom-left, dots bottom-right. */
 @Composable
-private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, m: HeroMetrics, buttonStyle: TextStyle, onOpen: (String) -> Unit) {
-    Row(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
+private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, onOpen: (String) -> Unit) {
+    Box(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
         .pressClick(0.98f, label = "${heroKicker(board, i)}，${s.title}") {
             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
             onOpen(s.seriesId)
-        }.padding(14.dp), verticalAlignment = Alignment.Top) {
-        PosterArt(s.cover, Modifier.size(m.poster, m.poster * 4 / 3), badge = HomeFmt.progress(s)?.let { DS.spaced(it) })
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f).fillMaxHeight().padding(top = 3.dp, bottom = 1.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                app.iduanju.ui.components.DoodleSparkle(Color(0xFFC8F542), size = 9.dp)
-                Text(heroKicker(board, i), Modifier.testTag("home.hero.kicker.$i"), color = Color(0xFFC8F542), style = HeroKicker, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+        }) {
+        // 清晰主体层：人脸在上 1/3（object-position: center 22% 等价——垂直偏上裁切）。
+        AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
+            alignment = BiasAlignment(0f, -0.28f))
+        // 底部 + 左侧双遮罩，标题区可读。
+        Box(Modifier.fillMaxSize().background(
+            Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(0.78f))))
+        Box(Modifier.fillMaxSize().background(
+            Brush.horizontalGradient(0f to Color.Black.copy(0.34f), 0.4f to Color.Transparent)))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 96.dp, bottom = 16.dp)) {
             Text(s.title, Modifier.padding(top = 6.dp).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            heroMeta(s).forEachIndexed { j, line ->
-                Text(line, Modifier.padding(top = if (j == 0) 7.dp else 0.dp).testTag("home.hero.meta.$i.$j"),
-                    color = Color.White.copy(0.74f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Spacer(Modifier.weight(1f).heightIn(min = 8.dp))
-            val prog = remember(s.seriesId) { IdjApp.instance.library.progress(s.seriesId) }
-            val cta: @Composable () -> Unit = { HeroCta(i, m, buttonStyle, prog?.fraction ?: 0f) { onOpen(s.seriesId) } }
-            if (m.stackedFooter) Column(Modifier.fillMaxWidth().height(m.footerHeight)) {
-                cta()
-                Box(Modifier.fillMaxWidth().height(12.dp), contentAlignment = Alignment.CenterEnd) { HeroDots(i, count, pager) }
-            } else Row(Modifier.fillMaxWidth().height(m.footerHeight), verticalAlignment = Alignment.CenterVertically) {
-                cta(); Spacer(Modifier.weight(1f)); HeroDots(i, count, pager)
-            }
+            val meta = heroMeta(s).firstOrNull().orEmpty()
+            if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 5.dp).testTag("home.hero.meta.$i.0"),
+                color = Color.White.copy(0.82f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        // 指示器在右下角安全区，不压人物。
+        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp))
     }
 }
 
-/** Explicit 48 dp hit slot; Ambient Glass Stage crisp white pill with embedded #286DEF progress rail on tablets. */
+/** Dots indicator bottom-right: translucent dark base pill (visible on bright covers), active = white capsule. */
 @Composable
-private fun HeroCta(i: Int, m: HeroMetrics, style: TextStyle, resumeFraction: Float = 0f, onClick: () -> Unit) {
-    val tablet = LocalLayoutMetrics.current.tier != SizeTier.Compact
-    Box(Modifier.height(m.touchHeight).width(m.ctaWidth).testTag("home.hero.cta.$i")
-        .pressClick(0.98f, label = HERO_CTA, onClick = onClick), contentAlignment = Alignment.Center) {
-        if (tablet) {
-            Box(Modifier.fillMaxWidth().height(m.pillHeight.coerceAtLeast(38.dp)).testTag("home.hero.pill.$i")
-                .clip(CircleShape).background(Color(0xFFF8FAFD))) {
-                Row(Modifier.fillMaxSize().padding(horizontal = CtaPad),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CtaGap)) {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(CtaIcon), tint = Color(0xFF111317))
-                    Text(HERO_CTA, Modifier.weight(1f).testTag("home.hero.ctaText.$i"), color = Color(0xFF111317), style = style, maxLines = 1, softWrap = false)
-                }
-                if (resumeFraction > 0.01f) {
-                    Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.5.dp).background(Color(0xFFC8F542).copy(alpha = 0.24f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(resumeFraction.coerceIn(0.06f, 1f)).background(Color(0xFFC8F542)))
-                    }
-                }
-            }
-        } else {
-            // Glass CTA over the blurred hero on phones, following 我的 → 液态玻璃 / 毛玻璃.
-            Row(Modifier.fillMaxWidth().height(m.pillHeight).testTag("home.hero.pill.$i")
-                .glassSurface(CircleShape, dark = true, shadowRadius = 6.dp, fallbackAlpha = 0.70f, activeOverlay = Color.White.copy(alpha = 0.10f))
-                .padding(horizontal = CtaPad),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(CtaGap)) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(CtaIcon), tint = Color.White)
-                Text(HERO_CTA, Modifier.weight(1f).testTag("home.hero.ctaText.$i"), color = Color.White, style = style, maxLines = 1, softWrap = false)
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeroDots(i: Int, count: Int, pager: PagerState) {
+private fun HeroDots(pager: PagerState, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(Modifier.testTag("home.hero.dots.$i").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" }, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier
+        .clip(CircleShape).background(Color.Black.copy(0.35f)).padding(horizontal = 8.dp, vertical = 5.dp)
+        .testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
         repeat(count) { n ->
-            val w by animateDpAsState(if (n == current) 16.dp else 5.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 5.dp).clip(CircleShape).background(if (n == current) Color(0xFFC8F542) else Color.White.copy(0.38f)))
+            val w by animateDpAsState(if (n == current) 18.dp else 6.dp, DS.select(), label = "dot")
+            Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.55f)))
         }
     }
 }
@@ -542,7 +464,7 @@ private fun BoardShelf(b: BoardSpec, first: Boolean, onOpen: (String) -> Unit) {
     }
     val cell = metrics.shelfCardWidth
     val gap = if (metrics.tier == SizeTier.Compact) 10.dp else 14.dp
-    Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.padding(top = 30.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionHeader2(b.title, if (failed) "加载失败，下拉重试" else null, inset = metrics.pagePadding) { MoreLink { go(b.route) } }
         if (!failed) {
             if (useTabletMatrix) {

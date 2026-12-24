@@ -35,7 +35,7 @@ extension PlaybackCoordinator {
             startTimer()
             // An explicit play wins over a stale interruption: iOS does not promise an `.ended` (another app's
             // audio, PiP interrupted by another app), and waiting for it left ▶ dead until the player was reopened.
-            if duration > 0, engine.currentTime >= duration - 0.15, engine.kind == .avplayer { seek(fraction: 0) }
+            if !isLive, duration > 0, engine.currentTime >= duration - 0.15, engine.kind == .avplayer { seek(fraction: 0) }
             play()
         } else if let current, errors[current] != nil {
             startTimer()
@@ -82,7 +82,7 @@ extension PlaybackCoordinator {
 
     /// ±10 s buttons / double tap.
     func seek(by seconds: Double) {
-        guard duration > 0 else { return }
+        guard duration > 0, !isLive else { return }
         let base = seekHold?.target ?? engine.currentTime
         let t = max(0, min(duration - 0.5, base + seconds))
         seek(fraction: t / duration)
@@ -227,12 +227,12 @@ extension PlaybackCoordinator {
         let s = engine.presentationSize
         if s.width > 0, s != videoSize { videoSize = s }
         if !hasFirstFrame, let i = readyIndex, let src = openedSource, engine.droppedVideoTrack {
-            if t > 0.05 { carryPosition = (i, t) }
+            if !isLive, t > 0.05 { carryPosition = (i, t) }
             playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
             return
         }
         if !hasFirstFrame, (!waiting && !stopped && engine.hasRenderedFrame)
-            || (!waiting && !stopped && (openedContainer == .audio || s.width > 0) && t > startPosition + 0.15) {
+            || (!waiting && !stopped && openedContainer == .audio && t > startPosition + 0.15) {
             hasFirstFrame = true
             watchdog?.cancel()
             if let i = readyIndex { attempts[i]?.engines = [] }
@@ -249,7 +249,7 @@ extension PlaybackCoordinator {
                 blackScreenSeconds = 0
                 surfaceRecoveryAttempted = false
                 if !isLive { carryPosition = (i, t) }
-                if canTryOtherEngine(i, src, openedContainer) {
+                if canTryOtherEngine(i, src, openedContainer) || PlayerEngineSettings.isLocked() {
                     playbackFailed(i, src: src, container: openedContainer, engine: engine.kind, error: AVError(.decoderNotFound), stalled: false)
                 } else {
                     var a = attempts[i] ?? Attempts()
@@ -272,10 +272,6 @@ extension PlaybackCoordinator {
         // a minute without trouble earns a fresh failure budget
         if hasFirstFrame, !stopped, !waiting { steady += 0.25 }
         if steady >= 60, let i = readyIndex, attempts[i] != nil { attempts[i] = nil }
-        if hasFirstFrame, !nextPrepared, autoNext, series.source.tvboxUID != nil, d.isFinite, d > 0, d - t <= 60, let i = readyIndex, episodes.indices.contains(i + 1) {
-            nextPrepared = true
-            Task { [weak self] in _ = try? await self?.prepare(i + 1) }
-        }
         let sub = engine.subtitleText ?? externalSubtitles.text(at: shown)
         if sub != telemetry.subtitle { telemetry.subtitle = sub }
         if Date().timeIntervalSince(lastTech) > 2, let i = readyIndex {
@@ -289,7 +285,6 @@ extension PlaybackCoordinator {
                 if t.resolution != self.resolutionLabel { self.resolutionLabel = t.resolution }
                 if t.hdr != self.nativeHDR {
                     self.nativeHDR = t.hdr
-                    self.engine.setSdrToHdr(self.sdrToHdr && !t.hdr)
                 }
                 self.refreshMediaOptions()
                 self.refreshPiP()

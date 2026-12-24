@@ -98,15 +98,17 @@ private fun rememberWindowBlur(): Boolean {
     }
 }
 
-/** Panel fill for overlay windows: translucent over a real window blur, dense where the platform cannot blur. */
+/** Panel fill for overlay windows: translucent over a real window blur, dense where the platform cannot blur.
+ * 卡片/气泡不透明度 ([GlassStylePref.bubbleAlpha]) drives the fill density in liquid mode. */
 @Composable
 fun Modifier.overlaySurface(shape: Shape): Modifier {
     val c = IdjThemeColors
+    val p = GlassStylePref
     val blur = rememberWindowBlur()
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = p.style == GlassStyle.LIQUID && p.blurMode != GlassBlurMode.OFF
     val fill = c.sheet.copy(alpha = when {
-        !blur -> 0.985f
-        liquid -> 0.93f - 0.20f * GlassStylePref.strength
+        !blur -> (0.72f + 0.28f * p.bubbleAlpha).coerceAtMost(0.985f)
+        liquid -> (0.98f - 0.18f * p.strength).coerceIn(0.55f, 0.985f) * (0.55f + 0.45f * p.bubbleAlpha) + 0.08f * (1f - p.bubbleAlpha)
         else -> 0.92f
     })
     val rim = if (c.dark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)

@@ -128,14 +128,22 @@ internal fun Group(title: String? = null, footer: String? = null, rows: @Composa
 }
 
 @Composable
-internal fun RowDivider() = Hairline(Modifier.padding(start = 50.dp))
+internal fun RowDivider() = Hairline(Modifier.padding(start = 60.dp))
 
-/** iOS ProfileView.link: icon · title · trailing secondary text · chevron. */
+/** iOS ProfileView.link: icon · title · trailing secondary text · chevron.
+ * Duanjuzhijia skin: when [iconTint] is given the icon sits on a 32 dp coloured circle with a white glyph. */
 @Composable
-internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null, tint: Color? = null, onClick: () -> Unit) {
+internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null, sub: String? = null, tint: Color? = null, iconTint: Color? = null, onClick: () -> Unit) {
     val c = IdjThemeColors
     Row(Modifier.fillMaxWidth().rowClick(onClick = onClick).heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, null, tint = tint ?: c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp)) }
+        if (icon != null) {
+            if (iconTint != null) {
+                ProfileIconChip(icon, iconTint)
+                Spacer(Modifier.width(12.dp))
+            } else {
+                Icon(icon, null, tint = tint ?: c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(title, color = tint ?: c.text, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             sub?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }
@@ -145,9 +153,18 @@ internal fun LinkRow(title: String, icon: ImageVector?, trailing: String? = null
     }
 }
 
-/** iOS Toggle row with icon, title and caption; the whole row toggles. */
+/** 32 dp coloured circle with an 18 dp white glyph — duanjuzhijia settings-row icon chip. */
 @Composable
-internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun ProfileIconChip(icon: ImageVector, color: Color, modifier: Modifier = Modifier) {
+    Box(modifier.size(32.dp).clip(CircleShape).background(color), contentAlignment = Alignment.Center) {
+        Icon(icon, null, tint = Color.White, modifier = Modifier.size(18.dp))
+    }
+}
+
+/** iOS Toggle row with icon, title and caption; the whole row toggles. Duanjuzhijia skin: [iconTint] gives the icon a coloured circle chip.
+ * [iconTint] sits before [onChange] so existing trailing-lambda call sites keep compiling. */
+@Composable
+internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Boolean, iconTint: Color? = null, onChange: (Boolean) -> Unit) {
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val src = remember { MutableInteractionSource() }
@@ -156,7 +173,14 @@ internal fun SwitchRow(title: String, icon: ImageVector?, sub: String?, on: Bool
             .heightIn(min = 50.dp).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) { Icon(icon, null, tint = c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp)) }
+        if (icon != null) {
+            if (iconTint != null) {
+                ProfileIconChip(icon, iconTint)
+                Spacer(Modifier.width(12.dp))
+            } else {
+                Icon(icon, null, tint = c.text, modifier = Modifier.size(22.dp)); Spacer(Modifier.width(14.dp))
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(title, color = c.text, fontSize = 16.sp)
             sub?.let { Text(it, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp)) }

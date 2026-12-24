@@ -13,7 +13,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.iduanju.ui.components.*
-import dev.chrisbanes.haze.hazeSource
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
@@ -117,7 +116,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
@@ -270,10 +268,11 @@ internal fun ReportScrolled(scrolled: () -> Boolean) {
 @Composable
 internal fun ReportScrolled(list: LazyListState) = ReportScrolled { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 12 }
 
-/** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page. */
+/** Space the floating tab bar (beside the tablet rail: only the system bar) covers at the bottom of a root page.
+ *  额外 16dp 安全余量：磨砂底栏悬浮在列表上，最后一张卡片要完整露出来不被遮。 */
 @Composable
 internal fun rootBottomInset(): Dp =
-    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 72.dp
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 88.dp
 
 @Composable
 fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
@@ -354,7 +353,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     var showOnboarding by remember {
         val sp = ctx.getSharedPreferences("idj", android.content.Context.MODE_PRIVATE)
         val done = sp.getBoolean("stv.onboarding.done", false)
-        val empty = IdjApp.instance.plugins.plugins.isEmpty() && IdjApp.instance.cms.sites.isEmpty()
+        val empty = IdjApp.instance.plugins.plugins.isEmpty()
         if (!done && !empty) sp.edit().putBoolean("stv.onboarding.done", true).apply()
         mutableStateOf(!done && empty)
     }
@@ -364,13 +363,12 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         showOnboarding = false
     }
 
-    val haze = remember { dev.chrisbanes.haze.HazeState() }
+    // 内容区统一深底（OLED 模式时是纯黑），不再铺动态取色暖光晕——消除轮播下方的棕色断层。
     Box(Modifier.fillMaxSize().background(c.bg)) {
-        Box(Modifier.fillMaxSize()) { AmbientGlow(visible = !pinned) }
         val metrics = LocalLayoutMetrics.current
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
-            if (!immersive) Column(Modifier.dsPinned(pinned, haze).padding(top = 6.dp)) {
+            if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
                 val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
@@ -391,6 +389,10 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                     val obs = LifecycleEventObserver { _, event ->
                         if (event == Lifecycle.Event.ON_STOP) {
                             settings.relockFolders()
+                        }
+                        // 回到前台或跨 0 点：检查日期并刷新每日推荐轮换（日期变了才 bump）。
+                        if (event == Lifecycle.Event.ON_RESUME && DailyHero.maybeRefresh()) {
+                            HomeCacheRevision.bump()
                         }
                     }
                     lifecycleOwner.lifecycle.addObserver(obs)
@@ -681,7 +683,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             HorizontalPager(
                 pager,
                 Modifier.fillMaxSize()
-                    .then(if (GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)
                     .nestedScroll(feedScrollConnection),
                 userScrollEnabled = !immersive,
                 beyondViewportPageCount = 0,
@@ -694,7 +695,6 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 CompositionLocalProvider(LocalFeedScrolled provides report) {
                     when (val target = page.target) {
                         "empty-plugins" -> HomePluginsEmptyPage()
-                        is CMSSite -> SiteFeedPage(target, onOpenDetail, isPrimary = isPrimary)
                         is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
                         HomeSource.huangguo -> app.iduanju.huangguo.HuangguoFeedPage(onOpenDetail)
                         HomeSource.manga -> app.iduanju.manga.MangaHomePage(onOpenManga)
@@ -709,7 +709,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
     }
 }
 
-/** Empty onboarding page shown on 发现 when no video/shortdrama plugins or CMS sites are installed yet. */
+/** Empty onboarding page shown on 发现 when no video/shortdrama plugins are installed yet. */
 @Composable
 private fun HomePluginsEmptyPage() {
     val c = IdjThemeColors
@@ -749,7 +749,7 @@ private fun MobileOnboardingSheet(
     val c = IdjThemeColors
     val items = remember {
         listOf(
-            Triple(Icons.Rounded.Add, "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件、订阅链接与苹果 CMS 采集站。"),
+            Triple(Icons.Rounded.Add, "零内置纯净空壳", "不内置任何第三方源，支持导入 .idjplugin 沙箱插件与订阅链接。"),
             Triple(Icons.Rounded.Refresh, "与 PC / iOS 100% 备份互通", "支持导出或导入 .idjbackup 备份与 WebDAV 双向同步，一键复刻片源、进度与音乐库。"),
             Triple(Icons.Rounded.DragHandle, "频道拖动排序与收起", "点击首页右上角「频道」，长按行或直接按住右侧 ≡ 拖动排序、收起不常用频道。"),
             Triple(Icons.Rounded.Tune, "全局播放偏好与影音体验", "可在设置中固定默认倍速与弹幕外观，同时畅享漫画、小说与译梦聚合音乐。"),
@@ -822,7 +822,7 @@ private fun MobileOnboardingSheet(
 /** iOS AI剧: 红果 AI剧 | 黄果 AI 站 (the latter only behind the adult gate). */
 @Composable
 private fun AiPage(onOpen: (String) -> Unit) {
-    if (!IdjApp.instance.cms.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
+    if (!IdjApp.instance.settings.adultUnlocked) { FeedPage(HomeSource.ai, onOpen); return }
     val aiTabs = remember { listOf("红果 AI剧", "黄果 AI 站") }
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current

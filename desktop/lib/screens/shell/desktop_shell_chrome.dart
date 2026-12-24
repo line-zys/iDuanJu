@@ -247,10 +247,12 @@ extension _DesktopShellChromeExt on _DesktopShellState {
                     circle: true,
                     width: 34,
                     height: 34,
-                    tooltip: ctrl.settings.darkMode ? '切到暖纸昼光' : '切到深黑曜石',
-                    onTap: ctrl.toggleTheme,
+                    tooltip: c.dark ? '切到暖纸昼光' : '切到深黑曜石',
+                    onTap: () => ctrl.toggleTheme(
+                      currentPlatformBrightness: MediaQuery.platformBrightnessOf(context),
+                    ),
                     child: Icon(
-                      ctrl.settings.darkMode ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
+                      c.dark ? Icons.wb_sunny_outlined : Icons.dark_mode_outlined,
                       size: 16,
                       color: c.text,
                     ),
@@ -270,15 +272,21 @@ extension _DesktopShellChromeExt on _DesktopShellState {
     );
   }
 
+  YMTabGlyph _railGlyphFor(NavTab tab) => switch (tab) {
+    NavTab.home => YMTabGlyph.home,
+    NavTab.discover => YMTabGlyph.discover,
+    NavTab.comic => YMTabGlyph.comic,
+    NavTab.novel => YMTabGlyph.novel,
+    NavTab.music => YMTabGlyph.music,
+    NavTab.telegram => YMTabGlyph.telegram,
+    NavTab.plugins => YMTabGlyph.profile,
+    NavTab.player => YMTabGlyph.home,
+  };
+
   Widget _buildFloatingRail(IdjColors c, AppController ctrl) {
+    final orderedTabs = ctrl.orderedVisibleNavTabs();
     final items = <(NavTab, YMTabGlyph, String)>[
-      (NavTab.home, YMTabGlyph.home, '首页'),
-      (NavTab.discover, YMTabGlyph.discover, '找剧'),
-      if (ctrl.settings.enableTvbox) (NavTab.tvbox, YMTabGlyph.tvbox, 'TVBox'),
-      if (ctrl.comicPlugins.isNotEmpty) (NavTab.comic, YMTabGlyph.comic, '漫画'),
-      if (ctrl.novelPlugins.isNotEmpty) (NavTab.novel, YMTabGlyph.novel, '小说'),
-      (NavTab.music, YMTabGlyph.music, '音乐'),
-      (NavTab.plugins, YMTabGlyph.profile, '我的'),
+      for (final tab in orderedTabs) (tab, _railGlyphFor(tab), ctrl.navTabLabel(tab)),
     ];
     final expanded = ctrl.railExpanded;
     final selectedIdx = items.indexWhere((it) => it.$1 == ctrl.activeTab);
@@ -314,12 +322,16 @@ extension _DesktopShellChromeExt on _DesktopShellState {
                             YMTabIcon(glyph: it.$2, size: 20, active: active),
                             if (expanded) ...[
                               const SizedBox(width: 11),
-                              Text(
-                                it.$3,
-                                style: TextStyle(
-                                  color: active ? c.accent : c.text,
-                                  fontSize: 13.5,
-                                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                              Expanded(
+                                child: Text(
+                                  it.$3,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: active ? c.accent : c.text,
+                                    fontSize: 13.5,
+                                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                                  ),
                                 ),
                               ),
                             ],
@@ -358,17 +370,14 @@ extension _DesktopShellChromeExt on _DesktopShellState {
     final t = ctrl.currentTrack!;
     final autoCompact = ctrl.activeTab == NavTab.comic;
     final collapsed = _miniBarManualCollapsed || autoCompact;
-    final dockW = collapsed ? 54.0 : 388.0;
-    final dockH = collapsed ? 54.0 : 58.0;
-    final maxX = (bounds.width - dockW - 14).clamp(14.0, bounds.width);
+    final dockW = collapsed ? 54.0 : 452.0;
+    final dockH = collapsed ? 54.0 : 60.0;
+    final maxX = (bounds.width - dockW - 16).clamp(16.0, bounds.width);
     final maxY = (bounds.height - dockH - 14).clamp(56.0, bounds.height);
-    final raw = _miniBarOffset ?? Offset(maxX - 8, maxY - 4);
-    final left = raw.dx.clamp(14.0, maxX);
+    final raw = _miniBarOffset ?? Offset(maxX - 8, maxY - 2);
+    final left = raw.dx.clamp(16.0, maxX);
     final top = raw.dy.clamp(56.0, maxY);
-
-    final frac = ctrl.musicDuration.inMilliseconds > 0
-        ? (ctrl.musicPosition.inMilliseconds / ctrl.musicDuration.inMilliseconds).clamp(0.0, 1.0)
-        : 0.0;
+    final avatarCachePx = (54 * MediaQuery.devicePixelRatioOf(context)).round();
 
     return Positioned(
       left: left,
@@ -378,7 +387,7 @@ extension _DesktopShellChromeExt on _DesktopShellState {
           _rebuild(() {
             final cur = _miniBarOffset ?? Offset(left, top);
             _miniBarOffset = Offset(
-              (cur.dx + details.delta.dx).clamp(14.0, maxX),
+              (cur.dx + details.delta.dx).clamp(16.0, maxX),
               (cur.dy + details.delta.dy).clamp(56.0, maxY),
             );
           });
@@ -414,7 +423,7 @@ extension _DesktopShellChromeExt on _DesktopShellState {
                           ),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.36),
+                              color: Colors.black.withValues(alpha: 0.34),
                               blurRadius: 16,
                               offset: const Offset(0, 6),
                             ),
@@ -427,6 +436,8 @@ extension _DesktopShellChromeExt on _DesktopShellState {
                               child: t.cover.isNotEmpty
                                   ? Image.network(
                                       t.cover,
+                                      cacheWidth: avatarCachePx,
+                                      cacheHeight: avatarCachePx,
                                       fit: BoxFit.cover,
                                       gaplessPlayback: true,
                                       errorBuilder: (_, _, _) => Container(
@@ -458,141 +469,13 @@ extension _DesktopShellChromeExt on _DesktopShellState {
                     ),
                   ),
                 )
-              : MouseRegion(
+              : CodaDesktopMiniPlayerPill(
                   key: const ValueKey('mini_expanded'),
-                  cursor: SystemMouseCursors.click,
-                  child: Tooltip(
-                    message: '拖动可任意挪动位置 · 点击原地展开音乐播放页',
-                    child: GestureDetector(
-                      onTap: () => ctrl.setMusicNowPlayingOpen(true),
-                      child: YMDockSurface(
-                        radius: 22,
-                        padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
-                        child: SizedBox(
-                          width: 368,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Row(
-                                children: [
-                                  MouseRegion(
-                                    cursor: SystemMouseCursors.grab,
-                                    child: Padding(
-                                      padding: const EdgeInsets.only(right: 4),
-                                      child: Icon(Icons.drag_indicator_rounded, size: 15, color: c.tertiary),
-                                    ),
-                                  ),
-                                  ClipOval(
-                                    child: t.cover.isNotEmpty
-                                        ? Image.network(
-                                            t.cover,
-                                            width: 34,
-                                            height: 34,
-                                            fit: BoxFit.cover,
-                                            gaplessPlayback: true,
-                                            errorBuilder: (_, _, _) => Container(
-                                              width: 34,
-                                              height: 34,
-                                              color: c.surface,
-                                              child: Icon(Icons.music_note_rounded, color: c.accent, size: 17),
-                                            ),
-                                          )
-                                        : Container(
-                                            width: 34,
-                                            height: 34,
-                                            color: c.surface,
-                                            child: Icon(Icons.music_note_rounded, color: c.accent, size: 17),
-                                          ),
-                                  ),
-                                  const SizedBox(width: 9),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          t.title,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(color: c.text, fontSize: 13, fontWeight: FontWeight.w700),
-                                        ),
-                                        Text(
-                                          t.artist,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(color: c.secondary, fontSize: 11),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  YMCrayonWave(active: ctrl.musicPlaying, width: 18, height: 11),
-                                  const SizedBox(width: 2),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                                    iconSize: 17,
-                                    tooltip: '上一首',
-                                    onPressed: ctrl.playPrevMusic,
-                                    icon: Icon(Icons.skip_previous_rounded, color: c.secondary),
-                                  ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                                    iconSize: 20,
-                                    tooltip: ctrl.musicPlaying ? '暂停' : '播放',
-                                    onPressed: () => ctrl.musicPlayer.playOrPause(),
-                                    icon: Icon(
-                                      ctrl.musicPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                      color: c.accent,
-                                    ),
-                                  ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                                    iconSize: 17,
-                                    tooltip: '下一首',
-                                    onPressed: ctrl.playNextMusic,
-                                    icon: Icon(Icons.skip_next_rounded, color: c.secondary),
-                                  ),
-                                  const SizedBox(width: 2),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    padding: EdgeInsets.zero,
-                                    constraints: const BoxConstraints(minWidth: 26, minHeight: 26),
-                                    iconSize: 16,
-                                    tooltip: '收起为悬浮唱片小球',
-                                    onPressed: () => _rebuild(() => _miniBarManualCollapsed = true),
-                                    icon: Icon(Icons.unfold_less_rounded, color: c.secondary),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 5),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(999),
-                                child: SizedBox(
-                                  height: 2,
-                                  child: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      Container(color: c.hairline),
-                                      FractionallySizedBox(
-                                        alignment: Alignment.centerLeft,
-                                        widthFactor: frac,
-                                        child: Container(color: c.accent),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+                  colors: c,
+                  ctrl: ctrl,
+                  track: t,
+                  onExpand: () => ctrl.setMusicNowPlayingOpen(true),
+                  onCollapse: () => _rebuild(() => _miniBarManualCollapsed = true),
                 ),
         ),
       ),
@@ -602,6 +485,7 @@ extension _DesktopShellChromeExt on _DesktopShellState {
   IconData _folderIconData(String icon) => switch (icon) {
     'bolt' => Icons.bolt_rounded,
     'film' => Icons.movie_rounded,
+    'live' => Icons.live_tv_rounded,
     'server' => Icons.dns_rounded,
     'sparkles' => Icons.auto_awesome_rounded,
     _ => Icons.folder_rounded,

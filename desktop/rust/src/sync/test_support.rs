@@ -4,7 +4,7 @@ use super::doc::SyncDoc;
 use super::flow::{merge_round, MergedRound};
 use super::fragment::local_view;
 use crate::library::LibraryStore;
-use crate::models::MacCmsSite;
+use crate::models::PluginSubscription;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -53,14 +53,14 @@ pub fn bundle_text_of_type(id: &str, version: &str, kind: &str) -> String {
     .to_string()
 }
 
-pub fn cms(key: &str, name: &str) -> MacCmsSite {
-    MacCmsSite {
-        key: key.into(),
+pub fn sub(key: &str, name: &str) -> PluginSubscription {
+    PluginSubscription {
+        url: format!("https://{key}.example.com/subscription.json"),
         name: name.into(),
-        api: format!("https://{key}.example.com/api.php/provide/vod"),
-        adult: false,
-        enabled: true,
-        origin: None,
+        updated_at_ms: 0,
+        plugin_count: 0,
+        entries: Vec::new(),
+        last_error: None,
     }
 }
 

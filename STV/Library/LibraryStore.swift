@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import UserNotifications
 
 struct WatchProgress: Codable, Hashable, Identifiable {
     var series: HGSeries
@@ -435,10 +436,7 @@ final class LibraryStore: ObservableObject {
     nonisolated static func portableSid(for series: HGSeries) -> String {
         let src = series.source
         if src == .hongguo { return series.seriesId }
-        if let k = src.cmsKey { return "cms:\(k):\(series.seriesId)" }
         if let p = src.pluginID { return "plugin:\(p):\(encodeBase64URL(series.seriesId))" }
-        if let u = src.tvboxUID { return "tvb:\(u):\(series.seriesId)" }
-        if let u = src.tvboxLiveUID { return "tvl:\(u)" }
         if src == .huangguo { return "huangguo:\(series.seriesId.replacingOccurrences(of: "/", with: "~"))" }
         if src == .telegram {
             let slashParts = series.seriesId.split(separator: "/").map(String.init)
@@ -470,7 +468,7 @@ final class LibraryStore: ObservableObject {
             if let i = rest.firstIndex(of: ":") {
                 let k = String(rest[..<i])
                 let id = String(rest[rest.index(after: i)...]).components(separatedBy: "#").first ?? ""
-                return (.cms(k), id)
+                if let legacy = DramaSource(rawValue: "cms.\(k)") { return (legacy, id) }
             }
         } else if sid.hasPrefix("plugin:") {
             let parts = sid.split(separator: ":", maxSplits: 2).map(String.init)
@@ -480,11 +478,14 @@ final class LibraryStore: ObservableObject {
         } else if sid.hasPrefix("tvb:") {
             let rest = String(sid.dropFirst(4))
             if let i = rest.firstIndex(of: ":") {
-                return (.tvbox(String(rest[..<i])), String(rest[rest.index(after: i)...]))
+                let uid = String(rest[..<i])
+                if let legacy = DramaSource(rawValue: "tvb.\(uid)") {
+                    return (legacy, String(rest[rest.index(after: i)...]))
+                }
             }
         } else if sid.hasPrefix("tvl:") {
             let uid = String(sid.dropFirst(4))
-            return (.tvboxLive(uid), uid)
+            if let legacy = DramaSource(rawValue: "tvl.\(uid)") { return (legacy, uid) }
         } else if sid.hasPrefix("huangguo:") {
             return (.huangguo, String(sid.dropFirst(9)).replacingOccurrences(of: "~", with: "/"))
         } else if sid.hasPrefix("hg:") {
@@ -705,4 +706,95 @@ final class LibraryStore: ObservableObject {
 
     private func load<T: Decodable>(_ k: String) -> T? { d.data(forKey: k).flatMap { try? JSONDecoder().decode(T.self, from: $0) } }
     private func save<T: Encodable>(_ v: T, _ k: String) { if let data = try? JSONEncoder().encode(v) { d.set(data, forKey: k) } }
+}
+
+/// Local release-date reminder scheduler for upcoming / reserved series (e.g. Hongguo next season).
+/// Uses `UNUserNotificationCenter` local calendar triggers — works reliably on free sideloaded / self-signed
+/// iOS builds without APNs entitlements or any push server.
+@MainActor
+final class UpcomingNotifier: ObservableObject {
+    struct Entry: Codable, Hashable, Identifiable {
+        let seriesId: String
+        let title: String
+        let releaseTime: Int
+        var id: String { seriesId }
+    }
+
+    static let shared = UpcomingNotifier()
+    private let storageKey = "stv.upcoming.reservations"
+    private let notifPrefix = "stv.upcoming."
+    @Published private(set) var entries: [String: Entry] = [:]
+
+    private init() {
+        if let d = UserDefaults.standard.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode([String: Entry].self, from: d) {
+            entries = decoded
+        }
+    }
+
+    func isReserved(_ seriesId: String) -> Bool {
+        entries[seriesId] != nil
+    }
+
+    /// Saves the reservation locally and schedules a local notification on the scheduled release date.
+    /// Returns a user-facing status hint describing whether the local reminder was armed.
+    @discardableResult
+    func reserve(series: HGSeries, releaseTime: Int) async -> String {
+        let entry = Entry(seriesId: series.id, title: series.title, releaseTime: releaseTime)
+        entries[series.id] = entry
+        persist()
+
+        let center = UNUserNotificationCenter.current()
+        let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+        guard granted else {
+            return "已加入书架预约（未开启通知权限，可在系统设置中开启）"
+        }
+
+        let now = Int(Date().timeIntervalSince1970)
+        guard releaseTime > now else {
+            return "已加入书架预约，上线后可直接在收藏中观看"
+        }
+
+        let fireDate = Self.preferredFireDate(for: releaseTime)
+        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
+        let content = UNMutableNotificationContent()
+        content.title = "预约剧集上线提醒"
+        content.body = "《\(series.title)》预计今日上线，点击查看更新"
+        content.sound = .default
+        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+        let req = UNNotificationRequest(identifier: notifPrefix + series.id, content: content, trigger: trigger)
+        center.removePendingNotificationRequests(withIdentifiers: [notifPrefix + series.id])
+        try? await center.add(req)
+
+        let m = comps.month ?? 0
+        let d = comps.day ?? 0
+        return "已预约并同步书架，将在 \(m) 月 \(d) 日上线当天提醒你"
+    }
+
+    func cancel(_ seriesId: String) {
+        entries.removeValue(forKey: seriesId)
+        persist()
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [notifPrefix + seriesId])
+    }
+
+    private static func preferredFireDate(for releaseTime: Int) -> Date {
+        let raw = Date(timeIntervalSince1970: TimeInterval(releaseTime))
+        let cal = Calendar.current
+        var comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: raw)
+        // If upstream only gave midnight (00:00), nudge to 10:00 AM local time so it doesn't wake the user.
+        if (comps.hour ?? 0) == 0 && (comps.minute ?? 0) == 0 {
+            comps.hour = 10
+            comps.minute = 0
+            if let nudged = cal.date(from: comps), nudged > Date() {
+                return nudged
+            }
+        }
+        return raw
+    }
+
+    private func persist() {
+        if let d = try? JSONEncoder().encode(entries) {
+            UserDefaults.standard.set(d, forKey: storageKey)
+        }
+    }
 }

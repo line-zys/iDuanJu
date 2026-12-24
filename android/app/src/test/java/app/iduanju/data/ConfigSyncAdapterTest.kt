@@ -31,7 +31,7 @@ class ConfigSyncAdapterTest {
     @Test
     fun portableCollectionsUseSharedIdsAndSkipCookies() {
         val doc = ConfigDocExtractor.extract(archive(nativePrefs(), portable()))
-        assertEquals(listOf("a", "b"), doc.collections.getValue("cmsSites").keys.toList())
+        assertEquals(listOf("ch_a", "ch_b"), doc.collections.getValue("tgChannels").keys.toList())
         assertFalse(doc.collections.getValue("pluginBundles").getValue("p1").containsKey("cookies"))
         assertEquals(setOf("f1"), doc.collections.getValue("homeFolders").keys)
         assertFalse(doc.groups.getValue("homePrefs").isComplete)
@@ -39,39 +39,39 @@ class ConfigSyncAdapterTest {
         assertEquals("true", doc.groups.getValue("portable").values["adStripEnabled"])
     }
 
-    /** 用户报告的单设备场景：首次同步后本机关掉去广告、停用一个采集站，云端还是旧值，同步后不能被还原。 */
+    /** 用户报告的单设备场景：首次同步后本机关掉去广告、停用一个频道，云端还是旧值，同步后不能被还原。 */
     @Test
     fun localChangeSurvivesStaleRemote() {
         val remote = archive(nativePrefs(), portable())
         val base = SyncBaseline.hash(ConfigDocExtractor.extract(remote))
         val localPortable = portable().put("adStripEnabled", false)
-        localPortable.getJSONArray("cmsSites").getJSONObject(0).put("enabled", false)
+        localPortable.getJSONArray("tgChannels").getJSONObject(0).put("enabled", false)
         val local = ConfigDocExtractor.extract(archive(nativePrefs(), localPortable))
         val merged = merger.merge(local, base, ConfigDocExtractor.extract(remote), NOW)
         ConfigDocWriter.apply(remote, merged)
         val written = remote.getJSONObject("portable")
         assertFalse(written.getBoolean("adStripEnabled"))
-        assertFalse(written.getJSONArray("cmsSites").getJSONObject(0).getBoolean("enabled"))
+        assertFalse(written.getJSONArray("tgChannels").getJSONObject(0).getBoolean("enabled"))
     }
 
     @Test
     fun writeBackKeepsSingleAuthorityAndTombstones() {
         val remote = archive(nativePrefs(), portable())
-        val local = ConfigDocExtractor.extract(archive(nativePrefs(), portable().put("cmsSites", JSONArray().put(site("a")))))
+        val local = ConfigDocExtractor.extract(archive(nativePrefs(), portable().put("tgChannels", JSONArray().put(channel("ch_a")))))
         val base = SyncBaseline.hash(ConfigDocExtractor.extract(remote))
         val merged = merger.merge(local, base, ConfigDocExtractor.extract(remote), NOW)
         ConfigDocWriter.apply(remote, merged)
 
         val portable = remote.getJSONObject("portable")
-        assertEquals(1, portable.getJSONArray("cmsSites").length())
-        assertEquals(NOW, portable.getJSONObject("configTombstones").getJSONObject("cmsSites").getLong("b"))
+        assertEquals(1, portable.getJSONArray("tgChannels").length())
+        assertEquals(NOW, portable.getJSONObject("configTombstones").getJSONObject("tgChannels").getLong("ch_b"))
         assertEquals("cookies 沿用云端，交给原有的 cookie 合并", 1, portable.getJSONArray("pluginBundles").getJSONObject(0).getJSONArray("cookies").length())
         val pluginFiles = remote.getJSONObject("pluginFiles")
         assertFalse("与 pluginBundles 同 id 的目录不再覆盖", pluginFiles.has("p1"))
         assertTrue(pluginFiles.has("big"))
 
         val idj = decodeNative(remote).getJSONObject("idj")
-        assertFalse("采集站只认 portable", idj.has("stv.cms.sites"))
+        assertFalse("旧采集站键不走原生同步", idj.has("stv.cms.sites"))
         assertFalse(idj.has("gate.adult"))
         assertFalse(idj.has("stv.tg.rules"))
         assertTrue("时间戳键原样保留", idj.has("stv.manga.favorites"))
@@ -81,14 +81,14 @@ class ConfigSyncAdapterTest {
 
     @Test
     fun remoteTombstoneDeletesUntouchedLocalItem() {
-        val remotePortable = portable().put("cmsSites", JSONArray().put(site("a")))
-            .put("configTombstones", JSONObject().put("cmsSites", JSONObject().put("b", NOW - 1)))
+        val remotePortable = portable().put("tgChannels", JSONArray().put(channel("ch_a")))
+            .put("configTombstones", JSONObject().put("tgChannels", JSONObject().put("ch_b", NOW - 1)))
         val remote = archive(nativePrefs(), remotePortable)
         val localDoc = ConfigDocExtractor.extract(archive(nativePrefs(), portable()))
         val merged = merger.merge(localDoc, null, ConfigDocExtractor.extract(remote), NOW)
-        assertNull(merged.item("cmsSites", "b"))
+        assertNull(merged.item("tgChannels", "ch_b"))
         ConfigDocWriter.apply(remote, merged)
-        assertEquals(1, remote.getJSONObject("portable").getJSONArray("cmsSites").length())
+        assertEquals(1, remote.getJSONObject("portable").getJSONArray("tgChannels").length())
     }
 
     @Test
@@ -128,7 +128,7 @@ class ConfigSyncAdapterTest {
 
     private fun nativePrefs(): JSONObject = JSONObject()
         .put("idj", JSONObject()
-            .put("stv.cms.sites", stringEntry(JSONArray().put(site("a")).toString()))
+            .put("stv.cms.sites", stringEntry("[]"))
             .put("stv.plugins.index", stringEntry(JSONArray().put(JSONObject().put("id", "p1")).put(JSONObject().put("id", "big")).toString()))
             .put("stv.tg.rules", stringEntry(JSONArray().put(JSONObject().put("id", "r1").put("pattern", "x")).toString()))
             .put("stv.tg.filterMode", stringEntry("fold"))
@@ -145,7 +145,7 @@ class ConfigSyncAdapterTest {
             .put("rankSource", stringEntry("x")))
 
     private fun portable(): JSONObject = JSONObject()
-        .put("cmsSites", JSONArray().put(site("a")).put(site("b")))
+        .put("tgChannels", JSONArray().put(channel("ch_a")).put(channel("ch_b")))
         .put("pluginBundles", JSONArray().put(JSONObject().put("id", "p1").put("enabled", true).put("bundleText", "{}")
             .put("cookies", JSONArray().put(JSONObject().put("name", "sid")))))
         .put("homePrefs", JSONObject().put("homeOrder", JSONArray().put("x")).put("homeHidden", JSONArray())
@@ -153,7 +153,8 @@ class ConfigSyncAdapterTest {
         .put("adStripEnabled", true)
         .put("adultUnlocked", false)
 
-    private fun site(key: String): JSONObject = JSONObject().put("key", key).put("name", key.uppercase()).put("api", "http://$key").put("enabled", true)
+    private fun channel(username: String): JSONObject =
+        JSONObject().put("username", username).put("title", username.uppercase()).put("enabled", true)
 
     private fun stringEntry(text: String): JSONObject = JSONObject().put("t", "s").put("v", text)
 

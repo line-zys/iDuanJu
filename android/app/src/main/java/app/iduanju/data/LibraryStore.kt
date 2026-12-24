@@ -20,7 +20,7 @@ data class WatchProgress(
     val episodeTitle: String = "", val episodeGroup: String = "",
 ) {
     val fraction: Float get() = if (duration > 0) (seconds / duration).toFloat().coerceIn(0f, 1f) else 0f
-    val isLive: Boolean get() = seriesId.startsWith("tvl:")
+    val isLive: Boolean get() = seriesId.startsWith("tvl:") || (episodeTitle.isNotEmpty() && duration <= 0.0 && seconds <= 0.0)
     val resumeLabel: String get() = when {
         isLive && episodeTitle.isNotEmpty() -> "直播 · $episodeTitle"
         isLive -> "直播"
@@ -285,6 +285,23 @@ class LibraryStore(ctx: Context) {
 
     val continueWatching: List<WatchProgress> get() = history.sortedByDescending { it.updatedAt }
     fun progress(sid: String): WatchProgress? = history.firstOrNull { it.seriesId == sid }
+
+    /** 后台补全（HistoryMetaEnricher）回写：标题/封面采用非占位值，持久化并刷新 UI。 */
+    fun updateHistoryMeta(sid: String, title: String, cover: String) {
+        val i = history.indexOfFirst { it.seriesId == sid }
+        if (i < 0) return
+        val p = history[i]
+        val t = title.trim().takeIf { it.isNotEmpty() && !looksLikeSeriesId(it) } ?: return
+        val c = cover.trim()
+        val next = p.copy(
+            title = if (p.title.isBlank() || looksLikeSeriesId(p.title)) t else p.title,
+            cover = if (p.cover.isBlank()) c else p.cover,
+        )
+        if (next == p) return
+        history[i] = next
+        updatePeek(sid, next.title, next.cover)
+        save()
+    }
 
     fun record(p: WatchProgress) {
         val sid = normalizePortableSid(p.seriesId)
@@ -645,6 +662,7 @@ class LibraryStore(ctx: Context) {
             fun isPlaceholderTitle(title: String, sid: String): Boolean {
                 val t = title.trim()
                 if (t.isEmpty()) return true
+                if (looksLikeSeriesId(t)) return true
                 if (t == sid) return true
                 val rawId = app.iduanju.core.plugin.PluginVideo.parseSid(sid)?.second
                 return rawId != null && t == rawId
@@ -848,4 +866,30 @@ class LibraryStore(ctx: Context) {
             return alive to SearchHistoryMeta(added = trimmedAdded, deleted = trimmedDeleted, clearedAt = clearedAt)
         }
     }
+}
+
+/**
+ * 红果云端历史有时只回 seriesId：展示层统一兜底，绝不把纯数字 ID 当剧名、也不留黑框封面。
+ * 详情接口补全（HongguoWebAccount.enrichHistoryMeta）成功后，这里自然走真实标题。
+ */
+fun WatchProgress.displayTitle(): String {
+    val t = title.trim()
+    if (t.isNotEmpty() && t != seriesId && !looksLikeSeriesId(t)) return t
+    val peek = runCatching { Catalog.peekTitle(seriesId) }.getOrNull().orEmpty().trim()
+    if (peek.isNotEmpty() && peek != seriesId && !looksLikeSeriesId(peek)) return peek
+    return "红果短剧 · ${seriesId.takeLast(4)}"
+}
+
+/** 纯数字、或几乎全是数字的长串，都视为「不是剧名」。 */
+fun looksLikeSeriesId(raw: String): Boolean {
+    val t = raw.trim()
+    if (t.isEmpty()) return false
+    if (t.all { it.isDigit() }) return true
+    return t.length >= 10 && t.count { it.isDigit() } >= t.length - 1
+}
+
+fun WatchProgress.displayCover(): String {
+    val c = cover.trim()
+    if (c.isNotEmpty()) return c
+    return runCatching { Catalog.peekCover(seriesId) }.getOrNull().orEmpty()
 }

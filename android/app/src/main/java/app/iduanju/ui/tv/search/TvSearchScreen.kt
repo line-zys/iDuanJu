@@ -1,6 +1,7 @@
 package app.iduanju.ui.tv.search
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -55,7 +56,7 @@ private const val SIDE_WIDTH_DP = 256
 @Composable
 fun TvSearchScreen(vm: TvSearchState = viewModel()) {
     val app = IdjApp.instance
-    val sources = remember(app.plugins.plugins.toList(), app.cms.adultUnlocked) { TvSourceRepo.enabled() }
+    val sources = remember(app.plugins.plugins.toList(), app.settings.adultUnlocked) { TvSourceRepo.enabled().filter { it.supportsSearch } }
     val navigate = LocalTvNavigate.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val open: (String) -> Unit = { vm.rememberQuery(); navigate(Routes.detail(it)) }
@@ -64,21 +65,27 @@ fun TvSearchScreen(vm: TvSearchState = viewModel()) {
     TvPage(routeKey = TvRoutes.SEARCH, initialFocus = { FIRST_SEARCH_KEY }) {
         SearchEditingKeys(vm)
         TvPageShell {
-            Row(
-                Modifier.fillMaxWidth().onPreviewKeyEvent { handleSearchKeyboardEvent(vm, it) },
-                horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl),
-            ) {
-                SearchSide(vm, sources, vm::submit)
-                SearchMain(vm, sources, open, Modifier.weight(1f)) { scope.launch { vm.search(sources, more = true) } }
+            BoxWithConstraints(Modifier.fillMaxWidth().onPreviewKeyEvent { handleSearchKeyboardEvent(vm, it) }) {
+                if (maxWidth >= 680.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceXxl)) {
+                        SearchSide(vm, sources, vm::submit, Modifier.width(SIDE_WIDTH_DP.dp))
+                        SearchMain(vm, sources, open, Modifier.weight(1f)) { scope.launch { vm.search(sources, more = true) } }
+                    }
+                } else {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(TvDimens.spaceXl)) {
+                        SearchSide(vm, sources, vm::submit, Modifier.fillMaxWidth())
+                        SearchMain(vm, sources, open, Modifier.fillMaxWidth()) { scope.launch { vm.search(sources, more = true) } }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun SearchSide(vm: TvSearchState, sources: List<TvSource>, onSubmit: () -> Unit) {
+private fun SearchSide(vm: TvSearchState, sources: List<TvSource>, onSubmit: () -> Unit, modifier: Modifier = Modifier) {
     CompositionLocalProvider(LocalTvCatchAll provides SEARCH_SIDE) {
-        Column(Modifier.width(SIDE_WIDTH_DP.dp)) {
+        Column(modifier) {
             SearchField(vm, placeholderFor(vm.activeSource(sources), sources.size), onSubmit)
             SearchKeyboard(onEdit = { vm.query = applySearchKey(vm.query, it) })
             Text("选中搜索框后按 OK 输入中文", color = IdjThemeColors.secondary, fontSize = TvDimens.textSmall, modifier = Modifier.padding(top = TvDimens.spaceSm))

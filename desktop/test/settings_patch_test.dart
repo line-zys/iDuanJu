@@ -3,8 +3,8 @@ import 'package:iduanju_desktop/core/models.dart';
 
 void main() {
   test('changedFieldsSince 只包含改动过的字段', () {
-    const before = AppSettings(homeSourceOrder: ['a', 'b'], enableTvbox: true);
-    const after = AppSettings(homeSourceOrder: ['b', 'a'], enableTvbox: true);
+    const before = AppSettings(homeSourceOrder: ['a', 'b']);
+    const after = AppSettings(homeSourceOrder: ['b', 'a']);
 
     final patch = after.changedFieldsSince(before);
 
@@ -43,5 +43,24 @@ void main() {
     expect(rel.version, '1.0.19');
     expect(rel.downloadUrl, contains('gh-proxy.com'));
     expect(rel.sha256, 'aabb');
+  });
+
+  test('弹幕大屏字号与 7 档速度默认值、边界裁剪与增量 patch 正常', () {
+    const defaults = AppSettings();
+    expect(defaults.danmakuFontSize, 20.0);
+    expect(defaults.danmakuSpeed, 1.0);
+    expect(kDanmakuSpeedPresets.length, 7);
+    expect(kDanmakuMaxFontSize, greaterThanOrEqualTo(48.0));
+
+    final updated = defaults.copyWith(danmakuFontSize: 44.0, danmakuSpeed: 1.55);
+    expect(updated.changedFieldsSince(defaults), {'danmakuFontSize': 44.0, 'danmakuSpeed': 1.55});
+
+    final clampedHigh = AppSettings.fromJson({'danmakuFontSize': 99.0, 'danmakuSpeed': 9.0});
+    expect(clampedHigh.danmakuFontSize, kDanmakuMaxFontSize);
+    expect(clampedHigh.danmakuSpeed, kDanmakuMaxSpeed);
+
+    final clampedLow = AppSettings.fromJson({'danmakuFontSize': 4.0, 'danmakuSpeed': 0.1});
+    expect(clampedLow.danmakuFontSize, kDanmakuMinFontSize);
+    expect(clampedLow.danmakuSpeed, kDanmakuMinSpeed);
   });
 }

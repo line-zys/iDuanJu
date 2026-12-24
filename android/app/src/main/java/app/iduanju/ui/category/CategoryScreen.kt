@@ -82,7 +82,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     var gen by vm.gen
     var panelGen by vm.panelGen
 
-    val adult = ia.cms.adultUnlocked
+    val adult = ia.settings.adultUnlocked
     val videoPlugins by remember(adult) {
         derivedStateOf {
             ia.plugins.videoPlugins(adult).sortedByDescending { p ->
@@ -145,7 +145,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         }
     }
     val activeRankCat = visibleRankSubs.firstOrNull { it.id == selectedCatId } ?: visibleRankSubs.firstOrNull()
-    fun shortLabel(cat: app.iduanju.core.cms.CMSCategory): String =
+    fun shortLabel(cat: app.iduanju.core.hongguo.VideoCategory): String =
         if (rankGroups.isNotEmpty() && '·' in cat.name) cat.name.substringAfter('·') else cat.name
 
     fun load(reset: Boolean) {
@@ -295,11 +295,9 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     } }
     val cols = LocalLayoutMetrics.current.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    val pageColor = c.bg
-    val gridBackdrop = rememberGlassBackdrop(pageColor)
 
     DSPage(glow = !scrolled) {
-        LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize().statusBarsPadding().then(if (filterMode) Modifier.glassBackdropSource(gridBackdrop) else Modifier), state = grid,
+        LazyVerticalGrid(GridCells.Fixed(cols), Modifier.fillMaxSize().statusBarsPadding(), state = grid,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = rootBottomInset() + 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             item("tabs", full, "tabs") {
@@ -418,7 +416,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
             .background(remember(c.bg) { Brush.verticalGradient(0f to c.bg, 0.42f to c.bg, 1f to c.bg.copy(alpha = 0f)) }))
         AnimatedVisibility(collapsed, Modifier.statusBarsPadding().padding(horizontal = 12.dp).padding(top = 2.dp),
             enter = slideInVertically(DS.panel()) { -it } + fadeIn(Motion.fade()), exit = slideOutVertically(DS.panel()) { -it } + fadeOut(Motion.fade())) {
-            StickyStrip(picks.map { it.second }, gridBackdrop) { scope.launch { grid.animateScrollToItem(0) } }
+            StickyStrip(picks.map { it.second }) { scope.launch { grid.animateScrollToItem(0) } }
         }
     }
 }
@@ -435,10 +433,48 @@ private fun FilterPanel(p: HGPanel, selected: Map<String, String>, picks: List<P
         }
         p.rows.filter { it.type != "genre" }.forEach { row ->
             val opts = listOf(HGFilterOption("", "全部")) + row.items
+            val cur = opts.firstOrNull { it.id == (selected[row.type] ?: "") } ?: opts[0]
+            val useDropdown = row.type == "year" || row.name.contains("年份") || row.name.contains("年代")
             Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(row.name, color = c.tertiary, fontSize = 13.sp, maxLines = 1, modifier = Modifier.widthIn(min = 36.dp).padding(end = 6.dp))
-                ChipRow(opts, opts.firstOrNull { it.id == (selected[row.type] ?: "") } ?: opts[0], { it.name }, { onSelect(row, it.id) },
-                    neutral = { it.id.isEmpty() }, start = 0.dp)
+                if (useDropdown) {
+                    var open by remember(row.type) { mutableStateOf(false) }
+                    val isAll = cur.id.isEmpty()
+                    Box {
+                        Row(
+                            Modifier.heightIn(min = 32.dp).clip(CircleShape)
+                                .background(if (isAll) c.glass else c.accent)
+                                .pressClick(label = "选择${row.name}") { open = true }
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(if (isAll) "全部${row.name}" else cur.name, color = if (isAll) c.text else c.onAccent, fontSize = 13.sp, fontWeight = if (isAll) FontWeight.Medium else FontWeight.SemiBold)
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(16.dp), tint = if (isAll) c.secondary else c.onAccent)
+                        }
+                        androidx.compose.material3.DropdownMenu(
+                            expanded = open,
+                            onDismissRequest = { open = false },
+                            modifier = Modifier.heightIn(max = 360.dp),
+                        ) {
+                            opts.forEach { opt ->
+                                val label = if (opt.id.isEmpty()) "全部${row.name}" else opt.name
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(label, color = if (opt.id == cur.id) c.accent else c.text, fontWeight = if (opt.id == cur.id) FontWeight.SemiBold else FontWeight.Normal) },
+                                    onClick = { open = false; onSelect(row, opt.id) },
+                                )
+                            }
+                        }
+                    }
+                    if (!isAll) {
+                        Box(Modifier.padding(start = 4.dp).size(28.dp).clip(CircleShape).pressClick(label = "清除${row.name}") { onSelect(row, "") }, contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Close, null, Modifier.size(14.dp), tint = c.tertiary)
+                        }
+                    }
+                } else {
+                    ChipRow(opts, cur, { it.name }, { onSelect(row, it.id) },
+                        neutral = { it.id.isEmpty() }, start = 0.dp)
+                }
             }
         }
         Hairline(Modifier.padding(top = 6.dp))
@@ -464,9 +500,9 @@ private fun FilterPanel(p: HGPanel, selected: Map<String, String>, picks: List<P
 }
 
 @Composable
-private fun StickyStrip(names: List<String>, backdrop: GlassBackdropState, onExpand: () -> Unit) {
+private fun StickyStrip(names: List<String>, onExpand: () -> Unit) {
     val c = IdjThemeColors
-    Row(Modifier.fillMaxWidth().glassSurface(RoundedCornerShape(23.dp), backdrop = backdrop, shadowRadius = 15.dp).pointerInput(Unit) {}.heightIn(min = 46.dp).padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
+    Row(Modifier.fillMaxWidth().ymControlSurface(RoundedCornerShape(23.dp), floating = true).pointerInput(Unit) {}.heightIn(min = 46.dp).padding(start = 14.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(Icons.Rounded.FilterList, null, Modifier.size(17.dp), tint = c.accent)
         Text(if (names.isEmpty()) "全部剧集" else names.joinToString(" · "), Modifier.weight(1f, fill = false), color = c.text, fontSize = 15.sp,
@@ -538,7 +574,7 @@ class CategoryState : androidx.lifecycle.ViewModel() {
     val filterPluginId = mutableStateOf("")
     val selectedGroup = mutableStateOf("")
     val selectedCatId = mutableStateOf("")
-    val rankCats = androidx.compose.runtime.mutableStateListOf<app.iduanju.core.cms.CMSCategory>()
+    val rankCats = androidx.compose.runtime.mutableStateListOf<app.iduanju.core.hongguo.VideoCategory>()
     val panel = mutableStateOf<HGPanel?>(null)
     val panelErr = mutableStateOf<String?>(null)
     val selected = androidx.compose.runtime.mutableStateMapOf<String, String>()

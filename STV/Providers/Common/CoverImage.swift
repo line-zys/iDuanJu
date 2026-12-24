@@ -8,7 +8,7 @@ import SwiftUI
 /// How a remote cover must be decoded before UIImage can show it.
 enum CoverKind {
     case plain
-    /// Huangguo AI CDN (pic.drleao.cn / pic.gwvoos.com): whole body is AES-128-CBC ciphertext (no padding).
+    /// Huangguo AI CDN (pic.drleao.cn / pic.gwvoos.com / pic.hfdqcn.cn): whole body is AES-128-CBC ciphertext (no padding).
     case aiAES
     /// Huangguo legacy/cloudfront CDN: first 100 bytes XOR with repeating "2019ysapp7527".
     case legacyXOR
@@ -23,7 +23,8 @@ enum CoverCrypto {
 
     static func kind(for url: String) -> CoverKind {
         let l = url.lowercased()
-        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || l.contains("gwvoos.") { return .aiAES }
+        if l.contains("pic.drleao.cn") || l.contains("drleao.") || l.contains("qnlycc.") || l.contains("gwvoos.") || l.contains("hfdqcn.")
+            || (l.contains("//pic.") && l.contains("/upload_01/")) { return .aiAES }
         if l.contains("lkkwip.cn") || l.contains("/cf") && l.contains("/image/") { return .legacyXOR }
         // Relative legacy paths are absolutized before fetch; treat bare cf* as XOR.
         if url.hasPrefix("cf") || url.hasPrefix("hc") { return .legacyXOR }
@@ -92,7 +93,7 @@ actor CoverStore {
         return cache
     }()
     private var images: [String: CoverFlight<UIImage>] = [:]
-    private var bodies: [String: CoverFlight<Data>] = [:]
+    private var bodies: [String: CoverFlight<PluginMedia.DisplayPayload>] = [:]
     private var trimmed = false
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
@@ -208,30 +209,49 @@ actor CoverStore {
             return try await Self.offMain { try Self.decode(file: u, px: px, maxWidth: maxWidth) }
         }
         let disk = Self.diskFile(url)
-        if let img = try? await Self.offMain({ try Self.decode(file: disk, px: px, maxWidth: maxWidth) }) { return img }
+        if FileManager.default.fileExists(atPath: disk.path) {
+            if let img = try? await Self.offMain({ try Self.decode(file: disk, px: px, maxWidth: maxWidth) }) { return img }
+            // Evict undecodable/corrupt cached bytes so future loads don't keep failing ImageIO on stale ciphertext.
+            try? FileManager.default.removeItem(at: disk)
+        }
         try Task.checkCancellation()
-        // One raw file on disk per URL, so another size reuses it without downloading again.
-        let data = try await body(url: url, headers: headers, disk: disk)
-        return try await Self.offMain { try Self.decode(data: data, px: px, maxWidth: maxWidth) }
+        // One raw file on disk per URL, persisted only after ImageIO validates the bytes.
+        let payload = try await body(url: url, headers: headers)
+        switch payload {
+        case .data(let data):
+            let img = try await Self.offMain { try Self.decode(data: data, px: px, maxWidth: maxWidth) }
+            Task.detached(priority: .utility) {
+                if !FileManager.default.fileExists(atPath: disk.path) {
+                    try? data.write(to: disk, options: .atomic)
+                }
+            }
+            return img
+        case .image(let unscrambled):
+            let img = try await Self.offMain { Self.downsample(image: unscrambled, px: px, maxWidth: maxWidth) }
+            Task.detached(priority: .utility) {
+                if !FileManager.default.fileExists(atPath: disk.path),
+                   let bytes = unscrambled.jpegData(compressionQuality: 0.90) {
+                    try? bytes.write(to: disk, options: .atomic)
+                }
+            }
+            return img
+        }
     }
 
-    /// Downloaded (and decrypted) bytes; also written to disk.
-    private func body(url: String, headers: [String: String], disk: URL) async throws -> Data {
-        let flight: CoverFlight<Data>
+    /// Downloaded (and decrypted) bytes or directly unscrambled display image; disk caching happens asynchronously.
+    private func body(url: String, headers: [String: String]) async throws -> PluginMedia.DisplayPayload {
+        let flight: CoverFlight<PluginMedia.DisplayPayload>
         if let running = bodies[url] {
             flight = running
         } else {
             let session = session
             flight = CoverFlight(Task.detached(priority: .userInitiated) {
-                let data: Data
                 if url.hasPrefix(PluginMedia.scheme) {
-                    // Plugin images: allow-list + per-plugin cookies + native transforms (PluginMedia).
-                    data = try await PluginMedia.load(url)
+                    // Plugin images: allow-list + per-plugin cookies + bounded native transforms (PluginMedia).
+                    return try await PluginMedia.loadForDisplay(url)
                 } else {
-                    data = try await Self.download(url: url, headers: headers, session: session)
+                    return .data(try await Self.download(url: url, headers: headers, session: session))
                 }
-                try? data.write(to: disk, options: .atomic)
-                return data
             })
             bodies[url] = flight
             trimOnce()
@@ -243,18 +263,19 @@ actor CoverStore {
     }
 
     private static func download(url: String, headers: [String: String], session: URLSession) async throws -> Data {
-        // TVBox covers may carry request headers (`url@Referer=…`) and raw characters.
-        let picture = TVBoxUrl.picture(url)
-        guard !url.isEmpty, var u = URL(string: picture.url) ?? TVBoxUrl.url(picture.url), u.scheme == "http" || u.scheme == "https" else {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              var u = URL(string: trimmed) ?? trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap(URL.init(string:)),
+              u.scheme == "http" || u.scheme == "https" else {
             throw ProviderError.invalid("empty cover")
         }
         // ATS: hongguo CDNs (fqnovelpic / douyinpic …) serve the same object over https.
         if u.scheme == "http", let h = u.host, h.hasSuffix("fqnovelpic.com") || h.hasSuffix("douyinpic.com") || h.hasSuffix("byteimg.com"),
-           let up = URL(string: "https" + picture.url.dropFirst(4)) { u = up }
+           let up = URL(string: "https" + trimmed.dropFirst(4)) { u = up }
         var req = URLRequest(url: u)
         req.setValue(HuangguoClient.userAgent, forHTTPHeaderField: "User-Agent")
         let kind = CoverCrypto.kind(for: url)
-        var hdrs = CoverHeaders.for(url: url).merging(picture.headers) { _, given in given }.merging(headers) { _, given in given }
+        var hdrs = CoverHeaders.for(url: url).merging(headers) { _, given in given }
         if kind == .legacyXOR {
             hdrs["Referer"] = hdrs["Referer"] ?? HuangguoClient.frontendURL + "/"
             hdrs["Origin"] = hdrs["Origin"] ?? HuangguoClient.frontendURL
@@ -267,6 +288,44 @@ actor CoverStore {
     }
 
     // MARK: Decode (decode queue only)
+
+    /// Downsamples an already-decoded `CGImage` directly without re-encoding to JPEG and decoding a second time.
+    private static func downsample(image: UIImage, px: Int?, maxWidth: Int? = nil) -> UIImage {
+        guard let cg = image.cgImage else { return image }
+        let w = cg.width, h = cg.height
+        let full = max(w, h)
+        let effectivePx: Int?
+        if let px {
+            effectivePx = px
+        } else if let maxWidth, w > 0, h > 0 {
+            if w > maxWidth {
+                effectivePx = min(8192, max(maxWidth, Int((Double(full) * Double(maxWidth) / Double(w)).rounded())))
+            } else if full > 8192 {
+                effectivePx = 8192
+            } else {
+                effectivePx = nil
+            }
+        } else {
+            effectivePx = nil
+        }
+        guard let limit = effectivePx, full > limit, w > 0, h > 0 else { return image }
+        let scale = Double(limit) / Double(full)
+        let tw = max(1, Int((Double(w) * scale).rounded()))
+        let th = max(1, Int((Double(h) * scale).rounded()))
+        guard let ctx = CGContext(
+            data: nil,
+            width: tw,
+            height: th,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg, in: CGRect(x: 0, y: 0, width: tw, height: th))
+        guard let scaled = ctx.makeImage() else { return image }
+        return UIImage(cgImage: scaled, scale: 1, orientation: .up)
+    }
 
     private static func decode(file: URL, px: Int?, maxWidth: Int? = nil) throws -> UIImage {
         guard FileManager.default.fileExists(atPath: file.path), let source = CGImageSourceCreateWithURL(file as CFURL, nil) else {

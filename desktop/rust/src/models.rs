@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
-pub const APP_VERSION: &str = "1.0.21";
+pub const APP_VERSION: &str = "1.0.36";
 pub const PLUGIN_COMPAT_VERSION: &str = "1.6.50";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -67,6 +67,17 @@ pub struct PluginPermissions {
     pub login: Option<bool>,
     #[serde(default)]
     pub cookie_share: Option<Vec<CookieShareRule>>,
+    /// Optional proxy policy: `"system"` (default) or `"direct"` (bypass system/manual proxy).
+    #[serde(default)]
+    pub proxy: Option<String>,
+}
+
+impl PluginPermissions {
+    pub fn prefers_direct(&self) -> bool {
+        self.proxy
+            .as_deref()
+            .is_some_and(|p| p.trim().eq_ignore_ascii_case("direct"))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -166,7 +177,25 @@ pub struct InstalledPlugin {
     pub last_error: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginSubscriptionEntry {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default, rename = "type")]
+    pub plugin_type: String,
+    pub url: String,
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub author: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginSubscription {
     pub url: String,
@@ -174,7 +203,9 @@ pub struct PluginSubscription {
     pub updated_at_ms: i64,
     pub plugin_count: usize,
     #[serde(default)]
-    pub cms_count: usize,
+    pub entries: Vec<PluginSubscriptionEntry>,
+    #[serde(default)]
+    pub last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -380,6 +411,10 @@ pub struct DetailBlock {
     pub caption: Option<String>,
 }
 
+fn default_nested_next_page() -> i32 {
+    2
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct MediaDetail {
@@ -403,6 +438,8 @@ pub struct MediaDetail {
     #[serde(default)]
     pub episode_label: String,
     #[serde(default)]
+    pub release_time: i64,
+    #[serde(default)]
     pub total_eps: usize,
     #[serde(default)]
     pub tags: Vec<String>,
@@ -413,6 +450,8 @@ pub struct MediaDetail {
     #[serde(default)]
     pub seasons: Vec<MediaItem>,
     #[serde(default)]
+    pub recommendations: Vec<MediaItem>,
+    #[serde(default)]
     pub lines: Vec<PlayLine>,
     #[serde(default)]
     pub chapters: Vec<ComicChapter>,
@@ -420,6 +459,14 @@ pub struct MediaDetail {
     pub blocks: Vec<DetailBlock>,
     #[serde(default)]
     pub nested_items: Vec<MediaItem>,
+    #[serde(default)]
+    pub nested_has_more: bool,
+    #[serde(default)]
+    pub nested_total: usize,
+    #[serde(default = "default_nested_next_page")]
+    pub nested_next_page: i32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nested_next_cursor: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unauthorized_media_domains: Vec<String>,
 }
@@ -862,7 +909,9 @@ pub struct MusicChart {
 #[serde(rename_all = "camelCase")]
 pub struct MusicPlaylist {
     pub id: String,
+    #[serde(default)]
     pub plugin_id: String,
+    #[serde(default)]
     pub plugin_name: String,
     pub name: String,
     #[serde(default)]
@@ -875,6 +924,8 @@ pub struct MusicPlaylist {
     pub play_count_text: String,
     #[serde(default)]
     pub is_subscribed: bool,
+    #[serde(default)]
+    pub created_at_ms: i64,
     #[serde(default)]
     pub tracks: Vec<MusicTrack>,
 }
@@ -914,45 +965,6 @@ pub struct LyricsResult {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct MacCmsSite {
-    pub key: String,
-    pub name: String,
-    pub api: String,
-    #[serde(default)]
-    pub adult: bool,
-    pub enabled: bool,
-    #[serde(default)]
-    pub origin: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct TvChannel {
-    pub id: String,
-    pub group: String,
-    pub name: String,
-    pub url: String,
-    #[serde(default)]
-    pub logo: Option<String>,
-    #[serde(default)]
-    pub epg_id: Option<String>,
-    #[serde(default)]
-    pub latency_ms: Option<u64>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct LivePlaylistSource {
-    pub id: String,
-    pub name: String,
-    #[serde(default)]
-    pub url: Option<String>,
-    pub channels: Vec<TvChannel>,
-    pub updated_at_ms: i64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
 pub struct WatchProgress {
     pub sid: String,
     pub plugin_id: String,
@@ -988,6 +1000,8 @@ pub struct WebDavConfig {
     #[serde(default = "default_remote_path")]
     pub remote_path: String,
     #[serde(default)]
+    pub auto_sync: bool,
+    #[serde(default)]
     pub last_sync_ms: Option<i64>,
 }
 
@@ -1019,16 +1033,13 @@ fn default_folder_icon() -> String {
 pub struct AppSettings {
     #[serde(default = "default_true")]
     pub dark_mode: bool,
+    /// `"system"` | `"light"` | `"dark"` (empty string falls back to `dark_mode` for backward compatibility).
     #[serde(default)]
-    pub enable_tvbox: bool,
-    #[serde(default)]
-    pub enable_maccms: bool,
+    pub theme_mode: String,
+    #[serde(default = "default_true")]
+    pub enable_telegram: bool,
     #[serde(default)]
     pub show_adult: bool,
-    #[serde(default = "default_cas")]
-    pub cas_sharpen: String, // "off" | "standard" | "strong"
-    #[serde(default = "default_true")]
-    pub hdr_tone_mapping: bool,
     #[serde(default = "default_true")]
     pub hardware_decode: bool,
     #[serde(default = "default_true")]
@@ -1039,18 +1050,36 @@ pub struct AppSettings {
     pub danmaku_top_ratio: f64,
     #[serde(default = "default_dm_font_size")]
     pub danmaku_font_size: f64,
+    #[serde(default = "default_dm_speed")]
+    pub danmaku_speed: f64,
+    #[serde(default = "default_true")]
+    pub danmaku_avoid_subtitles: bool,
+    #[serde(default = "default_true")]
+    pub hls_ad_filter: bool,
     #[serde(default = "default_playback_speed")]
     pub default_playback_speed: f64,
     #[serde(default = "default_video_volume")]
     pub video_volume: f64,
+    #[serde(default = "default_music_volume")]
+    pub music_volume: f64,
     #[serde(default = "default_true")]
     pub auto_next_episode: bool,
+    #[serde(default = "default_true")]
+    pub auto_continue_next_drama: bool,
     #[serde(default = "default_prebuffer_episodes")]
     pub prebuffer_episodes: u32,
     #[serde(default = "default_font_preset")]
     pub font_preset: String, // "bundled" | "system"
+    #[serde(default = "default_novel_font_size")]
+    pub novel_font_size: f64,
+    #[serde(default = "default_novel_line_height")]
+    pub novel_line_height: f64,
+    #[serde(default = "default_novel_theme")]
+    pub novel_theme: String, // "default" | "paper" | "green" | "dark"
     #[serde(default = "default_music_eq")]
     pub music_eq_preset: String, // "flat" | "bass" | "pop" | "rock" | "jazz" | "surround" | "vocal"
+    #[serde(default = "default_music_quality")]
+    pub music_preferred_quality: String, // "standard" | "high" | "lossless" | "hires"
     #[serde(default = "default_music_play_mode")]
     pub music_play_mode: String, // "loop" | "single" | "shuffle"
     #[serde(default)]
@@ -1066,11 +1095,19 @@ pub struct AppSettings {
     #[serde(default)]
     pub home_aliases: HashMap<String, String>,
     #[serde(default)]
+    pub bottom_tab_order: Vec<String>,
+    #[serde(default)]
+    pub bottom_tab_labels: BTreeMap<String, String>,
+    #[serde(default)]
     pub pinned_search_sources: Vec<String>,
     #[serde(default = "default_audio_resume")]
     pub music_resume_policy: String, // "smart" | "always" | "manual"
     #[serde(default = "default_true")]
     pub auto_check_update: bool,
+    #[serde(default = "default_true")]
+    pub auto_refresh_subscriptions: bool,
+    #[serde(default)]
+    pub last_auto_refresh_subs_ms: i64,
     #[serde(default)]
     pub update_mirror_prefix: String,
     #[serde(default)]
@@ -1104,9 +1141,6 @@ pub struct AppSettings {
 fn default_true() -> bool {
     true
 }
-fn default_cas() -> String {
-    "standard".to_string()
-}
 fn default_dm_opacity() -> f64 {
     0.86
 }
@@ -1116,10 +1150,16 @@ fn default_dm_area() -> f64 {
 fn default_dm_font_size() -> f64 {
     20.0
 }
+fn default_dm_speed() -> f64 {
+    1.0
+}
 fn default_playback_speed() -> f64 {
     1.0
 }
 fn default_video_volume() -> f64 {
+    1.0
+}
+fn default_music_volume() -> f64 {
     1.0
 }
 fn default_prebuffer_episodes() -> u32 {
@@ -1128,8 +1168,20 @@ fn default_prebuffer_episodes() -> u32 {
 fn default_font_preset() -> String {
     "bundled".to_string()
 }
+fn default_novel_font_size() -> f64 {
+    16.0
+}
+fn default_novel_line_height() -> f64 {
+    1.85
+}
+fn default_novel_theme() -> String {
+    "default".to_string()
+}
 fn default_music_eq() -> String {
     "flat".to_string()
+}
+fn default_music_quality() -> String {
+    "high".to_string()
 }
 fn default_music_play_mode() -> String {
     "loop".to_string()
@@ -1145,22 +1197,29 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             dark_mode: true,
-            enable_tvbox: false,
-            enable_maccms: false,
+            theme_mode: "dark".to_string(),
+            enable_telegram: true,
             show_adult: false,
-            cas_sharpen: default_cas(),
-            hdr_tone_mapping: true,
             hardware_decode: true,
             danmaku_enabled: true,
             danmaku_opacity: default_dm_opacity(),
             danmaku_top_ratio: default_dm_area(),
             danmaku_font_size: default_dm_font_size(),
+            danmaku_speed: default_dm_speed(),
+            danmaku_avoid_subtitles: true,
+            hls_ad_filter: true,
             default_playback_speed: default_playback_speed(),
             video_volume: default_video_volume(),
+            music_volume: default_music_volume(),
             auto_next_episode: true,
+            auto_continue_next_drama: true,
             prebuffer_episodes: default_prebuffer_episodes(),
             font_preset: default_font_preset(),
+            novel_font_size: default_novel_font_size(),
+            novel_line_height: default_novel_line_height(),
+            novel_theme: default_novel_theme(),
             music_eq_preset: default_music_eq(),
+            music_preferred_quality: default_music_quality(),
             music_play_mode: default_music_play_mode(),
             close_to_tray: false,
             onboarding_completed: false,
@@ -1168,9 +1227,13 @@ impl Default for AppSettings {
             hidden_home_sources: Vec::new(),
             home_folders: Vec::new(),
             home_aliases: HashMap::new(),
+            bottom_tab_order: Vec::new(),
+            bottom_tab_labels: BTreeMap::new(),
             pinned_search_sources: Vec::new(),
             music_resume_policy: default_audio_resume(),
             auto_check_update: true,
+            auto_refresh_subscriptions: true,
+            last_auto_refresh_subs_ms: 0,
             update_mirror_prefix: String::new(),
             ignored_update_tag: String::new(),
             last_update_check_ms: 0,

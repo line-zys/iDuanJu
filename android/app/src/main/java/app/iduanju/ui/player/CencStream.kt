@@ -101,6 +101,9 @@ internal class CencFile(
     val isFailed: Boolean get() = lock.withLock { fatal != null && !complete }
     val isClosed: Boolean get() = lock.withLock { closed }
 
+    /** 已解析出的文件总长；-1 表示 moov / Content-Range 还没到。给离线下载算进度用，不阻塞。 */
+    val totalBytes: Long get() = lock.withLock { total }
+
     /** Download the first [bytes] even while nobody reads (next-episode warm-up; Long.MAX_VALUE = all of it). */
     fun prefetch(bytes: Long) = lock.withLock {
         prefetchLimit = maxOf(prefetchLimit, bytes)

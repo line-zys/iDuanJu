@@ -244,6 +244,64 @@ import MediaPlayer
         return co
     }
 
+    func testLockedAVPlayerDowngrades4KTo1080PInsteadOfSwitchingCore() async throws {
+        let oldPref = PlayerEngineSettings.preferred
+        PlayerEngineSettings.resetDecoderMemory()
+        defer {
+            PlayerEngineSettings.preferred = oldPref
+            PlayerEngineSettings.resetDecoderMemory()
+        }
+        PlayerEngineSettings.preferred = .avplayer
+
+        let e = TestPlayerEngine()
+        let co = coordinator(e); defer { co.teardown() }
+        let s4k = HGStream(streamId: "4k", quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, codec: "hevc", kind: .hls)
+        let s1080 = HGStream(streamId: "1080p", quality: "1080P", url: "https://cdn.example/1080p.m3u8", key: "", width: 1920, height: 1080, codec: "h264", kind: .hls)
+        let s720 = HGStream(streamId: "720p", quality: "720P", url: "https://cdn.example/720p.m3u8", key: "", width: 1280, height: 720, codec: "h264", kind: .hls)
+        co.streams[0] = [s4k, s1080, s720]
+        co.chosen[0] = s4k
+        co.select(0); try await ready(co, 0)
+
+        let src = PlaybackCoordinator.Source.remote(URL(string: s4k.url)!, [:])
+        XCTAssertFalse(co.canTryOtherEngine(0, src, .hls), "locked AVPlayer must never switch to MPVKit")
+        co.playbackFailed(0, src: src, container: .hls, engine: .avplayer, error: AVError(.decoderNotFound), stalled: false)
+        try await ready(co, 0)
+
+        XCTAssertEqual(co.chosen[0]?.id, "1080p", "4K decoder failure under locked AVPlayer must downgrade to 1080P")
+        XCTAssertEqual(co.notice, "4K 当前播放器不支持，已自动切换至 1080P")
+        XCTAssertEqual(co.engineKind, .avplayer)
+    }
+
+    func testAutoModeRemembers4KAVPlayerDecoderFailurePerHostAndQuality() async throws {
+        let oldPref = PlayerEngineSettings.preferred
+        PlayerEngineSettings.resetDecoderMemory()
+        defer {
+            PlayerEngineSettings.preferred = oldPref
+            PlayerEngineSettings.resetDecoderMemory()
+        }
+        PlayerEngineSettings.preferred = .auto
+
+        let e = TestPlayerEngine()
+        let co = coordinator(e); defer { co.teardown() }
+        let s4k = HGStream(streamId: "4k", quality: "4K", url: "https://4k-cdn.example/ep1.m3u8", key: "", width: 3840, height: 2160, kind: .hls)
+        let s1080 = HGStream(streamId: "1080p", quality: "1080P", url: "https://4k-cdn.example/ep1-1080.m3u8", key: "", width: 1920, height: 1080, kind: .hls)
+        co.streams[0] = [s4k, s1080]
+        co.chosen[0] = s4k
+        co.select(0); try await ready(co, 0)
+
+        let src = PlaybackCoordinator.Source.remote(URL(string: s4k.url)!, [:])
+        co.playbackFailed(0, src: src, container: .hls, engine: .avplayer, error: AVError(.decoderNotFound), stalled: false)
+
+        XCTAssertTrue(
+            PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: co.series.source.rawValue, host: "4k-cdn.example", stream: s4k),
+            "Auto mode must remember 4K decoder failure so next episode starts directly on MPVKit"
+        )
+        XCTAssertFalse(
+            PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: co.series.source.rawValue, host: "4k-cdn.example", stream: s1080),
+            "1080P on the same host must remain eligible for AVPlayer"
+        )
+    }
+
     func testDeadLineFallsThroughToTheNextOneAndKeepsTheEpisode() async throws {
         let e = TestPlayerEngine(); e.failLoads = 1
         let co = multiLine(e); defer { co.teardown() }
@@ -877,6 +935,33 @@ import MediaPlayer
         XCTAssertFalse(RootTabNavVisibility.shouldHealStalePath(navStackCount: 1, pathIsEmpty: true, hasActiveTransition: false))
     }
 
+    func testOrientationPolicyAndFoldableLargeCanvas() {
+        // Standard iPhone & folded iPhone Duo outer screen (466×678): compact, respects phoneMask.
+        let stdPhone = CGRect(x: 0, y: 0, width: 393, height: 852)
+        let duoFolded = CGRect(x: 0, y: 0, width: 466, height: 678)
+        XCTAssertFalse(OrientationPolicy.isLargeCanvas(idiom: .phone, bounds: stdPhone))
+        XCTAssertFalse(OrientationPolicy.isLargeCanvas(idiom: .phone, bounds: duoFolded))
+        XCTAssertEqual(OrientationPolicy.supportedMask(idiom: .phone, bounds: duoFolded, phoneMask: .portrait), .portrait)
+        XCTAssertEqual(OrientationPolicy.supportedMask(idiom: .phone, bounds: duoFolded, phoneMask: .allButUpsideDown), .allButUpsideDown)
+
+        // Unfolded iPhone Duo inner screen (951×669 landscape / 669×951 portrait): phone idiom, tablet-class canvas -> never portrait-locked!
+        let duoUnfoldedLand = CGRect(x: 0, y: 0, width: 951, height: 669)
+        let duoUnfoldedPort = CGRect(x: 0, y: 0, width: 669, height: 951)
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: .phone, bounds: duoUnfoldedLand))
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: .phone, bounds: duoUnfoldedPort))
+        XCTAssertEqual(OrientationPolicy.supportedMask(idiom: .phone, bounds: duoUnfoldedLand, phoneMask: .portrait), .allButUpsideDown)
+        XCTAssertEqual(OrientationPolicy.supportedMask(idiom: .phone, bounds: duoUnfoldedPort, phoneMask: .portrait), .allButUpsideDown)
+
+        // iPad always allows all orientations.
+        XCTAssertTrue(OrientationPolicy.isLargeCanvas(idiom: .pad, bounds: stdPhone))
+        XCTAssertEqual(OrientationPolicy.supportedMask(idiom: .pad, bounds: stdPhone, phoneMask: .portrait), .all)
+
+        // LayoutMetrics.isTabletCanvas mirrors the same 600 pt short-side threshold.
+        XCTAssertFalse(LayoutMetrics(width: 466, height: 678).isTabletCanvas)
+        XCTAssertTrue(LayoutMetrics(width: 951, height: 669).isTabletCanvas)
+        XCTAssertTrue(LayoutMetrics(width: 669, height: 951).isTabletCanvas)
+    }
+
     func testPlayerStatusBarStaysWhiteInLightModeWithoutFlippingUnderlyingTheme() async throws {
         let origAppearance = AppThemeStore.shared.appearance
         AppThemeStore.shared.appearance = .light
@@ -983,6 +1068,161 @@ import MediaPlayer
         XCTAssertFalse(StatusBarGate.shared.hidden)
         XCTAssertFalse(StatusBarGate.shared.homeIndicatorAutoHidden)
     }
+
+    func testLivePluginCoordinatorLocksRateSkipsQueueAndResume() async throws {
+        let oldRate = UserDefaults.standard.object(forKey: "stv.player.rate")
+        defer { UserDefaults.standard.set(oldRate, forKey: "stv.player.rate") }
+        UserDefaults.standard.set(2.0, forKey: "stv.player.rate")
+
+        let pid = "com.test.live.transport"
+        let manifestObj: [String: Any] = [
+            "schema": 1, "id": pid, "name": "直播测试源", "version": "1.0.0",
+            "author": ["name": "t"], "type": "live", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["live.example.com"]],
+            "capabilities": ["home", "play"],
+        ]
+        let src = "export default { async home(){ return { items: [] }; }, async play(){ return { streams: [] }; } };"
+        let bundle = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": src]])
+        try PluginStore.shared.commit(try PluginInstaller.prepare(bundle: bundle, origin: "test"))
+        defer { PluginStore.shared.uninstall(pid) }
+
+        let series = HGSeries(source: .plugin(pid), seriesId: "live-ch-\(UUID().uuidString)", title: "央视直播", cover: "")
+        // Pre-seed a stale watch-progress record to verify live playback refuses to restore or overwrite resumeTime.
+        LibraryStore.shared.record(series, index: 0, ep: 1, seconds: 42, duration: 120)
+        defer { LibraryStore.shared.removeProgress(series) }
+
+        let e = TestPlayerEngine()
+        e.duration = 0
+        let co = PlaybackCoordinator(series: series, engine: e, resolve: { _ in .file(URL(fileURLWithPath: "/live.ts")) })
+        defer { co.teardown() }
+        // Even before detail.isLive is set (or if left false), source.isLivePlugin enforces live mode.
+        co.detail = HGSeriesDetail(
+            source: series.source, seriesId: series.seriesId, title: series.title,
+            author: nil, actors: [], onlineTime: 0, totalEps: 3,
+            episodes: [
+                HGEpisode(ep: 1, vid: "c1", duration: 0, title: "CCTV-1"),
+                HGEpisode(ep: 2, vid: "c2", duration: 0, title: "CCTV-2"),
+                HGEpisode(ep: 3, vid: "c3", duration: 0, title: "CCTV-3"),
+            ],
+            isLive: false
+        )
+        co.autoNext = true
+        co.start()
+
+        XCTAssertTrue(co.channelList)
+        XCTAssertTrue(co.isLive)
+        XCTAssertEqual(co.effectiveRate, 1.0, accuracy: 0.001)
+        XCTAssertEqual(co.playbackRate, 2.0, accuracy: 0.001, "saved VOD speed must remain intact")
+
+        co.select(0)
+        try await ready(co, 0)
+        XCTAssertEqual(e.lastPlayedRate ?? -1, 1.0, accuracy: 0.001, "live plugin must start at 1.0x")
+        XCTAssertNil(e.lastStart, "live plugin must never restore mid-episode resumeTime")
+
+        // Give scheduleShortDramaPrefetch time to run (if it were mistakenly active) and explicitly attempt queue.
+        try await Task.sleep(for: .milliseconds(450))
+        co.tryEnqueuePreparedNext(after: 0)
+        XCTAssertNil(co.queuedNextIndex, "live plugin must never enqueue i+1 into auto-next queue")
+        XCTAssertTrue(e.enqueuedIndices.isEmpty, "engine enqueueNext must never be called for live streams")
+
+        // Now Playing advertises live stream without a VOD scrubber.
+        XCTAssertEqual(MPNowPlayingInfoCenter.default().nowPlayingInfo?[MPNowPlayingInfoPropertyIsLiveStream] as? Bool, true)
+
+        // Live save() is a no-op (pre-seeded progress seconds must remain untouched at 42, not updated to 99).
+        e.currentTime = 99
+        co.save(force: true)
+        XCTAssertEqual(LibraryStore.shared.progress(for: series)?.seconds ?? -1, 42, accuracy: 0.1)
+
+        // Speed changes & seeks are ignored while live.
+        co.applyRate(1.75)
+        XCTAssertEqual(e.rateCalls.last ?? -1, 1.0, accuracy: 0.001)
+        co.seek(by: 10)
+        XCTAssertTrue(e.seekTargets.isEmpty)
+
+        // Stream drop (onEnded) reconnects channel 0 instead of advancing to channel 1.
+        let loadsBeforeDrop = e.loads
+        e.onEnded?()
+        for _ in 0..<200 where e.loads == loadsBeforeDrop { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(e.loads, loadsBeforeDrop + 1)
+        XCTAssertEqual(co.current, 0)
+
+        // Manual channel switching still works cleanly.
+        co.select(1)
+        try await ready(co, 1)
+        XCTAssertEqual(co.current, 1)
+        XCTAssertEqual(co.episodes[1].title, "CCTV-2")
+    }
+
+    func testEpisodeSwitchOverlayNeverFlashesAutoAdvanceToastOrChrome() {
+        XCTAssertFalse(
+            EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                isIOS18OrNewer: true,
+                isLive: false,
+                isChannelList: false,
+                isAutoAdvance: true,
+                hideEpisodeToast: false
+            ),
+            "iOS 18+ auto-advance must not flash center episode toast"
+        )
+        XCTAssertFalse(
+            EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                isIOS18OrNewer: false,
+                isLive: false,
+                isChannelList: false,
+                isAutoAdvance: true,
+                hideEpisodeToast: false
+            ),
+            "iOS < 18 auto-advance must not flash center episode toast"
+        )
+        XCTAssertTrue(
+            EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                isIOS18OrNewer: false,
+                isLive: false,
+                isChannelList: false,
+                isAutoAdvance: false,
+                hideEpisodeToast: false
+            )
+        )
+        XCTAssertFalse(
+            EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                isIOS18OrNewer: true,
+                isLive: true,
+                isChannelList: true,
+                isAutoAdvance: false,
+                hideEpisodeToast: true
+            )
+        )
+        XCTAssertFalse(EpisodeSwitchOverlayPolicy.revealChromeOnEpisodeToast)
+    }
+
+    func testLayoutMetricsIgnoresKeyboardHeightCollapse() {
+        // Standard iPhone portrait viewport (393 x 759) collapses to 393 x 457 when the software keyboard appears.
+        let fullPhone = CGSize(width: 393, height: 759)
+        let withKeyboard = CGSize(width: 393, height: 457)
+        let resolved = LayoutMetrics.resolveViewportSize(stable: fullPhone, fallback: withKeyboard)
+        XCTAssertEqual(resolved.width, 393, accuracy: 0.5)
+        XCTAssertEqual(resolved.height, 759, accuracy: 0.5)
+        let metrics = LayoutMetrics(width: resolved.width, height: resolved.height)
+        XCTAssertGreaterThanOrEqual(metrics.height, 740, "keyboard collapse must not trigger < 740 short-viewport sizing")
+        XCTAssertFalse(metrics.isLandscape)
+
+        // Genuine rotation changes width, so fallback takes effect immediately without 1-frame lag.
+        let rotated = CGSize(width: 759, height: 393)
+        let afterRotate = LayoutMetrics.resolveViewportSize(stable: fullPhone, fallback: rotated)
+        XCTAssertEqual(afterRotate.width, 759, accuracy: 0.5)
+        XCTAssertEqual(afterRotate.height, 393, accuracy: 0.5)
+
+        // Unseeded stable size (first layout pass) falls back cleanly to live geometry.
+        let initial = LayoutMetrics.resolveViewportSize(stable: .zero, fallback: fullPhone)
+        XCTAssertEqual(initial, fullPhone)
+
+        // Genuinely short display (e.g. iPhone SE / folded Duo outer display) still reports < 740.
+        let foldedDuo = CGSize(width: 466, height: 678)
+        let foldedResolved = LayoutMetrics.resolveViewportSize(stable: foldedDuo, fallback: CGSize(width: 466, height: 380))
+        XCTAssertEqual(foldedResolved.height, 678, accuracy: 0.5)
+        XCTAssertLessThan(foldedResolved.height, 740)
+    }
 }
 
 @MainActor private final class TestPlayerEngine: PlayerEngine {
@@ -1041,7 +1281,12 @@ import MediaPlayer
     var seekTargets: [Double] = []
     var lastPlayedRate: Double?
     var rateCalls: [Double] = []
+    var enqueuedIndices: [Int] = []
     func supports(_ src: PlaybackCoordinator.Source) -> Bool { true }
+    @discardableResult func enqueueNext(_ src: PlaybackCoordinator.Source, stream: HGStream?, index: Int, title: String) -> Bool {
+        enqueuedIndices.append(index)
+        return true
+    }
     func load(_ src: PlaybackCoordinator.Source, stream: HGStream?, start: Double?, title: String) async throws {
         try await Task.sleep(for:loadDelay); isPaused = true
         loads += 1

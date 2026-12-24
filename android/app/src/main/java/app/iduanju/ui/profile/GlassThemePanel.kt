@@ -1,0 +1,225 @@
+package app.iduanju.ui.profile
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.iduanju.ui.components.GlassBlurMode
+import app.iduanju.ui.components.GlassSlider
+import app.iduanju.ui.components.GlassStyle
+import app.iduanju.ui.components.GlassStylePref
+import app.iduanju.ui.components.GlassSwitch
+import app.iduanju.ui.components.DS
+import app.iduanju.ui.components.OptionChip
+import app.iduanju.ui.components.pressClick
+import app.iduanju.ui.theme.DarkBg
+import app.iduanju.ui.theme.DarkBgPref
+import app.iduanju.ui.theme.IdjThemeColors
+import kotlin.math.roundToInt
+
+/**
+ * Liquid Glass 主题设置面板 (我的 → 外观)。展示与调节 GlassStylePref 的全部参数：
+ * 玻璃模式 / 风格预设 / 五个滑块 / 扩展至所有界面 / OLED 纯黑背景。全部实时生效并持久化。
+ * UI 参考短剧之家的设置面板：深色半透明、大圆角、1px 高光描边、细分割线。
+ */
+@Composable
+internal fun GlassThemePanel() {
+    val c = IdjThemeColors
+    val p = GlassStylePref
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(c.sheet.copy(alpha = 0.92f))
+            .border(1.dp, if (c.dark) Color.White.copy(0.10f) else Color.Black.copy(0.07f), shape)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        // ── 顶部标题栏：水滴图标 + 标题 + 重置 ──
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center,
+            ) { WaterDropGlyph(c.accent, Modifier.size(19.dp)) }
+            Spacer(Modifier.width(10.dp))
+            Text("Liquid Glass", color = c.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            ResetCapsule { p.reset() }
+        }
+        PanelHairline()
+
+        // ── 玻璃模式 ──
+        PanelSection(title = "玻璃模式", note = "控制 Liquid Glass、磨砂模糊或完全关闭模糊效果 (Android 13+ 支持实时折射；低版本自动降级)") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassBlurMode.entries.forEach { m ->
+                    OptionChip(m.label, p.blurMode == m, minHeight = 34.dp) { p.updateBlurMode(m) }
+                }
+            }
+        }
+        PanelHairline()
+
+        // ── 风格预设 ──
+        PanelSection(title = "风格预设", note = "一键应用整组参数；滑块会同步到预设值") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                p.presets.forEach { preset ->
+                    OptionChip(preset.label, false, minHeight = 34.dp) { p.applyPreset(preset) }
+                }
+            }
+        }
+        PanelHairline()
+
+        val blurLive = p.blurMode != GlassBlurMode.OFF && p.style == GlassStyle.LIQUID
+
+        // ── 玻璃着色不透明度 (strength) ──
+        PanelSlider(
+            title = "玻璃着色不透明度",
+            note = "数值越低，栏位越通透，折射效果越明显",
+            value = p.strength, valueText = "${(p.strength * 100).roundToInt()}%",
+        ) { p.updateStrength(it) }
+        PanelHairline()
+
+        // ── 卡片/气泡不透明度 ──
+        PanelSlider(
+            title = "卡片/气泡不透明度",
+            note = "使弹窗、菜单与卡片半透明，让背景画面透出来",
+            value = p.bubbleAlpha, valueText = "${(p.bubbleAlpha * 100).roundToInt()}%",
+            range = 0.4f..1f,
+        ) { p.updateBubbleAlpha(it) }
+        PanelHairline()
+
+        if (blurLive) {
+            // ── 折射强度 ──
+            PanelSlider(
+                title = "折射强度",
+                note = "玻璃透镜内背景画面弯曲的强度",
+                value = p.refraction, valueText = "${(p.refraction * 100).roundToInt()}%",
+                range = 0f..2f,
+            ) { p.updateRefraction(it) }
+            PanelHairline()
+
+            // ── 边缘透镜厚度 ──
+            PanelSlider(
+                title = "边缘透镜厚度",
+                note = "胶囊边缘弯曲光学边框的宽度",
+                value = p.edgeLens, valueText = "${(p.edgeLens * 100).roundToInt()}%",
+                range = 0f..2f,
+            ) { p.updateEdgeLens(it) }
+            PanelHairline()
+
+            // ── 折射率 ──
+            PanelSlider(
+                title = "折射率",
+                note = "光学折射比例 (1.50x = 玻璃, 2.00x = 水晶)",
+                value = p.ior, valueText = "${"%.2f".format(p.ior)}x",
+                range = 1.5f..2f,
+            ) { p.updateIor(it) }
+            PanelHairline()
+
+            // ── 色散棱镜边 ──
+            PanelSlider(
+                title = "色散棱镜边",
+                note = "分离边缘 RGB 通道，呈现棱镜彩虹折射光晕",
+                value = p.dispersion, valueText = "${(p.dispersion * 100).roundToInt()}%",
+            ) { p.updateDispersion(it) }
+            PanelHairline()
+        }
+
+        // ── 扩展至所有界面 ──
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("扩展至所有界面", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("为更多菜单、悬浮面板与底部栏启用该主题效果", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            GlassSwitch(p.spreadToAll, { p.updateSpread(it) })
+        }
+        PanelHairline()
+
+        // ── 深色背景：默认灰黑 / OLED 纯黑 ──
+        PanelSection(title = "深色背景", note = "OLED 纯黑省电且对比最强；默认灰黑保留暖棕氛围") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DarkBg.entries.forEach { m ->
+                    OptionChip(m.label, DarkBgPref.mode == m, minHeight = 34.dp) { DarkBgPref.update(m) }
+                }
+            }
+        }
+    }
+}
+
+/** One slider block: bold title + grey note + blue value capsule + GlassSlider. */
+@Composable
+private fun PanelSlider(title: String, note: String, value: Float, valueText: String, range: ClosedFloatingPointRange<Float> = 0f..1f, onChange: (Float) -> Unit) {
+    val c = IdjThemeColors
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                valueText,
+                color = Color(0xFF5A8DEE), fontSize = 12.5.sp, fontWeight = FontWeight.Bold,
+                modifier = Modifier.clip(CircleShape).background(Color(0x245A8DEE)).padding(horizontal = 10.dp, vertical = 4.dp),
+            )
+        }
+        GlassSlider(value, onChange, Modifier.padding(top = 2.dp), valueRange = range, label = title, valueText = { valueText })
+    }
+}
+
+/** A titled block: heading + note + content column. */
+@Composable
+private fun PanelSection(title: String, note: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val c = IdjThemeColors
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
+            Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            if (note != null) Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 1.dp))
+        }
+        content()
+    }
+}
+
+@Composable
+private fun PanelHairline() = Box(Modifier.fillMaxWidth().height(1.dp).background(IdjThemeColors.hairline))
+
+/** 重置 capsule button. */
+@Composable
+private fun ResetCapsule(onClick: () -> Unit) {
+    val c = IdjThemeColors
+    Box(
+        Modifier.clip(CircleShape).background(c.glass)
+            .pressClick(0.95f, label = "重置玻璃参数", onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) { Text("重置", color = c.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+}
+
+/** Simple water-drop glyph (the panel's title icon). */
+@Composable
+private fun WaterDropGlyph(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier.semantics { contentDescription = "Liquid Glass" }) {
+        val w = size.width; val h = size.height
+        val path = androidx.compose.ui.graphics.Path().apply {
+            // Teardrop: pointed top, round bottom via two mirrored cubic arcs.
+            moveTo(w * 0.5f, h * 0.08f)
+            cubicTo(w * 0.86f, h * 0.52f, w * 0.86f, h * 0.94f, w * 0.5f, h * 0.94f)
+            cubicTo(w * 0.14f, h * 0.94f, w * 0.14f, h * 0.52f, w * 0.5f, h * 0.08f)
+            close()
+        }
+        drawPath(path, color)
+    }
+}

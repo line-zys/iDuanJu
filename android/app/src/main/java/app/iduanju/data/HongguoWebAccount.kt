@@ -7,6 +7,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -460,10 +463,32 @@ class HongguoWebAccount(ctx: Context) {
             }
         }.getOrDefault(emptyList())
         if (parsed.isNotEmpty()) {
+            // 先合并，界面立刻有记录；缺剧名/封面的交给后台限流补全（不阻塞同步）。
             withContext(Dispatchers.Main + NonCancellable) {
                 app.iduanju.IdjApp.instance.library.mergeCloudWatchHistory(parsed, restoreCleared = force)
             }
+            app.iduanju.data.HistoryMetaEnricher.enrichAsync(parsed)
         }
+    }
+
+    /** 递归（深度 ≤3）找第一个满足条件的字符串，兼容接口把剧名/封面塞进嵌套对象的情况。 */
+    private fun deepFind(o: JSONObject, hints: List<String>, depth: Int = 0, ok: (String) -> Boolean): String? {
+        if (depth > 3) return null
+        val keys = o.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            when (val v = o.opt(k)) {
+                is String -> {
+                    val s = v.trim()
+                    if (hints.any { k.lowercase().contains(it) } && ok(s)) return s
+                }
+                is JSONObject -> deepFind(v, hints, depth + 1, ok)?.let { return it }
+                is org.json.JSONArray -> for (i in 0 until minOf(v.length(), 4)) {
+                    v.optJSONObject(i)?.let { child -> deepFind(child, hints, depth + 1, ok)?.let { return it } }
+                }
+            }
+        }
+        return null
     }
 
     internal fun parseCloudHistoryItems(raw: String): List<WatchProgress> {
@@ -486,22 +511,30 @@ class HongguoWebAccount(ctx: Context) {
                 ?: detail?.optString("series_id")?.trim()?.takeIf { it.isNotEmpty() }
                 ?: continue
             if (!sid.all { it.isDigit() }) continue
-            val title = listOf(
-                detail?.optString("series_name"),
-                detail?.optString("series_title"),
-                o.optString("seriesTitle"),
-                o.optString("series_name"),
-                o.optString("book_name"),
-                o.optString("title"),
-            ).firstNotNullOfOrNull { it?.trim()?.takeIf { v -> v.isNotEmpty() } }.orEmpty()
-            val cover = listOf(
-                detail?.optString("series_cover"),
-                detail?.optString("series_cover_url"),
-                o.optString("seriesCover"),
-                o.optString("series_cover"),
-                o.optString("thumb_url"),
-                o.optString("cover"),
-            ).firstNotNullOfOrNull { it?.trim()?.takeIf { v -> v.isNotEmpty() } }.orEmpty().let { c ->
+            // 字段抽取顺序：series_detail 优先，其次顶层，最后嵌套对象；
+            // 全部猜不到时再走语义递归兜底（上游历史接口字段名不稳定）。
+            val nested = o.optJSONObject("book") ?: o.optJSONObject("video") ?: o.optJSONObject("series") ?: o.optJSONObject("data")
+            fun field(vararg keys: String): String = keys.firstNotNullOfOrNull { k ->
+                detail?.optString(k)?.trim()?.takeIf { v -> v.isNotEmpty() }
+                    ?: o.optString(k).trim().takeIf { v -> v.isNotEmpty() }
+                    ?: nested?.optString(k)?.trim()?.takeIf { v -> v.isNotEmpty() }
+            }.orEmpty()
+            val title = field(
+                "series_name", "series_title", "seriesTitle", "book_name", "bookName",
+                "video_name", "videoName", "drama_name", "dramaName", "series_name_cn", "name", "title",
+            ).ifBlank {
+                // 字段名猜不到时，按语义递归找「看起来像剧名」的字符串（非纯数字、长度合理）。
+                deepFind(o, listOf("title", "name", "book", "series", "drama", "video")) { s ->
+                    s.isNotEmpty() && s.length <= 60 && !app.iduanju.data.looksLikeSeriesId(s)
+                }.orEmpty()
+            }
+            val cover = field(
+                "series_cover", "series_cover_url", "seriesCover", "thumb_url", "thumbUrl",
+                "cover_url", "coverUrl", "video_cover", "videoCover", "book_cover", "poster",
+                "poster_url", "image", "cover",
+            ).ifBlank {
+                deepFind(o, listOf("cover", "thumb", "poster", "image", "pic")) { it.startsWith("http") }.orEmpty()
+            }.let { c ->
                 when {
                     c.startsWith("//") -> "https:$c"
                     c.startsWith("http://", ignoreCase = true) -> "https://${c.substring(7)}"

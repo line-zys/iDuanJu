@@ -37,44 +37,53 @@ Future<void> main() async {
   runApp(IDuanJuDesktopApp(controller: controller));
 }
 
-class IDuanJuDesktopApp extends StatelessWidget {
+class IDuanJuDesktopApp extends StatefulWidget {
   final AppController controller;
   const IDuanJuDesktopApp({super.key, required this.controller});
 
-  ThemeData _buildTheme(Brightness brightness, String fontPreset) {
-    final fontFamily = IdjFonts.primarySans(fontPreset);
-    final fallbacks = IdjFonts.sansFallback(fontPreset);
-    final base = ThemeData(
-      brightness: brightness,
-      scaffoldBackgroundColor:
-          brightness == Brightness.dark ? const Color(0xFF0A0A0C) : const Color(0xFFF6F5F1),
-      useMaterial3: true,
-      fontFamily: fontFamily,
-      fontFamilyFallback: fallbacks,
-    );
-    return base.copyWith(
-      textTheme: base.textTheme.apply(
+  @override
+  State<IDuanJuDesktopApp> createState() => _IDuanJuDesktopAppState();
+}
+
+class _IDuanJuDesktopAppState extends State<IDuanJuDesktopApp> {
+  final Map<(Brightness, String), ThemeData> _themeCache = {};
+  late final Widget _shell = DesktopShell(ctrl: widget.controller);
+
+  ThemeData _memoizedTheme(Brightness brightness, String fontPreset) {
+    return _themeCache.putIfAbsent((brightness, fontPreset), () {
+      final fontFamily = IdjFonts.primarySans(fontPreset);
+      final fallbacks = IdjFonts.sansFallback(fontPreset);
+      final base = ThemeData(
+        brightness: brightness,
+        scaffoldBackgroundColor:
+            brightness == Brightness.dark ? const Color(0xFF0A0A0C) : const Color(0xFFF6F5F1),
+        useMaterial3: true,
         fontFamily: fontFamily,
         fontFamilyFallback: fallbacks,
-      ),
-    );
+      );
+      return base.copyWith(
+        textTheme: base.textTheme.apply(
+          fontFamily: fontFamily,
+          fontFamilyFallback: fallbacks,
+        ),
+      );
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: controller,
-      builder: (_, _) {
-        final dark = controller.settings.darkMode;
-        final preset = controller.settings.fontPreset;
+    return ValueListenableBuilder<({ThemeMode mode, String fontPreset})>(
+      valueListenable: widget.controller.themeNotifier,
+      child: _shell,
+      builder: (_, themeCfg, child) {
         return MaterialApp(
           title: 'i短剧',
           debugShowCheckedModeBanner: false,
           scrollBehavior: const DesktopScrollBehavior(),
-          themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-          theme: _buildTheme(Brightness.light, preset),
-          darkTheme: _buildTheme(Brightness.dark, preset),
-          home: DesktopShell(ctrl: controller),
+          themeMode: themeCfg.mode,
+          theme: _memoizedTheme(Brightness.light, themeCfg.fontPreset),
+          darkTheme: _memoizedTheme(Brightness.dark, themeCfg.fontPreset),
+          home: child,
         );
       },
     );

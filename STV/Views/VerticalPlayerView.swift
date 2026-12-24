@@ -16,6 +16,24 @@ enum PlaybackIdleTimerPolicy {
     }
 }
 
+/// Governs passive episode-switch OSD toasts so switches never flash the progress bar or center episode pill.
+enum EpisodeSwitchOverlayPolicy {
+    static func shouldShowEpisodeToast(
+        isIOS18OrNewer: Bool,
+        isLive: Bool,
+        isChannelList: Bool,
+        isAutoAdvance: Bool,
+        hideEpisodeToast: Bool
+    ) -> Bool {
+        if hideEpisodeToast { return false }
+        if isChannelList { return true }
+        if isLive || isAutoAdvance { return false }
+        return !isIOS18OrNewer
+    }
+
+    static let revealChromeOnEpisodeToast = false
+}
+
 /// Route entry. Hosts one `PlayerScreen` per series so switching season (多季) rebuilds the coordinator cleanly.
 struct VerticalPlayerView: View {
     let series: HGSeries
@@ -92,9 +110,9 @@ struct PlayerScreen: View {
         )
     }
 
-    private var landscape: Bool { vClass == .compact || (layoutMetrics.isPad && layoutMetrics.isLandscape) }
+    private var landscape: Bool { vClass == .compact || (layoutMetrics.isTabletCanvas && layoutMetrics.isLandscape) }
     private var canShowPadSplit: Bool {
-        layoutMetrics.isPad && layoutMetrics.isLandscape && layoutMetrics.width >= 840 && aspect < 1.0 && !co.pipActive && !co.episodes.isEmpty
+        layoutMetrics.isTabletCanvas && layoutMetrics.isLandscape && layoutMetrics.width >= 840 && aspect < 1.0 && !co.pipActive && !co.episodes.isEmpty
     }
 
     init(series: HGSeries, startIndex: Int?, detail: HGSeriesDetail? = nil, resolve: ((Int) async throws -> PlaybackCoordinator.Source)? = nil, onSwitchSeries: @escaping (HGSeries) -> Void = { _ in }) {
@@ -182,7 +200,7 @@ struct PlayerScreen: View {
                     }
                     let previewDanmaku = panel == .danmaku
                     if danmakuAvailable, !inPiP,
-                       (previewDanmaku || (danmaku.enabled && co.current != nil && co.readyIndex == co.current)) {
+                       (previewDanmaku || (danmaku.enabled && co.current != nil)) {
                         danmakuLayer(co.current ?? 0, full: full, ins: ins, previewActive: previewDanmaku)
                     }
                     // Expanded controls alone need contrast scrims. Compact always-on chrome is transparent.
@@ -297,7 +315,7 @@ struct PlayerScreen: View {
         .toolbar(.hidden, for: .tabBar)
         .persistentSystemOverlays(.hidden)
         .task(id: co.current) {
-            guard !series.source.isLongVideo, suppliedDetail == nil, co.autoNextDrama,
+            guard !series.source.isLongVideo, !series.source.isLivePlugin, !co.channelList, suppliedDetail == nil, co.autoNextDrama,
                   let cur = co.current, let d = co.detail, !co.episodes.isEmpty,
                   cur >= co.episodes.count - 2, nextDramaPick == nil else { return }
             let watched = Set(library.continueWatching.map(\.series.seriesId))
@@ -397,13 +415,27 @@ struct PlayerScreen: View {
             }
             if let new, co.channelList, co.episodes.indices.contains(new) {
                 LiveHooks.remember(co.episodes[new], in: series)
-                if !hideEpisodeToast { showOSD("\(new + 1)  \(co.episodes[new].title)") }
+                if EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                    isIOS18OrNewer: true,
+                    isLive: co.isLive,
+                    isChannelList: true,
+                    isAutoAdvance: co.lastAdvanceWasAuto,
+                    hideEpisodeToast: hideEpisodeToast
+                ) {
+                    showOSD("\(new + 1)  \(co.episodes[new].title)", revealChrome: EpisodeSwitchOverlayPolicy.revealChromeOnEpisodeToast)
+                }
                 return
             }
-            if new != nil {
+            if let new {
                 centerSuppressed = true
+                if co.lastTransitionKind == .seamlessAuto && co.readyIndex == new && co.hasFirstFrame {
+                    revealedIndex = new
+                    releaseHeldIfSettled()
+                }
                 if co.lastAdvanceWasAuto {
-                    withAnimation(.easeOut(duration: 0.2)) { showChrome = false }
+                    if showChrome {
+                        withAnimation(.easeOut(duration: 0.2)) { showChrome = false }
+                    }
                 } else if showChrome {
                     rearmAutoHide()
                 }
@@ -416,6 +448,11 @@ struct PlayerScreen: View {
         .task(id: "\(co.readyIndex ?? -1)|\(co.hasFirstFrame)") {
             guard let idx = co.readyIndex, co.hasFirstFrame else {
                 revealedIndex = nil
+                return
+            }
+            if co.lastTransitionKind == .seamlessAuto {
+                revealedIndex = idx
+                releaseHeldIfSettled()
                 return
             }
             try? await Task.sleep(for: .milliseconds(90))
@@ -437,7 +474,12 @@ struct PlayerScreen: View {
         }
         
         .compatOnChange(of: landscape) { l in if !l { locked = false }; panel = nil }
-        .sheet(item: $verifyTarget) { t in SiteVerifySheet(target: t) { if let c = co.current { co.activate(c) } } }
+        .sheet(item: $verifyTarget) { t in
+            SiteVerifySheet(target: t) {
+                if let pid = t.source.pluginID { PluginVerifyHost.shared.clearCooldown(for: pid) }
+                if let c = co.current { co.activate(c) }
+            }
+        }
         .stvLocalColorScheme(.dark)
     }
 
@@ -480,7 +522,19 @@ struct PlayerScreen: View {
             line: ep?.page ?? lineName,
             streamURL: co.chosen[i]?.url ?? ""
         )
-        return DanmakuOverlay(co: co, seriesId: series.seriesId, vid: vid, source: co.danmakuURL[i], pluginID: series.source.pluginID, pluginContext: ctx, landscape: landscape, laneTop: r.top, laneCount: r.rows, previewActive: previewActive)
+        return DanmakuOverlay(
+            co: co,
+            seriesId: series.seriesId,
+            vid: vid,
+            source: co.danmakuURL[i],
+            pluginID: series.source.pluginID,
+            pluginContext: ctx,
+            landscape: landscape,
+            laneTop: r.top,
+            laneCount: r.rows,
+            previewActive: previewActive,
+            playbackPaused: co.paused || co.waitingForMedia || co.pipActive
+        )
             .onAppear { if ins.top > stableSafeTop { stableSafeTop = ins.top } }
             .compatOnChange(of: ins.top) { newTop in if newTop > stableSafeTop { stableSafeTop = newTop } }
             .frame(width: full.width, height: full.height)
@@ -560,8 +614,15 @@ struct PlayerScreen: View {
                 .compatOnChange(of: co.current) { new in
                     if let new {
                         feed.y = CGFloat(new) * pageH
-                        if co.episodes.indices.contains(new), !co.isLive, !hideEpisodeToast {
-                            showOSD("第\(displayEp(new))集")
+                        if co.episodes.indices.contains(new),
+                           EpisodeSwitchOverlayPolicy.shouldShowEpisodeToast(
+                               isIOS18OrNewer: false,
+                               isLive: co.isLive,
+                               isChannelList: co.channelList,
+                               isAutoAdvance: co.lastAdvanceWasAuto,
+                               hideEpisodeToast: hideEpisodeToast
+                           ) {
+                            showOSD("第\(displayEp(new))集", revealChrome: EpisodeSwitchOverlayPolicy.revealChromeOnEpisodeToast)
                         }
                     }
                 }
@@ -764,7 +825,9 @@ struct PlayerScreen: View {
                     }
                 }
             }
-            .padding(.horizontal, 16).padding(.top, ins.top)
+            .padding(.leading, max(16, ins.leading))
+            .padding(.trailing, max(16, ins.trailing))
+            .padding(.top, ins.top)
             .opacity(dim)
             .modifier(ChromeFade(on: chrome))
             if showTech {
@@ -806,7 +869,7 @@ struct PlayerScreen: View {
                             .opacity(panel != nil ? 0.35 : 1)
                             .allowsHitTesting(interactive)
                     } else {
-                        PlayerTimelineV3(co: co, scrubbing: $scrubbing, onInteract: flashChrome).id(i)
+                        PlayerTimelineV3(co: co, scrubbing: $scrubbing, onInteract: flashChrome)
                             .opacity(panel != nil ? 0.35 : 1)
                             .shadow(color: .black.opacity(chrome ? 0 : 0.6), radius: 2)
                             .allowsHitTesting(interactive && co.readyIndex == i)
@@ -842,7 +905,8 @@ struct PlayerScreen: View {
                     .opacity(dim)
                     .modifier(ChromeFade(on: chrome))
                 }
-                .padding(.horizontal, 18)
+                .padding(.leading, max(18, ins.leading))
+                .padding(.trailing, max(18, ins.trailing))
                 .padding(.bottom, max(10, ins.bottom))
             }
         }
@@ -920,7 +984,8 @@ struct PlayerScreen: View {
     /// Title + episode sit beside 返回; tech line, 连播 switch, lock and exit on the right; full-width progress row, then
     /// 跳过片头 on the left and the labelled glass chips on the right. Hidden completely in immersive playback.
     private func landscapeControls(_ full: CGSize, ins: EdgeInsets, chrome: Bool, interactive: Bool) -> some View {
-        let side = max(ins.leading, ins.trailing, 64) + 2
+        let leadSide = layoutMetrics.isTabletCanvas ? max(ins.leading + 12, 24) : (max(ins.leading, ins.trailing, 64) + 2)
+        let trailSide = layoutMetrics.isTabletCanvas ? max(ins.trailing + 12, 24) : (max(ins.leading, ins.trailing, 64) + 2)
         return VStack(spacing: 0) {
             LiquidGlassGroup(spacing: 10) {
                 HStack(spacing: 10) {
@@ -959,20 +1024,22 @@ struct PlayerScreen: View {
                                 .accessibilityIdentifier("player.lock")
                             PlayerClusterIcon(symbol: "ellipsis", label: "更多", tint: panel == .more ? STVTheme.accent : .white) { toggle(.more) }
                                 .accessibilityIdentifier("player.more")
-                            PlayerClusterIcon(symbol: "arrow.down.right.and.arrow.up.left", label: "退出横屏") { OrientationGate.exitLandscape(reunlockAfter: !isPortraitVideo); flashChrome() }
-                                .accessibilityIdentifier("player.exitFullscreen")
+                            if !layoutMetrics.isTabletCanvas {
+                                PlayerClusterIcon(symbol: "arrow.down.right.and.arrow.up.left", label: "退出横屏") { OrientationGate.exitLandscape(reunlockAfter: !isPortraitVideo); flashChrome() }
+                                    .accessibilityIdentifier("player.exitFullscreen")
+                            }
                         }
                     }
                     .opacity(dim).modifier(ChromeFade(on: chrome))
                 }
             }
             .frame(height: 44)
-            .padding(.horizontal, side).padding(.top, 16)
+            .padding(.leading, leadSide).padding(.trailing, trailSide).padding(.top, max(ins.top, 16))
             Spacer(minLength: 0)
             if let i = co.current, co.episodes.indices.contains(i) {
                 VStack(spacing: 12) {
                     if !co.isLive {
-                        PlayerTimelineV3(co: co, scrubbing: $scrubbing, onInteract: flashChrome).id(i)
+                        PlayerTimelineV3(co: co, scrubbing: $scrubbing, onInteract: flashChrome)
                             .opacity(panel != nil ? 0.35 : 1)
                             .shadow(color: .black.opacity(chrome ? 0 : 0.6), radius: 2)
                             .allowsHitTesting(interactive && co.readyIndex == i)
@@ -997,7 +1064,8 @@ struct PlayerScreen: View {
                     }
                     .opacity(dim).modifier(ChromeFade(on: chrome))
                 }
-                .padding(.horizontal, side)
+                .padding(.leading, leadSide)
+                .padding(.trailing, trailSide)
                 .padding(.bottom, max(ins.bottom, 8) + 4)
             }
         }
@@ -1010,7 +1078,6 @@ struct PlayerScreen: View {
         let e = co.episodes[i]
         let epNum = displayEp(i)
         if suppliedDetail != nil { return "第 \(e.ep) 章 · " + e.title }
-        if series.source.isTVBox { return [lineName, e.title].filter { !$0.isEmpty }.joined(separator: " · ") }
         if longForm {
             return co.episodes.count > 1 ? "S1:E\(epNum)" + (e.title.isEmpty ? "" : " · " + e.title) : (series.subtitle ?? Fmt.meta(series))
         }
@@ -1029,14 +1096,11 @@ struct PlayerScreen: View {
         MoreSettingsHost(telemetry: co.telemetry) { info in
             MoreSettingsPopover(
                 fillScreen: fillScreen,
-                enhanceLevel: co.enhanceLevel,
-                sdrToHdr: co.sdrToHdr,
-                isNativeHdr: co.nativeHDR,
                 sleepMode: co.sleepMode,
                 autoNext: co.autoNext,
                 autoNextDrama: co.autoNextDrama,
                 showAutoNext: !co.isLive,
-                showAutoNextDrama: !series.source.isLongVideo && suppliedDetail == nil,
+                showAutoNextDrama: !series.source.isLongVideo && !series.source.isLivePlugin && !co.channelList && suppliedDetail == nil,
                 showTech: showTech,
                 hideEpisodeToast: hideEpisodeToast,
                 muted: muted,
@@ -1051,14 +1115,6 @@ struct PlayerScreen: View {
                 onFillScreen: { fill in
                     fillScreen = fill
                     showOSD(fill ? "画面：铺满全屏" : "画面：完整自适应")
-                },
-                onEnhance: { lvl in
-                    co.enhanceLevel = lvl
-                    showOSD(lvl == 0 ? "画质增强：已关闭" : "画质增强：\(lvl == 1 ? "标准" : "强效")锐化")
-                },
-                onSdrToHdr: { on in
-                    co.sdrToHdr = on
-                    showOSD(on ? "SDR 转 HDR：已开启" : "SDR 转 HDR：已关闭")
                 },
                 onSleep: { mode in
                     co.setSleepTimer(mode) { msg in showOSD(msg) }
@@ -1130,11 +1186,6 @@ struct PlayerScreen: View {
             rest = [co.replay == nil ? "" : e.title, e.page ?? "", liveSourceLabel(i)].filter { !$0.isEmpty }.joined(separator: " · ")
         } else if suppliedDetail != nil {
             line = ""; strong = "第\(e.ep)章"; rest = " · " + e.title
-        } else if series.source.isTVBox {
-            source = series.source.label
-            line = lineName.isEmpty ? "" : lineName + " · "
-            strong = e.title.isEmpty ? "第\(epNum)集" : e.title
-            rest = co.episodes.count > 1 ? " / 共\(co.episodes.count)集" : ""
         } else if longList {
             if co.episodes.count > 1 { line = ""; strong = "S1:E\(epNum)"; rest = e.title.isEmpty ? "" : " · " + e.title }
             else { line = series.subtitle ?? Fmt.meta(series); strong = ""; rest = "" }
@@ -1307,7 +1358,7 @@ struct PlayerScreen: View {
         case .quality:
             ScrollView {
                 QualityPopover(streams: co.streams[i] ?? [], chosen: co.chosen[i], sources: sourceRows,
-                               streamsTitle: co.isLive ? "线路" : series.source.isTVBox ? "画质" : longForm ? series.source.streamSectionTitle : "画质",
+                               streamsTitle: co.isLive ? "线路" : longForm ? series.source.streamSectionTitle : "画质",
                                lines: co.lines, lineIndex: co.lineIndex,
                                onLine: { idx in co.selectLine(idx); closePanel() }) { s in
                     co.choose(s, for: i); closePanel()
@@ -1340,7 +1391,7 @@ struct PlayerScreen: View {
             } else {
                 EpisodesPopover(episodes: co.episodes, current: i,
                                 seasons: seasonChips, currentSeason: series.seriesId,
-                                style: series.source.isTVBox || (co.lines.count > 1) ? .titles : (longForm ? .rows : .numbers),
+                                style: co.lines.count > 1 ? .titles : (longForm ? .rows : .numbers),
                                 lines: co.lines, lineIndex: co.lineIndex,
                                 dateLine: series.onlineTime > 0 ? Self.date(series.onlineTime) : nil,
                                 onPick: { idx in closePanel(); co.select(idx) },
@@ -1428,9 +1479,9 @@ struct PlayerScreen: View {
         else { co.togglePause(); flashChrome() }
     }
 
-    private func showOSD(_ text: String) {
+    private func showOSD(_ text: String, revealChrome: Bool = true) {
         withAnimation(.easeOut(duration: 0.15)) { osd = text }
-        flashChrome()
+        if revealChrome { flashChrome() }
         Task {
             try? await Task.sleep(for: .seconds(1.4))
             if osd == text { withAnimation(.easeIn(duration: 0.25)) { osd = nil } }
@@ -1524,16 +1575,18 @@ struct PlayerScreen: View {
     private func load() async {
         do {
             let d: HGSeriesDetail
-            // the list may be refreshed between the tap and here
-            let picked = startIndex.flatMap { i in series.source.tvboxLiveUID.flatMap { TVBoxStore.engine.listedChannel($0, i) } }
             if let suppliedDetail { d = suppliedDetail } else { d = try await Catalog.detail(series) }
             try Task.checkCancellation()
             loadError = nil
             guard !d.episodes.isEmpty else { throw ProviderError.upstream(d.isLive ? "这个直播源没有频道" : "暂无可播放分集") }
-            if d.isLive {
-                co.detail = d
-                let last = LiveHooks.lastChannel(series)?.index(in: d.episodes)
-                co.select(min(max(0, startIndex.map { LiveHooks.place($0, picked, in: d.episodes) } ?? last ?? 0), d.episodes.count - 1))
+            if d.isLive || series.source.isLivePlugin {
+                var liveDetail = d
+                liveDetail.isLive = true
+                co.detail = liveDetail
+                co.adoptPreferredLine()
+                let eps = co.episodes
+                let last = LiveHooks.lastChannel(series)?.index(in: eps)
+                co.select(min(max(0, startIndex ?? last ?? 0), max(0, eps.count - 1)))
                 flashChrome()
                 return
             }
@@ -1542,7 +1595,7 @@ struct PlayerScreen: View {
             co.adoptPreferredLine()
             co.select(min(start, max(0, co.episodes.count - 1)))
             flashChrome()
-            if suppliedDetail == nil, !series.source.isTVBox { seasons = await SeasonStore.seasons(for: d, series: series) }
+            if suppliedDetail == nil { seasons = await SeasonStore.seasons(for: d, series: series) }
         } catch { if !Task.isCancelled { loadError = error } }
     }
 

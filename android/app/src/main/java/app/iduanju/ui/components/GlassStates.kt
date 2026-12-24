@@ -126,7 +126,7 @@ fun EmptyState(title: String, modifier: Modifier = Modifier, note: String? = nul
 
 @Composable
 fun ErrorState(message: String, modifier: Modifier = Modifier, note: String? = null, retryText: String? = "重试", onRetry: () -> Unit = {}) =
-    StateBlock(message, note, Icons.Rounded.CloudOff, retryText, onRetry, modifier)
+    StateBlock(message, note, Icons.Rounded.CloudOff, retryText, { SiteVerifyHost.clearCooldown(); onRetry() }, modifier)
 
 @Composable
 private fun StateBlock(title: String, note: String?, icon: ImageVector, actionText: String?, onAction: () -> Unit, modifier: Modifier) {
@@ -134,7 +134,6 @@ private fun StateBlock(title: String, note: String?, icon: ImageVector, actionTe
     Column(modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         IconWell(icon, 60.dp)
         Text(title, color = c.text, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-        DoodleCrayonWave(c.accent.copy(alpha = 0.45f), waves = 3, active = false, modifier = Modifier.padding(top = 6.dp).size(54.dp, 8.dp))
         if (!note.isNullOrEmpty()) Text(note, color = c.secondary, fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 8.dp))
         if (actionText != null) GlassButton(actionText, Modifier.padding(top = 16.dp), ButtonTone.Primary, ButtonSize.Regular, onClick = onAction)
     }
@@ -150,7 +149,7 @@ fun GlassPullToRefresh(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: M
     val state = rememberPullToRefreshState()
     PullToRefreshBox(
         isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
+        onRefresh = { SiteVerifyHost.clearCooldown(); onRefresh() },
         modifier = modifier,
         state = state,
         indicator = {

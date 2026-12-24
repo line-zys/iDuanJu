@@ -61,12 +61,20 @@ void main() {
           {'id': 'n1', 'pluginId': 'com.test', 'title': '子篇1', 'cover': ''},
           {'id': 'n2', 'pluginId': 'com.test', 'title': '子篇2', 'cover': ''},
         ],
+        'nestedHasMore': true,
+        'nestedTotal': 281,
+        'nestedNextPage': 2,
+        'nestedNextCursor': 'cur_2',
       });
       expect(detail.blocks.length, 3);
       expect(detail.blocks[0].isHeading, isTrue);
       expect(detail.blocks[1].caption, '说明');
       expect(detail.blocks[2].playableUrl, 'http://127.0.0.1:9999/s/1');
       expect(detail.nestedItems.map((e) => e.id).toList(), ['n1', 'n2']);
+      expect(detail.nestedHasMore, isTrue);
+      expect(detail.nestedTotal, 281);
+      expect(detail.nestedNextPage, 2);
+      expect(detail.nestedNextCursor, 'cur_2');
     });
   });
 }

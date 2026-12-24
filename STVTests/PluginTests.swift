@@ -52,6 +52,7 @@ final class PluginTests: XCTestCase {
         PluginNet.testProtocolClasses = nil
         NetGuard.resolverOverride = nil
         PluginDomainAuthorizer.resetForTesting()
+        PluginVerifyHost.resetForTesting()
         super.tearDown()
     }
 
@@ -255,6 +256,11 @@ final class PluginTests: XCTestCase {
             return try PluginManifest.decode(try JSONSerialization.data(withJSONObject: o))
         }
         XCTAssertEqual(try m([:]).problems(appVersion: "1.5"), [])
+        XCTAssertFalse(try m([:]).prefersDirect)
+        XCTAssertTrue(try m(["permissions": ["http": ["example.com"], "proxy": "direct"]]).prefersDirect)
+        XCTAssertEqual(try m(["permissions": ["http": ["example.com"], "proxy": "direct"]]).problems(appVersion: "1.5"), [])
+        XCTAssertEqual(try m(["permissions": ["http": ["example.com"], "proxy": "system"]]).problems(appVersion: "1.5"), [])
+        XCTAssertFalse(try m(["permissions": ["http": ["example.com"], "proxy": "socks5"]]).problems(appVersion: "1.5").isEmpty)
         XCTAssertThrowsError(try m(["compat": "catvod"]), "CatVod compat mode is not supported")
         XCTAssertFalse(try m(["id": "Bad Id"]).problems(appVersion: "1.5").isEmpty)
         XCTAssertFalse(try m(["permissions": ["http": ["*"]]]).problems(appVersion: "1.5").isEmpty)
@@ -562,16 +568,16 @@ final class PluginTests: XCTestCase {
 
     func testSubscriptionRejectsForeignWithoutClobberingCache() throws {
         var sub = PluginSubscription(url: "https://example.org/sub.json")
-        try PluginInstaller.applySubscription(Data(#"{"name":"good","plugins":[],"cms":[{"name":"Demo","api":"https://example.org/api"}]}"#.utf8), to: &sub)
+        try PluginInstaller.applySubscription(Data(#"{"name":"good","plugins":[{"id":"com.example.a","manifest":"a.json"}]}"#.utf8), to: &sub)
         for text in [#"{}"#, #"{"sites":[],"spider":"https://example.org/a.jar"}"#,
                      #"{"sourceUrl":"https://example.org/rss","ruleArticles":"item"}"#,
-                     #"{"plugins":{},"cms":[]}"#, #"{"plugins":[],"cms":null}"#] {
+                     #"{"plugins":{}}"#, #"{"plugins":null}"#] {
             XCTAssertThrowsError(try PluginInstaller.applySubscription(Data(text.utf8), to: &sub))
             XCTAssertEqual(sub.name, "good")
-            XCTAssertEqual(sub.cms.count, 1)
+            XCTAssertEqual(sub.plugins.count, 1)
         }
-        try PluginInstaller.applySubscription(Data(#"{"plugins":[],"cms":[]}"#.utf8), to: &sub)
-        XCTAssertTrue(sub.cms.isEmpty, "an explicitly empty idj1 subscription is still valid")
+        try PluginInstaller.applySubscription(Data(#"{"plugins":[]}"#.utf8), to: &sub)
+        XCTAssertTrue(sub.plugins.isEmpty, "an explicitly empty idj1 subscription is still valid")
     }
 
     // MARK: bundled comic plugins against saved pages (offline)
@@ -715,103 +721,6 @@ final class PluginTests: XCTestCase {
         XCTAssertEqual(p?.url.absoluteString, "https://img.example.com/1.jpg?x=1")
         XCTAssertEqual(p?.headers, ["Referer": "https://example.com/"])
         XCTAssertEqual(p?.transform?["segments"] as? Int, 4)
-    }
-
-    // MARK: 苹果 CMS
-
-    private func tvboxConfig(_ text: String) throws -> TVBoxConfig {
-        guard case .config(let c) = try TVBoxConfig.parse(text, "") else { throw TVBoxError("not a config") }
-        return c
-    }
-
-    /// Every site of a pasted TVBox config is kept for the TVBox page: nothing is dropped or sent to 采集站 any more.
-    func testTVBoxConfigKeepsEverySiteKind() throws {
-        let config = try tvboxConfig(#"{"name":"demo","sites":[{"name":"CMS","type":1,"api":"http://cms.example/api.php/provide/vod/"},{"name":"jar","type":3,"api":"csp_demo"},{"name":"dup","type":1,"api":"https://cms.example/api.php/provide/vod/"}],"spider":"https://example.org/a.jar"}"#)
-        XCTAssertEqual(config.name, "demo")
-        XCTAssertEqual(config.sites.map(\.name), ["CMS", "jar", "dup"])
-        XCTAssertEqual(config.sites.map(\.kind), [.cmsJson, .jar, .cmsJson])
-        XCTAssertEqual(config.sites[0].api, "http://cms.example/api.php/provide/vod/")
-        XCTAssertTrue(config.hasCode)
-    }
-
-    func testTVBoxLargeCatalogAndStandaloneLiveLists() throws {
-        let scripts = (0..<600).map { ["type": 3, "api": "csp_\($0)"] as [String: Any] }
-        let xml = ["type": 0, "api": "https://cms.example/vod/xml"] as [String: Any]
-        let live = ["name": "直播", "url": "https://cms.example/channels.m3u"]
-        let bytes = try JSONSerialization.data(withJSONObject: ["sites": scripts + [xml], "lives": [live, live]])
-        let catalog = try tvboxConfig(String(decoding: bytes, as: UTF8.self))
-        XCTAssertEqual(catalog.sites.count, 601)
-        XCTAssertEqual(catalog.sites.filter { $0.kind == .cmsXml }.map(\.api), ["https://cms.example/vod/xml"])
-        XCTAssertEqual(catalog.lives.map(\.url), ["https://cms.example/channels.m3u"])
-    }
-
-    /// Code-only configs import too, but ask for trust before anything runs.
-    func testPastedTVBoxConfigsAreRecognised() async throws {
-        let text = #"{"sites":[{"name":"jar","type":3,"api":"csp_demo"}],"spider":"x.jar"}"#
-        XCTAssertTrue(try tvboxConfig(text).hasCode)
-        guard case .tvbox(let pasted) = try await PluginInstaller.interpret("  " + text + "\n") else { return XCTFail("not recognised") }
-        XCTAssertEqual(pasted, text)
-        let repo = TVBoxRepo(RepoRecord(id: "r", name: "n", url: ""), try tvboxConfig(text))
-        XCTAssertTrue(repo.needsTrust)
-        XCTAssertFalse(repo.trusted)
-    }
-
-    @MainActor func testCMSCategoryRequestsKeepFullCategoryList() async throws {
-        NetGuard.resolverOverride = { _ in ["93.184.216.34"] }
-        let lock = NSLock()
-        var queries: [[String: String]] = []
-        PluginFixtures.responder = { request in
-            let pairs = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            let query = Dictionary(uniqueKeysWithValues: pairs.map { ($0.name, $0.value ?? "") })
-            lock.lock(); queries.append(query); lock.unlock()
-            let payload: [String: Any] = query["t"] == "6"
-                ? ["code": 1, "pagecount": 2, "class": [["type_id": 6, "type_name": "动作片"]], "list": [["vod_id": 42, "vod_name": "测试影片"]]]
-                : ["code": 1, "class": [["type_id": 1, "type_name": "电影"], ["type_id": 6, "type_name": "动作片"]], "list": []]
-            return PluginFixtures.Reply(status: 200, body: try! JSONSerialization.data(withJSONObject: payload))
-        }
-        let site = try await CMSStore.shared.add(name: "Fixture", api: "https://cms-regression.example.com/api", adult: false)
-        defer { CMSStore.shared.remove(site.key) }
-        let provider = MacCMSProvider(source: site.source, site: site)
-        let page = try await provider.list(SiteCategory(id: "6", title: "动作片", path: "6"), page: 2)
-        XCTAssertEqual(page.items.first?.seriesId, "42")
-        lock.lock(); let recorded = queries; lock.unlock()
-        XCTAssertTrue(recorded.contains { $0["t"] == "6" && $0["pg"] == "2" }, "expected category t=6&pg=2 request in \(recorded)")
-        XCTAssertEqual(CMSStore.site(site.key)?.categories.count, 2)
-    }
-
-    static let cmsList: [String: Any] = [
-        "code": 1, "page": 1, "pagecount": 3, "total": 60,
-        "class": [["type_id": 1, "type_name": "电影"], ["type_id": 2, "type_name": "连续剧"], ["type_id": 9, "type_name": "萝莉"]],
-        "list": [
-            ["vod_id": 101, "vod_name": "示例电影", "vod_pic": "http://img.example.com/a.jpg", "vod_remarks": "HD", "type_name": "电影", "vod_actor": "甲,乙"],
-            ["vod_id": 102, "vod_name": "不该出现", "vod_pic": "", "type_name": "萝莉", "vod_remarks": ""]
-        ]
-    ]
-
-    func testMacCMSParsing() throws {
-        let src = DramaSource.cms("abc")
-        let cats = MacCMSProvider.parseCategories(Self.cmsList)
-        XCTAssertEqual(cats.map(\.name), ["电影", "连续剧"], "minors categories are dropped")
-        let page = MacCMSProvider.page(Self.cmsList, source: src, page: 1)
-        XCTAssertEqual(page.items.map(\.seriesId), ["101"])
-        XCTAssertEqual(page.items.first?.cover, "https://img.example.com/a.jpg")
-        XCTAssertTrue(page.hasMore)
-        let detail: [String: Any] = ["list": [[
-            "vod_id": 7, "vod_name": "剧", "vod_pic": "https://x/a.jpg", "type_name": "连续剧", "vod_content": "<p>简介&nbsp;</p>",
-            "vod_play_from": "share$$$m3u8a$$$mp4b",
-            "vod_play_url": "第1集$https://share.example.com/p/1#第2集$https://share.example.com/p/2$$$第1集$https://cdn.example.com/1/index.m3u8#第2集$https://cdn.example.com/2/index.m3u8$$$第1集$http://v.example.com/1.mp4"
-        ]]]
-        let d = try MacCMSProvider.parseDetail(detail, series: HGSeries(source: src, seriesId: "7", title: "", cover: ""), source: src)
-        XCTAssertEqual(d.episodes.count, 2, "longest direct line wins")
-        XCTAssertEqual(d.episodes.first?.page, "m3u8a")
-        let st = MacCMSProvider.streams(for: d.episodes[0])
-        XCTAssertEqual(st.map(\.url), ["https://cdn.example.com/1/index.m3u8", "http://v.example.com/1.mp4"], "alt lines keep the source scheme")
-        XCTAssertEqual(st.first?.kind, .hls)
-        let lines = MacCMSProvider.lines(from: "a$$$b", urls: "x$u1#y$u2$$$z$u3")
-        XCTAssertEqual(lines.map(\.name), ["a", "b"])
-        XCTAssertEqual(lines[0].eps.map(\.1), ["u1", "u2"])
-        XCTAssertThrowsError(try CMSStore.normalize("http://127.0.0.1/api.php"))
-        XCTAssertEqual(try CMSStore.normalize("http://cms.example.com/api.php/provide/vod/?ac=list"), "https://cms.example.com/api.php/provide/vod/")
     }
 
     // MARK: content filter
@@ -1108,5 +1017,465 @@ final class PluginTests: XCTestCase {
             try await inst.evalForTest("(async () => (await host.http.get('https://127.0.0.1/')).body)()")
         }
         XCTAssertEqual(prompts.count, 2)
+    }
+
+    func testPlaybackStreamURLAllowsPublicIPBlocksPrivate() {
+        let old = NetGuard.resolverOverride
+        NetGuard.resolverOverride = { h in h == "lan.example.com" ? ["192.168.1.5"] : ["93.184.216.34"] }
+        defer { NetGuard.resolverOverride = old }
+
+        // Public HTTPS-443 CDN nodes (both domain and public unicast IPv4 with valid IP TLS cert) are allowed.
+        XCTAssertTrue(JSVideoProvider.isAllowedPlaybackStreamURL("https://110.42.52.12/doapi/m3u8/demo.m3u8"))
+        XCTAssertTrue(JSVideoProvider.isAllowedPlaybackStreamURL("https://lf1.wikjdd.cn/runtime/abc/index.m3u8"))
+
+        // Private / loopback / link-local / CGNAT / ULA / non-HTTPS / non-443 / credential URLs remain blocked.
+        for bad in [
+            "http://110.42.52.12/doapi/m3u8/demo.m3u8",
+            "https://110.42.52.12:8443/doapi/m3u8/demo.m3u8",
+            "https://u:p@110.42.52.12/doapi/m3u8/demo.m3u8",
+            "https://127.0.0.1/stream.m3u8",
+            "https://10.0.0.5/stream.m3u8",
+            "https://172.16.0.1/stream.m3u8",
+            "https://192.168.1.10/stream.m3u8",
+            "https://169.254.169.254/latest/meta-data",
+            "https://100.64.0.1/stream.m3u8",
+            "https://[::1]/stream.m3u8",
+            "https://[fc00::1]/stream.m3u8",
+            "https://lan.example.com/stream.m3u8"
+        ] {
+            XCTAssertFalse(JSVideoProvider.isAllowedPlaybackStreamURL(bad), "expected blocked: \(bad)")
+        }
+    }
+
+    @MainActor
+    func testDetailListModePaginationAndRaisedCap() async throws {
+        let srcCode = """
+        export default {
+          async home() { return { items: [] }; },
+          async detail({ id, page = 1, cursor }) {
+            if (id === 'loop') {
+              return {
+                title: '死循环防抖',
+                mode: 'list',
+                hasMore: true,
+                total: 999,
+                items: [{ id: 'same1', title: '重复条目' }]
+              };
+            }
+            if (page === 1) {
+              const items = [];
+              for (let i = 1; i <= 150; i++) {
+                items.push({ id: `w${i}`, title: `作品 ${i}`, cover: 'https://seed.example.com/c.jpg' });
+              }
+              items.splice(1, 0, { id: 'w1', title: '作品 1 重复' });
+              return { title: '标签合集', mode: 'list', total: '281', hasMore: true, nextCursor: 'cur_p2', items };
+            }
+            return {
+              title: '标签合集',
+              mode: 'list',
+              total: 281,
+              hasMore: false,
+              items: [
+                { id: 'w150', title: '重复跨页' },
+                { id: `w151_${cursor || 'none'}`, title: '第二页作品' }
+              ]
+            };
+          },
+          async play() { return { streams: [] }; }
+        };
+        """
+        let manifestObj: [String: Any] = [
+            "schema": 1, "id": "com.test.listpage", "name": "ListPageTest", "version": "1.0.0",
+            "author": ["name": "t"], "type": "video", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["seed.example.com"]],
+            "capabilities": ["home", "detail", "play"],
+        ]
+        let bundleData = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": srcCode]])
+        let pending = try PluginInstaller.prepare(bundle: bundleData, origin: "test")
+        try PluginStore.shared.commit(pending)
+        defer {
+            Catalog.invalidate(pluginID: "com.test.listpage")
+            PluginStore.shared.uninstall("com.test.listpage")
+        }
+
+        let series = HGSeries(source: .plugin("com.test.listpage"), seriesId: "col1", title: "标签合集", cover: "")
+        let p1 = try await Catalog.detail(series)
+        XCTAssertEqual(p1.nestedItems.count, 150, "must exceed old 120 cap and dedupe within page")
+        XCTAssertEqual(p1.nestedTotal, 281)
+        XCTAssertTrue(p1.nestedHasMore)
+        XCTAssertEqual(p1.nestedNextPage, 2)
+        XCTAssertEqual(p1.nestedNextCursor, "cur_p2")
+        XCTAssertEqual(p1.episodeLabel, "共 281 部作品")
+
+        let p2 = try await Catalog.detailNextPage(series, current: p1)
+        XCTAssertEqual(p2.nestedItems.count, 151, "must append only new unique items across pages")
+        XCTAssertEqual(p2.nestedItems.last?.seriesId, "w151_cur_p2", "cursor must be forwarded to page 2")
+        XCTAssertFalse(p2.nestedHasMore)
+        XCTAssertEqual(p2.nestedTotal, 281)
+
+        // Infinite-loop guard: page 2 returning 0 new items forces nestedHasMore = false.
+        let loopSeries = HGSeries(source: .plugin("com.test.listpage"), seriesId: "loop", title: "死循环防抖", cover: "")
+        let lp1 = try await Catalog.detail(loopSeries)
+        XCTAssertTrue(lp1.nestedHasMore)
+        let lp2 = try await Catalog.detailNextPage(loopSeries, current: lp1)
+        XCTAssertEqual(lp2.nestedItems.count, 1)
+        XCTAssertFalse(lp2.nestedHasMore, "zero new items must stop further pagination")
+    }
+
+    @MainActor
+    func testLivePluginDiscoveryRoutingAndVODExclusion() throws {
+        let liveFeedID = "com.test.live.tvfeed"
+        let livePlayOnlyID = "com.test.live.playonly"
+        let vodID = "com.test.vod.normal"
+
+        func installPlugin(id: String, name: String, type: String, caps: [String], src: String) throws {
+            let manifestObj: [String: Any] = [
+                "schema": 1, "id": id, "name": name, "version": "1.0.0",
+                "author": ["name": "t"], "type": type, "adult": false, "minAppVersion": "1.5",
+                "entry": "main.js",
+                "permissions": ["http": ["live.example.com"]],
+                "capabilities": caps,
+            ]
+            let bundle = try JSONSerialization.data(withJSONObject: ["manifest": manifestObj, "files": ["main.js": src]])
+            let pending = try PluginInstaller.prepare(bundle: bundle, origin: "test")
+            PluginRuntime.unload(id)
+            try PluginStore.shared.commit(pending)
+            PluginStore.shared.setEnabled(id, true)
+        }
+
+        try installPlugin(
+            id: liveFeedID, name: "测试直播台", type: "live", caps: ["home", "search", "play"],
+            src: "export default { async home(){ return { items: [] }; }, async search(){ return { items: [] }; }, async play(){ return { streams: [] }; } };"
+        )
+        try installPlugin(
+            id: livePlayOnlyID, name: "纯解析直播", type: "live", caps: ["play"],
+            src: "export default { async play(){ return { streams: [] }; } };"
+        )
+        try installPlugin(
+            id: vodID, name: "普通点播", type: "video", caps: ["home", "search", "detail", "play"],
+            src: "export default { async home(){ return { items: [] }; }, async search(){ return { items: [] }; }, async detail(){ return {}; }, async play(){ return { streams: [] }; } };"
+        )
+        defer {
+            PluginStore.shared.uninstall(liveFeedID)
+            PluginStore.shared.uninstall(livePlayOnlyID)
+            PluginStore.shared.uninstall(vodID)
+        }
+
+        let liveFeedSource = DramaSource.plugin(liveFeedID)
+        let livePlayOnlySource = DramaSource.plugin(livePlayOnlyID)
+        let vodSource = DramaSource.plugin(vodID)
+
+        // 1. Discovery: enabled live plugins appear in videoSources() / videoPlugins().
+        let allVideoSources = PluginStore.videoSources()
+        XCTAssertTrue(allVideoSources.contains(liveFeedSource))
+        XCTAssertTrue(allVideoSources.contains(livePlayOnlySource))
+        XCTAssertTrue(allVideoSources.contains(vodSource))
+
+        let allVideoPlugins = PluginStore.videoPlugins()
+        XCTAssertTrue(allVideoPlugins.contains { $0.id == liveFeedID })
+        XCTAssertTrue(allVideoPlugins.contains { $0.id == livePlayOnlyID })
+        XCTAssertTrue(PluginStore.videoPlugins(capability: "search").contains { $0.id == liveFeedID })
+        XCTAssertFalse(PluginStore.videoPlugins(capability: "search").contains { $0.id == livePlayOnlyID })
+
+        // 2. Recognition & landscape/live metadata.
+        XCTAssertTrue(liveFeedSource.isLivePlugin)
+        XCTAssertTrue(liveFeedSource.isLongVideo, "live TV streams should default to landscape layout")
+        XCTAssertEqual(liveFeedSource.streamSectionTitle, "直播线路")
+        XCTAssertEqual(BufferSettings.budget(for: liveFeedSource), 0, "live streams must not enable VOD byte pre-buffering")
+        XCTAssertEqual(HomeSource.site(liveFeedSource).categoryTag, "直播")
+        XCTAssertFalse(vodSource.isLivePlugin)
+
+        // 3. Home & Search respect live capabilities.
+        let homeSources = HomeSource.defaultAll
+        XCTAssertTrue(homeSources.contains(.site(liveFeedSource)), "home-capable live plugin should appear on Home")
+        XCTAssertFalse(homeSources.contains(.site(livePlayOnlySource)), "play-only live plugin without home/category should stay off Home")
+        XCTAssertTrue(SourceGate.shared.searchSources.contains(liveFeedSource))
+        XCTAssertFalse(SourceGate.shared.searchSources.contains(livePlayOnlySource))
+
+        // 4. VOD-only helpers exclude live plugins (used by 换源).
+        let vodPluginIDs = Set(PluginStore.vodPlugins().map(\.id))
+        XCTAssertTrue(vodPluginIDs.contains(vodID))
+        XCTAssertFalse(vodPluginIDs.contains(liveFeedID))
+        XCTAssertFalse(vodPluginIDs.contains(livePlayOnlyID))
+        XCTAssertTrue(PluginStore.vodSources().contains(vodSource))
+        XCTAssertFalse(PluginStore.vodSources().contains(liveFeedSource))
+        XCTAssertTrue(SourceGate.shared.vodSwitchSources.contains(vodSource))
+        XCTAssertFalse(SourceGate.shared.vodSwitchSources.contains(liveFeedSource))
+        XCTAssertFalse(SourceGate.shared.vodSwitchSources.contains(livePlayOnlySource))
+    }
+
+    @MainActor
+    func testLivePluginDetailSynthesisAndFullDetail() async throws {
+        NetGuard.resolverOverride = { _ in ["93.184.216.34"] }
+
+        // Case B: detail-less live plugin (home + play only).
+        let directID = "com.test.live.direct"
+        let directSrc = """
+        export default {
+          async home() {
+            return { items: [{ id: 'cctv1', title: 'CCTV-1 综合', remarks: '央视' }] };
+          },
+          async play({ episodeId, id }) {
+            return {
+              streams: [
+                { name: '主线路', url: `https://live.example.com/${episodeId || id}.m3u8`, format: 'hls' }
+              ]
+            };
+          }
+        };
+        """
+        let directManifest: [String: Any] = [
+            "schema": 1, "id": directID, "name": "免详情直播", "version": "1.0.0",
+            "author": ["name": "t"], "type": "live", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["live.example.com"]],
+            "capabilities": ["home", "play"],
+        ]
+        let directBundle = try JSONSerialization.data(withJSONObject: ["manifest": directManifest, "files": ["main.js": directSrc]])
+        try PluginStore.shared.commit(try PluginInstaller.prepare(bundle: directBundle, origin: "test"))
+        defer {
+            Catalog.invalidate(pluginID: directID)
+            PluginStore.shared.uninstall(directID)
+        }
+
+        let directSource = DramaSource.plugin(directID)
+        XCTAssertTrue(directSource.prefersDirectLivePlay)
+        let directProv = JSVideoProvider(source: directSource)
+        let directSeries = HGSeries(source: directSource, seriesId: "cctv1", title: "CCTV-1 综合", cover: "", subtitle: "央视")
+        let synthDetail = try await directProv.detail(directSeries)
+        XCTAssertTrue(synthDetail.isLive)
+        XCTAssertEqual(synthDetail.episodeLabel, "直播")
+        XCTAssertEqual(synthDetail.episodes.count, 1)
+        XCTAssertEqual(synthDetail.episodes[0].vid, "cctv1")
+        XCTAssertEqual(synthDetail.episodes[0].title, "CCTV-1 综合")
+        XCTAssertEqual(synthDetail.episodes[0].page, "央视")
+
+        let directResolved = try await directProv.resolve(directSeries, synthDetail.episodes[0])
+        XCTAssertEqual(directResolved.streams.first?.url, "https://live.example.com/cctv1.m3u8")
+        XCTAssertEqual(directResolved.streams.first?.kind, .hls)
+
+        // Case A + error/empty fallbacks: full-detail live plugin (home + detail + play).
+        let fullID = "com.test.live.full"
+        let fullSrc = """
+        export default {
+          async home() { return { items: [] }; },
+          async detail({ id }) {
+            if (id === 'broken') throw host.error('E_PARSE', 'detail unavailable');
+            if (id === 'empty') return { title: '空线路频道', lines: [] };
+            return {
+              title: '央视频道合集',
+              lines: [
+                { name: '主线', episodes: [{ id: 'ch1', name: 'CCTV-1' }, { id: 'ch2', name: 'CCTV-2' }] },
+                { name: '备线', episodes: [{ id: 'ch1_b', name: 'CCTV-1 备用' }, { id: 'ch2_b', name: 'CCTV-2 备用' }] }
+              ]
+            };
+          },
+          async play({ episodeId }) {
+            if (episodeId === 'flv_ch') {
+              return { streams: [{ name: 'FLV流', url: 'https://live.example.com/live/room', format: 'flv' }] };
+            }
+            return { streams: [{ name: 'HLS流', url: `https://live.example.com/${episodeId}.m3u8`, format: 'hls' }] };
+          }
+        };
+        """
+        let fullManifest: [String: Any] = [
+            "schema": 1, "id": fullID, "name": "完整直播", "version": "1.0.0",
+            "author": ["name": "t"], "type": "live", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["live.example.com"]],
+            "capabilities": ["home", "detail", "play"],
+        ]
+        let fullBundle = try JSONSerialization.data(withJSONObject: ["manifest": fullManifest, "files": ["main.js": fullSrc]])
+        try PluginStore.shared.commit(try PluginInstaller.prepare(bundle: fullBundle, origin: "test"))
+        defer {
+            Catalog.invalidate(pluginID: fullID)
+            PluginStore.shared.uninstall(fullID)
+        }
+
+        let fullSource = DramaSource.plugin(fullID)
+        XCTAssertFalse(fullSource.prefersDirectLivePlay)
+        let fullProv = JSVideoProvider(source: fullSource)
+
+        // Multi-channel / multi-line full detail.
+        let bouquet = try await fullProv.detail(HGSeries(source: fullSource, seriesId: "bouquet", title: "央视", cover: ""))
+        XCTAssertTrue(bouquet.isLive)
+        XCTAssertEqual(bouquet.lines.count, 2)
+        XCTAssertEqual(bouquet.episodes.map(\.vid), ["ch1", "ch2"])
+        XCTAssertEqual(bouquet.episodeLabel, "共2个频道")
+
+        // Empty lines fallback synthesizes playable episode.
+        let emptyDet = try await fullProv.detail(HGSeries(source: fullSource, seriesId: "empty", title: "占位台", cover: ""))
+        XCTAssertTrue(emptyDet.isLive)
+        XCTAssertEqual(emptyDet.episodes.count, 1)
+        XCTAssertEqual(emptyDet.episodes[0].vid, "empty")
+        XCTAssertEqual(emptyDet.episodes[0].title, "空线路频道")
+
+        // Throwing detail() fallback synthesizes playable episode instead of failing.
+        let brokenDet = try await fullProv.detail(HGSeries(source: fullSource, seriesId: "broken", title: "容错台", cover: ""))
+        XCTAssertTrue(brokenDet.isLive)
+        XCTAssertEqual(brokenDet.episodes.count, 1)
+        XCTAssertEqual(brokenDet.episodes[0].vid, "broken")
+        XCTAssertEqual(brokenDet.episodes[0].title, "容错台")
+
+        // FLV live stream retains FFmpeg container hint instead of being forced to video/mp4.
+        let flvResolved = try await fullProv.resolve(
+            HGSeries(source: fullSource, seriesId: "flv_ch", title: "FLV台", cover: ""),
+            HGEpisode(ep: 1, vid: "flv_ch", duration: 0, title: "FLV台")
+        )
+        let flvStream = try XCTUnwrap(flvResolved.streams.first)
+        XCTAssertEqual(flvStream.format, "video/x-flv")
+        XCTAssertEqual(MediaContainer.of(URL(string: flvStream.url)!, stream: flvStream), .ffmpeg)
+    }
+
+    // MARK: Cloudflare visible verification
+
+    func testPluginCFRequiredErrorProducesVerifyTarget() throws {
+        let pluginID = "com.test.cfplugin"
+        let url = URL(string: "https://example.com/list?page=1&sort=new")!
+        let encoded = PluginCF.encodeRequiredTarget(pluginID: pluginID, url: url)
+        let err: Error = PluginError.runtime(code: "E_CF_REQUIRED", message: encoded)
+
+        let target = try XCTUnwrap(err.verifyTarget)
+        XCTAssertEqual(target.source, .plugin(pluginID))
+        XCTAssertEqual(target.url, url.absoluteString)
+        XCTAssertEqual(err.localizedDescription, "站点需要 Cloudflare 验证。点「去验证」完成一次后重试。")
+
+        // Malformed or non-CF errors must not produce a verifyTarget.
+        XCTAssertNil(PluginError.runtime(code: "E_CF_REQUIRED", message: "https://example.com/no-id").verifyTarget)
+        XCTAssertNil(PluginError.runtime(code: "E_CF_REQUIRED", message: "|https://example.com/").verifyTarget)
+        XCTAssertNil(PluginError.runtime(code: "E_CF_REQUIRED", message: "\(pluginID)|javascript:alert(1)").verifyTarget)
+        XCTAssertNil(PluginError.runtime(code: "E_NETWORK", message: encoded).verifyTarget)
+    }
+
+    func testPluginCFVisibleVerificationFlowAndRetry() async throws {
+        let verifiedUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Verified/1.0"
+        let challengeBody = Data("<html><head><title>请稍候…</title></head><body><script>window._cf_chl_opt={cvId:'3'}</script></body></html>".utf8)
+        let challengeHeaders = ["content-type": "text/html; charset=utf-8", "server": "cloudflare", "cf-mitigated": "challenge"]
+        var seenRequests: [URLRequest] = []
+
+        PluginFixtures.responder = { req in
+            seenRequests.append(req)
+            let cookie = req.value(forHTTPHeaderField: "Cookie") ?? ""
+            let ua = req.value(forHTTPHeaderField: "User-Agent") ?? ""
+            if cookie.contains("cf_clearance=passed-token") && ua == verifiedUA {
+                return PluginFixtures.Reply(status: 200, headers: ["content-type": "text/html; charset=utf-8"], body: Data("ok:\(req.url?.host ?? "")".utf8))
+            }
+            return PluginFixtures.Reply(status: 403, headers: challengeHeaders, body: challengeBody)
+        }
+
+        var verifyCalls: [(String, String)] = []
+        var shouldApprove = true
+        PluginVerifyHost.testHandler = { ctx, url in
+            verifyCalls.append((ctx.id, url.absoluteString))
+            guard shouldApprove else { return false }
+            if let host = url.host,
+               let cookie = HTTPCookie(properties: [
+                   .domain: "." + host,
+                   .path: "/",
+                   .name: "cf_clearance",
+                   .value: "passed-token",
+                   .secure: "TRUE",
+                   .expires: Date().addingTimeInterval(3600),
+               ]) {
+                ctx.net.jar.add([cookie])
+            }
+            ctx.learnedUA = verifiedUA
+            return true
+        }
+
+        // 1. Plugin WITH permissions.cloudflare: true triggers visible verification and retries with learned UA + cookie.
+        let withCFManifest = try PluginManifest.decode(try JSONSerialization.data(withJSONObject: [
+            "schema": 1, "id": "com.test.cf.yes", "name": "CFYes", "version": "1.0.0",
+            "author": ["name": "t"], "type": "comic", "adult": false, "minAppVersion": "1.5",
+            "entry": "main.js",
+            "permissions": ["http": ["cf.example.com"], "cloudflare": true],
+            "capabilities": ["detail", "pages"],
+        ]))
+        let pYes = try instance(manifest: withCFManifest)
+        defer { pYes.shutdown() }
+        let yesBody = try await pYes.evalForTest("(async () => (await host.http.get('https://cf.example.com/feed')).body)()")
+        XCTAssertEqual(yesBody as? String, "ok:cf.example.com")
+        XCTAssertEqual(verifyCalls.count, 1)
+        XCTAssertEqual(verifyCalls[0].0, "com.test.cf.yes")
+        XCTAssertEqual(verifyCalls[0].1, "https://cf.example.com/feed")
+        XCTAssertEqual(seenRequests.last?.value(forHTTPHeaderField: "User-Agent"), verifiedUA)
+        XCTAssertTrue(seenRequests.last?.value(forHTTPHeaderField: "Cookie")?.contains("cf_clearance=passed-token") == true)
+
+        // 2. Plugin WITHOUT permissions.cloudflare (omitted) STILL gets visible user verification on authorized httpDomains.
+        let withoutCFManifest = Self.manifest(id: "com.test.cf.omitted", http: ["nocf.example.com"])
+        XCTAssertFalse(withoutCFManifest.allowsCF)
+        let pOmitted = try instance(manifest: withoutCFManifest)
+        defer { pOmitted.shutdown() }
+        let omittedBody = try await pOmitted.evalForTest("(async () => (await host.http.get('https://nocf.example.com/list')).body)()")
+        XCTAssertEqual(omittedBody as? String, "ok:nocf.example.com")
+        XCTAssertEqual(verifyCalls.count, 2)
+        XCTAssertEqual(verifyCalls[1].0, "com.test.cf.omitted")
+
+        // 3. Explicit cloudflare: "off" skips verification and returns the raw challenge response.
+        let offManifest = Self.manifest(id: "com.test.cf.off", http: ["off.example.com"])
+        let pOff = try instance(manifest: offManifest)
+        defer { pOff.shutdown() }
+        let offStatus = try await pOff.evalForTest("(async () => (await host.http.get('https://off.example.com/raw', { cloudflare: 'off' })).status)()")
+        XCTAssertEqual(offStatus as? Int, 403)
+        XCTAssertEqual(verifyCalls.count, 2, "cloudflare:'off' must not invoke PluginVerifyHost")
+
+        // 4. Cancelled verification throws E_CF_REQUIRED with valid verifyTarget, activates cooldown, and clearCooldown resets it.
+        shouldApprove = false
+        let cancelID = "com.test.cf.cancel"
+        let pCancel = try instance(manifest: Self.manifest(id: cancelID, http: ["cancel.example.com"]))
+        defer { pCancel.shutdown() }
+        do {
+            _ = try await pCancel.evalForTest("(async () => (await host.http.get('https://cancel.example.com/home')).body)()")
+            XCTFail("expected E_CF_REQUIRED")
+        } catch {
+            XCTAssertEqual(code(error), "E_CF_REQUIRED")
+            let target = try XCTUnwrap(error.verifyTarget)
+            XCTAssertEqual(target.source, .plugin(cancelID))
+            XCTAssertEqual(target.url, "https://cancel.example.com/home")
+        }
+        XCTAssertEqual(verifyCalls.count, 3)
+
+        // Immediate retry hits 15s cancel cooldown without re-opening the verification UI.
+        await expectCode("E_CF_REQUIRED") {
+            try await pCancel.evalForTest("(async () => (await host.http.get('https://cancel.example.com/home')).body)()")
+        }
+        XCTAssertEqual(verifyCalls.count, 3, "cancel cooldown must prevent immediate popup storm")
+
+        // Clearing cooldown (e.g. user taps 重试 / 去验证) allows prompting again and succeeding.
+        await MainActor.run { PluginVerifyHost.shared.clearCooldown(for: cancelID) }
+        shouldApprove = true
+        let recovered = try await pCancel.evalForTest("(async () => (await host.http.get('https://cancel.example.com/home')).body)()")
+        XCTAssertEqual(recovered as? String, "ok:cancel.example.com")
+        XCTAssertEqual(verifyCalls.count, 4)
+    }
+
+    func testPluginCFFilterAllowedCookiesUnpartitionsAndScopes() throws {
+        var partitionedProps: [HTTPCookiePropertyKey: Any] = [
+            .domain: ".example.com",
+            .path: "/",
+            .name: "cf_clearance",
+            .value: "chip-token",
+            .secure: "TRUE",
+            .expires: Date().addingTimeInterval(3600),
+        ]
+        partitionedProps[HTTPCookiePropertyKey("StoragePartition")] = "https://www.example.com"
+        let apexClearance = try XCTUnwrap(HTTPCookie(properties: partitionedProps))
+        let exactHostCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: "www.example.com", .path: "/", .name: "sid", .value: "1",
+        ]))
+        let thirdPartyCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: ".evil.test", .path: "/", .name: "track", .value: "bad",
+        ]))
+        let cfHostCookie = try XCTUnwrap(HTTPCookie(properties: [
+            .domain: ".cloudflare.com", .path: "/", .name: "__cf_bm", .value: "x",
+        ]))
+        let filtered = PluginCF.filterAllowedCookies(
+            [apexClearance, exactHostCookie, thirdPartyCookie, cfHostCookie],
+            domains: ["www.example.com"]
+        )
+        XCTAssertEqual(Set(filtered.map(\.name)), ["cf_clearance", "sid"])
+        let clearance = try XCTUnwrap(filtered.first { $0.name == "cf_clearance" })
+        XCTAssertNil(clearance.properties?[HTTPCookiePropertyKey("StoragePartition")])
     }
 }

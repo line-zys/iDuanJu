@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - feat/android-offline-download
+      - feat/duanjuzhijia-skin
     paths:
       - 'android/**'
       # 改本文件自身也要能触发：否则调整构建步骤必须先碰一下 android/ 才会生效。

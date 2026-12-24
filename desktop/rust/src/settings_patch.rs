@@ -25,18 +25,33 @@ mod tests {
     #[test]
     fn patch_only_touches_given_fields() {
         let current = AppSettings {
-            enable_tvbox: true,
+            show_adult: true,
             home_source_order: vec!["a".into()],
             ..Default::default()
         };
-        let next = apply_settings_patch(&current, &json!({ "darkMode": false })).unwrap();
+        let next = apply_settings_patch(&current, &json!({ "darkMode": false, "musicVolume": 0.4 })).unwrap();
         assert!(!next.dark_mode);
-        assert!(next.enable_tvbox, "未传的字段保持不变");
+        assert!((next.music_volume - 0.4).abs() < 1e-6);
+        assert!(next.show_adult, "未传的字段保持不变");
         assert_eq!(next.home_source_order, vec!["a".to_string()]);
     }
 
     #[test]
     fn rejects_non_object_patch() {
         assert!(apply_settings_patch(&AppSettings::default(), &json!([1])).is_err());
+    }
+
+    #[test]
+    fn patches_large_danmaku_font_and_speed() {
+        let base = AppSettings::default();
+        assert!((base.danmaku_speed - 1.0).abs() < 1e-6);
+        let next = apply_settings_patch(
+            &base,
+            &json!({ "danmakuFontSize": 44.0, "danmakuSpeed": 1.55, "danmakuTopRatio": 1.0 }),
+        )
+        .unwrap();
+        assert!((next.danmaku_font_size - 44.0).abs() < 1e-6);
+        assert!((next.danmaku_speed - 1.55).abs() < 1e-6);
+        assert!((next.danmaku_top_ratio - 1.0).abs() < 1e-6);
     }
 }

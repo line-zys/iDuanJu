@@ -2,9 +2,9 @@ package app.iduanju.tv
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.core.hls.HLSAdFilter
 import app.iduanju.core.sync.SyncV2Manifest
+import app.iduanju.core.tg.TGChannel
 import app.iduanju.data.AppBackup
 import app.iduanju.data.WebDAVSync
 import app.iduanju.tv.support.MockWebDav
@@ -24,8 +24,9 @@ import org.junit.runner.RunWith
 
 private const val USERNAME = "demo@tv.com"
 private const val PASSWORD = "pass"
-private const val SITE_A = "idjsynctesta"
-private const val SITE_B = "idjsynctestb"
+private const val CHANNEL_A = "idjsynctesta"
+private const val CHANNEL_B = "idjsynctestb"
+private const val LOCAL_TITLE = "本机改的名字"
 private const val REMOTE_NAME = "另一台设备改的名字"
 private const val MAX_ROUNDS = 3
 
@@ -61,17 +62,17 @@ class TvConfigSyncTest {
         dav.shutdown()
     }
 
-    /** a. 建立基线后本机关掉一个采集站、关掉去广告，云端还是旧值：同步后本机不被还原，云端拿到新值。 */
+    /** a. 建立基线后本机修改频道标题、关掉去广告，云端还是旧值：同步后本机不被还原，云端拿到新值。 */
     @Test fun localChangeSurvivesStaleCloud() = runBlocking {
         sync.syncNow()
-        assertEquals(true, app.cms.site(SITE_A)?.enabled)
-        app.cms.setEnabled(SITE_A, false)
+        assertNotNull(app.tg.channel(CHANNEL_A))
+        app.tg.upsertMeta(TGChannel(CHANNEL_A, title = LOCAL_TITLE))
         app.settings.adStripEnabled = false
         sync.syncNow()
-        assertEquals("本机关掉的采集站被云端旧值还原了", false, app.cms.site(SITE_A)?.enabled)
+        assertEquals("本机修改的频道名被云端旧值还原了", LOCAL_TITLE, app.tg.channel(CHANNEL_A)?.title)
         assertFalse("本机关掉的去广告被云端旧值还原了", app.settings.adStripEnabled)
         val cloud = cloudPortable()
-        assertEquals(false, cloudSite(cloud, SITE_A)?.optBoolean("enabled"))
+        assertEquals(LOCAL_TITLE, cloudChannel(cloud, CHANNEL_A)?.optString("title"))
         assertFalse(cloud.getBoolean("adStripEnabled"))
     }
 
@@ -79,28 +80,28 @@ class TvConfigSyncTest {
     @Test fun remoteChangeIsAdopted() = runBlocking {
         sync.syncNow()
         editCloud { portable ->
-            cloudSite(portable, SITE_A)?.put("name", REMOTE_NAME)
+            cloudChannel(portable, CHANNEL_A)?.put("title", REMOTE_NAME)
             portable.put("adStripEnabled", false)
         }
         sync.syncNow()
-        assertEquals(REMOTE_NAME, app.cms.site(SITE_A)?.name)
+        assertEquals(REMOTE_NAME, app.tg.channel(CHANNEL_A)?.title)
         assertFalse(app.settings.adStripEnabled)
     }
 
-    /** c. 云端带着某个采集站的删除记录：同步后本机删除它，原生段里的旧副本也不会把它加回来。 */
+    /** c. 云端带着某个频道的删除记录：同步后本机删除它，原生段里的旧副本也不会把它加回来。 */
     @Test fun remoteTombstoneDeletesItem() = runBlocking {
         sync.syncNow()
-        assertNotNull(app.cms.site(SITE_B))
+        assertNotNull(app.tg.channel(CHANNEL_B))
         val deletedAt = System.currentTimeMillis()
         editCloud { portable ->
-            portable.put("cmsSites", JSONArray().put(site(SITE_A)))
-            portable.put("configTombstones", JSONObject().put("cmsSites", JSONObject().put(SITE_B, deletedAt)))
+            portable.put("tgChannels", JSONArray().put(channel(CHANNEL_A)))
+            portable.put("configTombstones", JSONObject().put("tgChannels", JSONObject().put(CHANNEL_B, deletedAt)))
         }
         sync.syncNow()
-        assertNull("云端删除记录没有生效", app.cms.site(SITE_B))
+        assertNull("云端删除记录没有生效", app.tg.channel(CHANNEL_B))
         val cloud = cloudPortable()
-        assertNull(cloudSite(cloud, SITE_B))
-        assertEquals(deletedAt, cloud.getJSONObject("configTombstones").getJSONObject("cmsSites").getLong(SITE_B))
+        assertNull(cloudChannel(cloud, CHANNEL_B))
+        assertEquals(deletedAt, cloud.getJSONObject("configTombstones").getJSONObject("tgChannels").getLong(CHANNEL_B))
     }
 
     /** d. 无变化零 PUT；有变化时提交 manifest 带 If-Match；412 整轮重来；连续 412 给出中文提示。 */
@@ -150,15 +151,15 @@ class TvConfigSyncTest {
     }
 
     private fun removeTestSites() {
-        listOf(SITE_A, SITE_B).forEach { key -> if (app.cms.site(key) != null) app.cms.remove(key) }
+        listOf(CHANNEL_A, CHANNEL_B).forEach { id -> if (app.tg.channel(id) != null) app.tg.remove(id) }
     }
 
-    private fun site(key: String): JSONObject = CMSSite(key, key.uppercase(), "http://127.0.0.1:9/$key", origin = "sync-test").toJSON()
+    private fun channel(username: String): JSONObject = TGChannel(username, title = username.uppercase(), addedAt = 1_700_000_000_000L).toJSON()
 
-    /** 云端初始文件：只有两个采集站和去广告开关的便携段（v1 形态，验证只读回退与迁移）。 */
+    /** 云端初始文件：只有两个频道和去广告开关的便携段（v1 形态，验证只读回退与迁移）。 */
     private fun cloudArchive(): ByteArray {
         val portable = JSONObject()
-            .put("cmsSites", JSONArray().put(site(SITE_A)).put(site(SITE_B)))
+            .put("tgChannels", JSONArray().put(channel(CHANNEL_A)).put(channel(CHANNEL_B)))
             .put("adStripEnabled", true)
         return encode(JSONObject().put("magic", AppBackup.MAGIC_STRING).put("portable", portable))
     }
@@ -184,9 +185,9 @@ class TvConfigSyncTest {
     private fun cloudPortable(): JSONObject =
         (dav.v2Archive() ?: decodeCloud()).getJSONObject("portable")
 
-    private fun cloudSite(portable: JSONObject, key: String): JSONObject? {
-        val sites = portable.optJSONArray("cmsSites") ?: return null
-        return (0 until sites.length()).map(sites::getJSONObject).firstOrNull { it.optString("key") == key }
+    private fun cloudChannel(portable: JSONObject, username: String): JSONObject? {
+        val channels = portable.optJSONArray("tgChannels") ?: return null
+        return (0 until channels.length()).map(channels::getJSONObject).firstOrNull { it.optString("username").equals(username, ignoreCase = true) }
     }
 
     private fun encode(root: JSONObject): ByteArray = AppBackup.encodeArchive(root.toString().toByteArray(Charsets.UTF_8))

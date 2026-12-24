@@ -2,7 +2,7 @@
 
 use super::music::PORTABLE_REQUIRED_TEXT;
 use super::test_support::{
-    bundle_text, bundle_text_of_type, cms, edit_portable, phone_archive, sync_round, temp_store,
+    bundle_text, bundle_text_of_type, edit_portable, phone_archive, sub, sync_round, temp_store,
 };
 use crate::library::{decode_idjbackup, encode_idjbackup};
 use crate::models::MusicTrack;
@@ -112,12 +112,13 @@ fn native_sections_only_come_from_the_same_round() {
 #[test]
 fn exported_collections_keep_remote_entries_and_unknown_fields() {
     let mut t = temp_store("passthru");
-    t.store.state.maccms_sites = vec![cms("mine", "本机")];
+    t.store.state.subscriptions = vec![sub("mine", "本机")];
     let foreign = json!({ "id": "ebook.x", "enabled": true, "bundleText": bundle_text_of_type("ebook.x", "1", "ebook") });
     let remote = phone_archive(json!({
         "pluginBundles": [foreign, { "id": "p1", "bundleText": bundle_text("p1", "1"), "futureField": 7 }],
         "cmsSites": [{ "key": "c1", "name": "C1", "api": "https://c1/api", "categories": [1, 2] }],
-        "tgChannels": [{ "username": "chan" }],
+        "tgChannels": [{ "username": "AV16899", "title": "精选剧场", "subscribers": "88K" }],
+        "legadoReplaceRulesJson": "[{\"name\":\"r1\"}]",
         "homePrefs": { "homeFolders": [{ "id": "empty", "name": "空", "sourceKeys": [] }] },
         "music": { "lxSources": [{ "id": "lx1", "name": "LX", "script": "s", "enabled": true, "addedAtMs": 1,
             "sources": { "kw": {} }, "homepage": "https://lx", "description": "d" }] }
@@ -138,9 +139,24 @@ fn exported_collections_keep_remote_entries_and_unknown_fields() {
         "桌面不支持的插件也要原样带上"
     );
     assert_eq!(p["pluginBundles"][0]["futureField"], json!(7));
-    assert_eq!(ids("cmsSites", "key"), vec!["mine", "c1"]);
-    assert_eq!(p["cmsSites"][1]["categories"], json!([1, 2]), "未知字段原样保留");
-    assert_eq!(p["tgChannels"], json!([{ "username": "chan" }]));
+    assert_eq!(
+        p["cmsSites"][0]["categories"],
+        json!([1, 2]),
+        "已移除的远端 cmsSites 未知段原样透传"
+    );
+    assert_eq!(t.store.state.tg_channels.len(), 1);
+    assert_eq!(t.store.state.tg_channels[0].username, "AV16899");
+    assert_eq!(t.store.state.tg_channels[0].title, "精选剧场");
+    assert_eq!(
+        p["tgChannels"][0]["subscribers"],
+        json!("88K"),
+        "TG 频道未知远端字段原样保留"
+    );
+    assert_eq!(
+        p["legadoReplaceRulesJson"],
+        json!("[{\"name\":\"r1\"}]"),
+        "桌面未建模的顶层便携段原样透传"
+    );
     assert_eq!(p["homePrefs"]["homeFolders"][0]["id"], json!("empty"));
     let lx = &p["music"]["lxSources"][0];
     assert_eq!(
@@ -160,6 +176,76 @@ fn exported_collections_keep_remote_entries_and_unknown_fields() {
             .len(),
         2
     );
+}
+
+#[test]
+fn tg_channels_three_way_sync_case_insensitive_id_and_tombstones() {
+    use crate::telegram::models::TgChannel;
+
+    let mut t = temp_store("tg_sync");
+    let mut local_ch = TgChannel::new("AV16899");
+    local_ch.title = "短剧精选".into();
+    local_ch.is_adult = false;
+    local_ch.ad_block = true;
+    t.store.state.tg_channels = vec![local_ch, TgChannel::new("DramaDaily")];
+
+    let remote = phone_archive(json!({
+        "tgChannels": [
+            { "username": "av16899", "title": "短剧精选", "isAdult": true, "adBlock": true },
+            { "username": "PhoneOnly", "title": "手机频道", "isAdult": false, "adBlock": false }
+        ]
+    }));
+    let first = sync_round(&mut t.store, Some(&remote), None);
+    assert_eq!(
+        t.store.state.tg_channels.len(),
+        3,
+        "大小写不同的同一频道 username 不能翻倍"
+    );
+    let av = t
+        .store
+        .state
+        .tg_channels
+        .iter()
+        .find(|c| c.username.eq_ignore_ascii_case("av16899"))
+        .unwrap();
+    assert!(av.is_adult, "无基线首次合并取远端 isAdult");
+
+    // 桌面删除 DramaDaily 并修改 av16899 的 adBlock -> false
+    t.store
+        .state
+        .tg_channels
+        .retain(|c| !c.username.eq_ignore_ascii_case("dramadaily"));
+    t.store
+        .state
+        .tg_channels
+        .iter_mut()
+        .find(|c| c.username.eq_ignore_ascii_case("av16899"))
+        .unwrap()
+        .ad_block = false;
+
+    let second = sync_round(&mut t.store, Some(&first.upload), Some(&first.base));
+    assert!(t
+        .store
+        .state
+        .tg_channels
+        .iter()
+        .all(|c| !c.username.eq_ignore_ascii_case("dramadaily")));
+    assert!(
+        second.upload["portable"]["configTombstones"]["tgChannels"]["dramadaily"].is_i64(),
+        "删除频道需写入小写 username 墓碑"
+    );
+    let av_uploaded = second.upload["portable"]["tgChannels"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| {
+            v["username"]
+                .as_str()
+                .unwrap_or("")
+                .eq_ignore_ascii_case("av16899")
+        })
+        .unwrap();
+    assert_eq!(av_uploaded["adBlock"], json!(false));
 }
 
 #[test]
@@ -196,151 +282,8 @@ fn plugin_cookies_carry_expires_ms() {
 }
 
 #[test]
-fn cms_sites_dedup_legacy_uuid_against_mobile_md5_and_heal_doubled_remote() {
-    use crate::maccms_tvbox::{cms_site_key, normalize_maccms_api};
-    use crate::models::{FavoriteMedia, HomeFolderConfig, MacCmsSite, WatchProgress};
-
-    let count = 168usize;
-    let mut mobile_sites = Vec::with_capacity(count);
-    let mut legacy_pc_sites = Vec::with_capacity(count);
-    let mut legacy_keys = Vec::with_capacity(count);
-    let mut mobile_keys = Vec::with_capacity(count);
-    for i in 0..count {
-        let api = format!("https://site{i}.example.com/api.php/provide/vod");
-        let mkey = cms_site_key(&api);
-        let lkey = format!("cms_{:032x}", i + 1);
-        mobile_keys.push(mkey.clone());
-        legacy_keys.push(lkey.clone());
-        mobile_sites.push(json!({
-            "key": mkey,
-            "name": format!("采集站 {i}"),
-            "api": api,
-            "adult": false,
-            "enabled": true,
-            "origin": "订阅"
-        }));
-        legacy_pc_sites.push(MacCmsSite {
-            key: lkey,
-            name: format!("采集站 {i}"),
-            api: format!("http://site{i}.example.com/api.php/provide/vod?ac=list"),
-            adult: false,
-            enabled: true,
-            origin: Some("订阅".into()),
-        });
-    }
-
-    // 场景 1：旧版 PC 已有 168 个随机 cms_<uuid> 采集站，手机同步过来 168 个 MD5 key 采集站，不能翻倍成 336
-    let mut t = temp_store("cms_dedup_168");
-    t.store.state.maccms_sites = legacy_pc_sites.clone();
-    t.store
-        .state
-        .settings
-        .home_aliases
-        .insert(legacy_keys[0].clone(), "常用站".into());
-    t.store.state.settings.home_folders = vec![HomeFolderConfig {
-        id: "f1".into(),
-        name: "采集分组".into(),
-        icon: "folder".into(),
-        source_keys: vec![legacy_keys[0].clone()],
-        last_active_key: Some(legacy_keys[0].clone()),
-        locked: false,
-    }];
-    t.store.state.history.push(WatchProgress {
-        sid: format!("{}:9001", legacy_keys[0]),
-        plugin_id: legacy_keys[0].clone(),
-        title: "测试剧".into(),
-        cover: String::new(),
-        ep_index: 0,
-        ep: 1,
-        sec: 12.0,
-        dur: 60.0,
-        updated_at_ms: 1_700_000_000_000,
-        ep_title: None,
-        ep_group: None,
-    });
-    t.store.state.favorites.push(FavoriteMedia {
-        sid: format!("{}:9001", legacy_keys[0]),
-        plugin_id: legacy_keys[0].clone(),
-        title: "测试剧".into(),
-        cover: String::new(),
-        updated_at_ms: 1_700_000_000_000,
-    });
-
-    let remote = phone_archive(json!({ "cmsSites": mobile_sites }));
-    let r1 = sync_round(&mut t.store, Some(&remote), None);
-    assert_eq!(
-        t.store.state.maccms_sites.len(),
-        count,
-        "同步后 PC 采集站不能翻倍成 336"
-    );
-    assert_eq!(
-        r1.upload["portable"]["cmsSites"].as_array().unwrap().len(),
-        count,
-        "上传云端的采集站不能翻倍成 336"
-    );
-    assert!(t
-        .store
-        .state
-        .maccms_sites
-        .iter()
-        .all(|s| s.key == cms_site_key(&s.api)));
-    assert_eq!(
-        t.store
-            .state
-            .settings
-            .home_aliases
-            .get(&mobile_keys[0])
-            .map(String::as_str),
-        Some("常用站")
-    );
-    assert_eq!(
-        t.store.state.settings.home_folders[0].source_keys,
-        vec![mobile_keys[0].clone()]
-    );
-    assert_eq!(t.store.state.history[0].sid, format!("{}:9001", mobile_keys[0]));
-    assert_eq!(t.store.state.favorites[0].sid, format!("{}:9001", mobile_keys[0]));
-    assert_eq!(
-        r1.upload["portable"]["progress"][0]["sid"],
-        json!(format!("cms:{}:9001", mobile_keys[0])),
-        "CMS 进度回写云端必须带 cms: 前缀"
-    );
-    assert!(
-        r1.upload["portable"].get("configTombstones").is_none(),
-        "云端本身没有旧随机 key 时不应产生多余墓碑"
-    );
-
-    // 场景 2：云端和本机已被旧版翻倍成 336（168 MD5 + 168 cms_<uuid>），同步一次即可自愈回 168 并写墓碑治愈手机端
-    let mut doubled_remote_sites = mobile_sites.clone();
-    for s in &legacy_pc_sites {
-        doubled_remote_sites.push(json!({
-            "key": s.key,
-            "name": s.name,
-            "api": normalize_maccms_api(&s.api),
-            "adult": false,
-            "enabled": true,
-            "origin": "订阅"
-        }));
-    }
-    assert_eq!(doubled_remote_sites.len(), count * 2);
-    let mut t2 = temp_store("cms_heal_336");
-    let doubled_remote = phone_archive(json!({ "cmsSites": doubled_remote_sites }));
-    let heal = sync_round(&mut t2.store, Some(&doubled_remote), None);
-    assert_eq!(t2.store.state.maccms_sites.len(), count, "自愈后 PC 应回到 168");
-    assert_eq!(
-        heal.upload["portable"]["cmsSites"].as_array().unwrap().len(),
-        count,
-        "自愈后云端应回到 168"
-    );
-    let tombs = heal.upload["portable"]["configTombstones"]["cmsSites"]
-        .as_object()
-        .expect("应为清理掉的 168 个旧随机 key 写入墓碑以同步清理手机端");
-    assert_eq!(tombs.len(), count);
-    assert!(tombs.contains_key(&legacy_keys[0]));
-}
-
-#[test]
 fn history_and_favorites_preserve_mobile_portable_sids_and_heal_doubled_remote() {
-    use crate::models::{FavoriteMedia, MacCmsSite, WatchProgress};
+    use crate::models::{FavoriteMedia, WatchProgress};
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD as B64_URL, Engine as _};
 
     let count = 168usize;
@@ -350,7 +293,7 @@ fn history_and_favorites_preserve_mobile_portable_sids_and_heal_doubled_remote()
         let sid = match i % 3 {
             0 => format!("{}", 7_450_000_000_000u64 + i as u64), // 红果纯数字
             1 => format!("plugin:com.example.drama:{}", B64_URL.encode(format!("ep_{i}"))), // 插件 base64url
-            _ => format!("cms:a1b2c3d4e5:{}", 1000 + i),         // 采集站 cms:
+            _ => format!("cms:a1b2c3d4e5:{}", 1000 + i),         // 历史遗留 cms:
         };
         remote_prog.push(json!({
             "sid": sid,
@@ -371,14 +314,6 @@ fn history_and_favorites_preserve_mobile_portable_sids_and_heal_doubled_remote()
     }
 
     let mut t = temp_store("sid_roundtrip_168");
-    t.store.state.maccms_sites.push(MacCmsSite {
-        key: "a1b2c3d4e5".into(),
-        name: "测试站".into(),
-        api: "https://cms.example/api".into(),
-        adult: false,
-        enabled: true,
-        origin: None,
-    });
 
     // 第 1 轮：手机 168 条同步到 PC，PC 写回云端的 sid 必须与手机便携格式完全一致
     let remote = phone_archive(json!({
@@ -400,7 +335,6 @@ fn history_and_favorites_preserve_mobile_portable_sids_and_heal_doubled_remote()
             "PC 导出的 sid 必须是手机便携格式，不能泄漏桌面格式: {sid}"
         );
     }
-    // PC 本机点击采集站历史时 plugin_id 必须是裸 key（可直接命中 maccms_sites）
     let cms_hist = t
         .store
         .state
@@ -599,31 +533,11 @@ fn music_favorites_colon_ids_and_cross_platform_prefixes_do_not_double() {
 #[test]
 fn library_open_auto_cleans_preexisting_duplicates() {
     use crate::library::LibraryStore;
-    use crate::maccms_tvbox::cms_site_key;
-    use crate::models::{FavoriteMedia, MacCmsSite, WatchProgress};
+    use crate::models::{FavoriteMedia, WatchProgress};
 
     let t = temp_store("open_cleanup");
-    let api = "https://dup.example.com/api.php/provide/vod";
-    let mkey = cms_site_key(api);
+    let mkey = "a1b2c3d4e5".to_string();
     let mut store = LibraryStore::open(t.store.data_dir.clone()).unwrap();
-    store.state.maccms_sites = vec![
-        MacCmsSite {
-            key: format!("cms_{:032x}", 1),
-            name: "重复站(旧)".into(),
-            api: "http://dup.example.com/api.php/provide/vod?ac=list".into(),
-            adult: false,
-            enabled: true,
-            origin: None,
-        },
-        MacCmsSite {
-            key: mkey.clone(),
-            name: "重复站".into(),
-            api: api.into(),
-            adult: false,
-            enabled: true,
-            origin: None,
-        },
-    ];
     store.state.history = vec![
         WatchProgress {
             sid: format!("cms:{mkey}:77"),
@@ -690,12 +604,96 @@ fn library_open_auto_cleans_preexisting_duplicates() {
 
     // 重新打开应自动去重并写回 state.json
     let reopened = LibraryStore::open(t.store.data_dir.clone()).unwrap();
-    assert_eq!(reopened.state.maccms_sites.len(), 1);
-    assert_eq!(reopened.state.maccms_sites[0].key, mkey);
     assert_eq!(reopened.state.history.len(), 1);
     assert_eq!(reopened.state.history[0].ep, 2);
     assert_eq!(reopened.state.history[0].plugin_id, mkey);
     assert_eq!(reopened.state.favorites.len(), 1);
     assert_eq!(reopened.state.favorites[0].cover, "https://img/hg.jpg");
     assert_eq!(reopened.state.music_favorites.len(), 1);
+}
+
+#[test]
+fn music_local_playlists_export_in_ios_shape_and_sync_tombstones() {
+    use crate::models::MusicPlaylist;
+
+    let mut t = temp_store("music_playlists_v2");
+    t.store.state.music_local_playlists = vec![MusicPlaylist {
+        id: "pl-desktop-1".into(),
+        plugin_id: "local".into(),
+        plugin_name: "本机歌单".into(),
+        name: "桌面收藏".into(),
+        subtitle: "自建歌单 · 1 首".into(),
+        cover: "https://img.example.com/c1.jpg".into(),
+        track_count: 1,
+        play_count_text: String::new(),
+        is_subscribed: false,
+        created_at_ms: 1_700_000_000_000,
+        tracks: vec![desktop_track("0039MnYb0qxYhV")],
+    }];
+
+    let phone_pl = json!({
+        "id": "pl-phone-1",
+        "name": "手机歌单",
+        "subtitle": "自建歌单 · 1 首",
+        "createdAtMs": 1_700_000_001_000i64,
+        "coverURL": "https://img.example.com/p1.jpg",
+        "tracks": [{
+            "id": "kugou:abc",
+            "source": "kugou",
+            "sourceTrackId": "abc",
+            "title": "夜曲",
+            "artist": "周杰伦",
+            "album": "十一月的萧邦",
+            "coverURL": "",
+            "durationSec": 226.0,
+            "streamURL": "https://x"
+        }]
+    });
+    let remote = phone_archive(json!({ "music": { "playlists": [phone_pl] } }));
+    let r1 = sync_round(&mut t.store, Some(&remote), None);
+
+    // Local store now contains both Desktop + phone playlists
+    assert_eq!(t.store.state.music_local_playlists.len(), 2);
+    let exported_pls = r1.upload["portable"]["music"]["playlists"].as_array().unwrap();
+    assert_eq!(exported_pls.len(), 2);
+    for pl in exported_pls {
+        assert!(pl["id"].is_string());
+        assert!(pl["name"].is_string());
+        assert!(pl["subtitle"].is_string());
+        assert!(pl["createdAtMs"].is_i64());
+        let tracks = pl["tracks"].as_array().unwrap();
+        tracks.iter().for_each(assert_ios_track);
+    }
+    // Mobile track field `streamURL` preserved on round-trip
+    let exported_phone = exported_pls.iter().find(|p| p["id"] == "pl-phone-1").unwrap();
+    assert_eq!(exported_phone["tracks"][0]["streamURL"], json!("https://x"));
+
+    // Idempotent second sync round: no duplicate playlists or tracks
+    let r2 = sync_round(&mut t.store, Some(&r1.upload), Some(&r1.base));
+    assert_eq!(t.store.state.music_local_playlists.len(), 2);
+    assert_eq!(
+        r2.upload["portable"]["music"]["playlists"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Deleting pl-phone-1 locally with tombstone removes it from next upload & emits deletedPlaylists
+    t.store
+        .state
+        .music_local_playlists
+        .retain(|p| p.id != "pl-phone-1");
+    t.store
+        .state
+        .deleted_music_playlists
+        .insert("pl-phone-1".into(), 1_700_000_050_000);
+    let r3 = sync_round(&mut t.store, Some(&r2.upload), Some(&r2.base));
+    let remaining = r3.upload["portable"]["music"]["playlists"].as_array().unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["id"], json!("pl-desktop-1"));
+    assert_eq!(
+        r3.upload["portable"]["music"]["syncMeta"]["deletedPlaylists"]["pl-phone-1"],
+        json!(1_700_000_050_000i64)
+    );
 }

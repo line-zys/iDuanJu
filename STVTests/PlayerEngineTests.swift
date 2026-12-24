@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 @testable import STV
 
@@ -74,16 +75,51 @@ final class PlayerEngineTests: XCTestCase {
         if ProcessInfo.processInfo.environment["STV_ENGINE"] == nil { XCTAssertEqual(PlayerEngineSettings.preferred, .avplayer) }
     }
 
-    func testEngineOrderFollowsTheContainer() {
+    func testEngineOrderFollowsContainerCodecAndStrictLock() {
+        PlayerEngineSettings.resetDecoderMemory()
+        defer { PlayerEngineSettings.resetDecoderMemory() }
         for c in [MediaContainer.hls, .mp4, .audio, .unknown] {
             XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .auto), [.avplayer, .mpv], c.rawValue)
         }
         for c in [MediaContainer.ffmpeg, .dash] {
             XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .auto), [.mpv, .avplayer], c.rawValue)
-            // AVFoundation cannot open these at all, whatever the preference.
-            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .avplayer), [.mpv, .avplayer], c.rawValue)
+            // Strict lock: user-selected AVPlayer or MPVKit never silently crosses to the other core.
+            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .avplayer), [.avplayer], c.rawValue)
+            XCTAssertEqual(PlayerEngineSettings.order(c, preferred: .mpv), [.mpv], c.rawValue)
         }
-        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .mpv), [.mpv, .avplayer])
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .avplayer), [.avplayer])
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .mpv), [.mpv])
+
+        // Codec pre-selection in Auto mode: VP9 / DV Profile 7 / DTS / 4K Dolby route straight to MPVKit.
+        let vp9Stream = HGStream(quality: "4K", url: "https://cdn.example/v.mp4", key: "", width: 3840, height: 2160, codec: "vp9", kind: .mp4Clear)
+        XCTAssertEqual(PlayerEngineSettings.order(.mp4, preferred: .auto, stream: vp9Stream), [.mpv, .avplayer])
+        XCTAssertEqual(PlayerEngineSettings.order(.mp4, preferred: .avplayer, stream: vp9Stream), [.avplayer])
+
+        let hevc4k = HGStream(quality: "4K", url: "https://cdn.example/4k.m3u8", key: "", width: 3840, height: 2160, codec: "hevc", kind: .hls)
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .auto, stream: hevc4k), [.avplayer, .mpv])
+
+        // Session decoder memory: once 4K on a host fails AVPlayer decoding, subsequent episodes jump straight to MPVKit
+        // while 1080P on the same host continues preferring AVPlayer.
+        let h1080 = HGStream(quality: "1080P", url: "https://cdn.example/1080.m3u8", key: "", width: 1920, height: 1080, codec: "h264", kind: .hls)
+        PlayerEngineSettings.rememberAVPlayerDecoderFailure(sourceKey: "tvbox", host: "cdn.example", stream: hevc4k)
+        XCTAssertTrue(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", host: "cdn.example", stream: hevc4k))
+        XCTAssertFalse(PlayerEngineSettings.shouldPreferMPVFromMemory(sourceKey: "tvbox", host: "cdn.example", stream: h1080))
+        XCTAssertEqual(PlayerEngineSettings.order(.hls, preferred: .auto, stream: hevc4k, preferMPV: true), [.mpv, .avplayer])
+    }
+
+    func testDecoderFailureClassificationSeparatesNetworkAndCodecErrors() {
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.decoderNotFound)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.formatUnsupported)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(AVError(.fileFormatNotRecognized)))
+        XCTAssertTrue(PlaybackCoordinator.isDecoderFailure(NSError(
+            domain: AVFoundationErrorDomain,
+            code: AVError.unknown.rawValue,
+            userInfo: [NSUnderlyingErrorKey: NSError(domain: "CoreMediaErrorDomain", code: -12911)]
+        )))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(URLError(.timedOut)))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(URLError(.cannotConnectToHost)))
+        XCTAssertFalse(PlaybackCoordinator.isDecoderFailure(NSError(domain: "CoreMediaErrorDomain", code: -12660)))
+        XCTAssertTrue(PlaybackCoordinator.sourceIsDead(NSError(domain: "CoreMediaErrorDomain", code: -12661)))
     }
 
     func testContainerDetection() throws {
@@ -105,27 +141,6 @@ final class PlayerEngineTests: XCTestCase {
         XCTAssertEqual(try c("https://v.example/x", HGStream(url: "https://v.example/x", key: "", kind: .hls)), .hls)
         // Hongguo CDN URLs carry `mime_type=video_mp4` in query without `.mp4` path extension.
         XCTAssertEqual(try c("https://v3-vod.hongguoduanju.com/abc123?mime_type=video_mp4&br=1200"), .mp4)
-    }
-
-    func testTVBoxStreamFormatPrefersExplicitContainerOverBoilerplateSpiderHint() {
-        // Explicit path extensions win over generic spider boilerplate formats.
-        let mkv = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/movie.mkv?token=1", spiderFormat: "application/x-mpegURL")
-        XCTAssertFalse(mkv.hls)
-        XCTAssertEqual(mkv.mime, "video/x-matroska")
-
-        let mp4 = TVBoxEngine.resolveStreamFormat(url: "https://cdn.example.com/ep1.mp4", spiderFormat: "application/x-mpegURL")
-        XCTAssertFalse(mp4.hls)
-        XCTAssertEqual(mp4.mime, "video/mp4")
-
-        // Unknown spider hint ("application/octet-stream") falls back to URL HLS markers.
-        let hls = TVBoxEngine.resolveStreamFormat(url: "https://m3u8.example.com/m3u8/109301?auth=1&.m3u8", spiderFormat: "application/octet-stream")
-        XCTAssertTrue(hls.hls)
-        XCTAssertEqual(hls.mime, "application/x-mpegURL")
-
-        // Extensionless stream still honors valid spider MIME hint.
-        let live = TVBoxEngine.resolveStreamFormat(url: "https://live.example.com/channel/1", spiderFormat: "application/x-mpegURL")
-        XCTAssertTrue(live.hls)
-        XCTAssertEqual(live.mime, "application/x-mpegURL")
     }
 
     func testContainerSniffing() {

@@ -1,6 +1,9 @@
 package app.iduanju.ui.player
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Paint
+import android.graphics.Typeface
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -28,16 +31,17 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
@@ -53,13 +57,23 @@ import app.iduanju.core.hongguo.*
 import app.iduanju.core.plugin.PluginVideo
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.GlassStyle
+import app.iduanju.ui.components.GlassBlurMode
 import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.glassPill
 import app.iduanju.ui.components.pressClick
 import app.iduanju.ui.theme.IdjColors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 /** Persisted reactive danmaku settings (stored in SharedPreferences("idj") under `stv.danmaku.*`). */
@@ -69,6 +83,7 @@ object DanmakuPrefs {
     private const val KEY_OPACITY = "stv.danmaku.opacity"
     private const val KEY_FONT_SCALE = "stv.danmaku.fontScale"
     private const val KEY_SPEED_LEVEL = "stv.danmaku.speedLevel"
+    private const val KEY_SPEED_KEY = "stv.danmaku.speedKey"
     private const val KEY_AVOID_SUBTITLE = "stv.danmaku.avoidSubtitle"
     private const val KEY_BLOCK_COLOR = "stv.danmaku.blockColor"
     private const val KEY_MERGE_DUPLICATES = "stv.danmaku.mergeDuplicates"
@@ -78,24 +93,59 @@ object DanmakuPrefs {
     const val DEFAULT_AREA_LEVEL = 1
     const val DEFAULT_OPACITY = 0.85f
     const val DEFAULT_FONT_SCALE = 1.0f
-    const val DEFAULT_SPEED_LEVEL = 2
+    const val DEFAULT_SPEED_LEVEL = 3
     const val DEFAULT_AVOID_SUBTITLE = true
     const val DEFAULT_BLOCK_COLOR = false
     const val DEFAULT_MERGE_DUPLICATES = true
     const val DEFAULT_LIKES_PRIORITY = true
     const val BASE_FONT_SP = 16f
+    const val MIN_FONT_SCALE = 0.60f
+    const val MAX_FONT_SCALE = 2.50f
 
     val AREA_STEPS = listOf("1/4", "1/3", "半屏", "3/4", "全屏")
     val AREA_LABELS = listOf("1/4屏", "1/3屏", "半屏", "3/4屏", "全屏")
     val AREA_FRACTIONS = listOf(0.25f, 0.34f, 0.50f, 0.75f, 1.0f)
 
-    val SPEED_LABELS = listOf("极慢", "较慢", "适中", "较快", "极快")
-    val SPEED_DURATIONS = listOf(12.5, 10.5, 8.5, 6.5, 5.0)
+    val FONT_PRESETS: List<Pair<String, Float>> = listOf(
+        "小" to 0.80f,
+        "标准" to 1.00f,
+        "大" to 1.30f,
+        "特大" to 1.65f,
+        "超大" to 2.00f,
+        "巨幕" to 2.50f,
+    )
+    val TV_FONT_PRESETS: List<Pair<String, Float>> = listOf(
+        "较小 · 13sp" to 0.80f,
+        "标准 · 16sp" to 1.00f,
+        "偏大 · 21sp" to 1.30f,
+        "大号 · 26sp" to 1.65f,
+        "超大 · 32sp" to 2.00f,
+        "客厅大屏 · 36sp" to 2.25f,
+        "巨幕 · 40sp" to 2.50f,
+    )
+
+    val SPEED_KEYS = listOf("ultraSlow", "verySlow", "slow", "medium", "fast", "veryFast", "turbo")
+    val SPEED_LABELS = listOf("超慢", "极慢", "较慢", "适中", "较快", "极快", "飞速")
+    val SPEED_DURATIONS = listOf(16.0, 12.5, 10.5, 8.5, 6.5, 5.0, 3.8)
+    val SPEED_DURATION_LABELS = listOf("16s", "12.5s", "10.5s", "8.5s", "6.5s", "5s", "3.8s")
 
     private val sp by lazy { IdjApp.instance.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE) }
 
     private fun parseBlockWords(raw: String?): List<String> =
         raw.orEmpty().lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
+
+    private fun loadSavedSpeedLevel(): Int {
+        val savedKey = sp.getString(KEY_SPEED_KEY, null)
+        if (!savedKey.isNullOrEmpty()) {
+            val idx = SPEED_KEYS.indexOf(savedKey)
+            if (idx >= 0) return idx
+        }
+        if (sp.contains(KEY_SPEED_LEVEL)) {
+            // Migrate legacy 5-step index (0..4: 极慢..极快) into 7-step index (1..5) so saved user speeds never shift.
+            return (sp.getInt(KEY_SPEED_LEVEL, 2).coerceIn(0, 4) + 1).coerceIn(0, SPEED_LABELS.lastIndex)
+        }
+        return DEFAULT_SPEED_LEVEL
+    }
 
     private val areaLevelState by lazy {
         mutableIntStateOf(sp.getInt(KEY_AREA_LEVEL, DEFAULT_AREA_LEVEL).coerceIn(0, 4))
@@ -104,10 +154,10 @@ object DanmakuPrefs {
         mutableFloatStateOf(sp.getFloat(KEY_OPACITY, DEFAULT_OPACITY).coerceIn(0.20f, 1.0f))
     }
     private val fontScaleState by lazy {
-        mutableFloatStateOf(sp.getFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE).coerceIn(0.65f, 1.40f))
+        mutableFloatStateOf(sp.getFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE).coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE))
     }
     private val speedLevelState by lazy {
-        mutableIntStateOf(sp.getInt(KEY_SPEED_LEVEL, DEFAULT_SPEED_LEVEL).coerceIn(0, 4))
+        mutableIntStateOf(loadSavedSpeedLevel())
     }
     private val avoidSubtitleState by lazy {
         mutableStateOf(sp.getBoolean(KEY_AVOID_SUBTITLE, DEFAULT_AVOID_SUBTITLE))
@@ -148,7 +198,7 @@ object DanmakuPrefs {
     var fontScale: Float
         get() = fontScaleState.floatValue
         set(value) {
-            val v = value.coerceIn(0.65f, 1.40f)
+            val v = value.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
             if (fontScaleState.floatValue != v) {
                 fontScaleState.floatValue = v
                 sp.edit().putFloat(KEY_FONT_SCALE, v).apply()
@@ -158,10 +208,13 @@ object DanmakuPrefs {
     var speedLevel: Int
         get() = speedLevelState.intValue
         set(value) {
-            val v = value.coerceIn(0, 4)
+            val v = value.coerceIn(0, SPEED_LABELS.lastIndex)
             if (speedLevelState.intValue != v) {
                 speedLevelState.intValue = v
-                sp.edit().putInt(KEY_SPEED_LEVEL, v).apply()
+                sp.edit()
+                    .putString(KEY_SPEED_KEY, SPEED_KEYS[v])
+                    .putInt(KEY_SPEED_LEVEL, (v - 1).coerceIn(0, 4))
+                    .apply()
             }
         }
 
@@ -213,11 +266,13 @@ object DanmakuPrefs {
 
     val areaFraction: Float get() = AREA_FRACTIONS[areaLevel.coerceIn(0, 4)]
     val areaLabel: String get() = AREA_LABELS[areaLevel.coerceIn(0, 4)]
-    val durationSec: Double get() = SPEED_DURATIONS[speedLevel.coerceIn(0, 4)]
-    val speedLabel: String get() = SPEED_LABELS[speedLevel.coerceIn(0, 4)]
-    val fontSp: Float get() = BASE_FONT_SP * fontScale.coerceIn(0.65f, 1.40f)
+    val durationSec: Double get() = SPEED_DURATIONS[speedLevel.coerceIn(0, SPEED_DURATIONS.lastIndex)]
+    val speedLabel: String get() = SPEED_LABELS[speedLevel.coerceIn(0, SPEED_LABELS.lastIndex)]
+    val speedDurationLabel: String get() = SPEED_DURATION_LABELS[speedLevel.coerceIn(0, SPEED_DURATION_LABELS.lastIndex)]
+    val fontSp: Float get() = BASE_FONT_SP * fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+    val fontPercent: Int get() = (fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) * 100f).roundToInt()
 
-    fun summary(): String = "$areaLabel · $speedLabel"
+    fun summary(): String = "$areaLabel · ${fontSp.roundToInt()}sp · $speedLabel"
 
     fun addBlockWord(word: String): Boolean {
         val trimmed = word.trim()
@@ -245,7 +300,8 @@ object DanmakuPrefs {
             .putInt(KEY_AREA_LEVEL, DEFAULT_AREA_LEVEL)
             .putFloat(KEY_OPACITY, DEFAULT_OPACITY)
             .putFloat(KEY_FONT_SCALE, DEFAULT_FONT_SCALE)
-            .putInt(KEY_SPEED_LEVEL, DEFAULT_SPEED_LEVEL)
+            .putString(KEY_SPEED_KEY, SPEED_KEYS[DEFAULT_SPEED_LEVEL])
+            .putInt(KEY_SPEED_LEVEL, (DEFAULT_SPEED_LEVEL - 1).coerceIn(0, 4))
             .putBoolean(KEY_AVOID_SUBTITLE, DEFAULT_AVOID_SUBTITLE)
             .putBoolean(KEY_BLOCK_COLOR, DEFAULT_BLOCK_COLOR)
             .putBoolean(KEY_MERGE_DUPLICATES, DEFAULT_MERGE_DUPLICATES)
@@ -266,6 +322,96 @@ object DanmakuPrefs {
     }
 }
 
+/**
+ * Shared in-memory danmaku cache & prefetch hub across official 红果, idj1 plugins, and external URLs.
+ * Lets [PlayerSession.prefetch] warm episode i+1 comments ahead of gapless transitions.
+ */
+internal object DanmakuCache {
+    private const val MAX_ENTRIES = 64
+    private const val OK_TTL_MS = 5 * 60_000L
+    private const val ERR_TTL_MS = 15_000L
+
+    private class Entry(val result: HGDanmakuResult, val atMs: Long = System.currentTimeMillis()) {
+        fun fresh(): Boolean = System.currentTimeMillis() - atMs < (if (result.error.isEmpty()) OK_TTL_MS else ERR_TTL_MS)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val cache = object : LinkedHashMap<String, Entry>(MAX_ENTRIES + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Entry>?): Boolean = size > MAX_ENTRIES
+    }
+    private val inflight = ConcurrentHashMap<String, Deferred<HGDanmakuResult>>()
+
+    private fun key(seriesId: String, vid: String, externalUrl: String?): String =
+        "$seriesId|$vid|${externalUrl.orEmpty()}"
+
+    private fun isSupported(seriesId: String, vid: String, externalUrl: String?): Boolean =
+        vid.isNotEmpty() && (externalUrl != null || seriesId.all { it.isDigit() } || PluginVideo.isPlugin(seriesId))
+
+    fun peek(seriesId: String, vid: String, externalUrl: String?): HGDanmakuResult? {
+        if (!isSupported(seriesId, vid, externalUrl)) return null
+        val k = key(seriesId, vid, externalUrl)
+        synchronized(cache) {
+            cache[k]?.takeIf { it.fresh() }?.let { return it.result }
+        }
+        if (externalUrl == null && !PluginVideo.isPlugin(seriesId)) {
+            return DanmakuPrefs.client.peekCached(seriesId, vid)
+        }
+        return null
+    }
+
+    fun prefetch(seriesId: String, vid: String, externalUrl: String?, externalLan: Boolean) {
+        if (!isSupported(seriesId, vid, externalUrl)) return
+        if (peek(seriesId, vid, externalUrl) != null) return
+        val k = key(seriesId, vid, externalUrl)
+        if (inflight[k]?.isActive == true) return
+        val job = scope.async {
+            val r = fetchBlocking(seriesId, vid, externalUrl, externalLan, onPartial = null)
+            store(k, r)
+            r
+        }
+        if (inflight.putIfAbsent(k, job) != null) {
+            job.cancel()
+        } else {
+            job.invokeOnCompletion { inflight.remove(k, job) }
+        }
+    }
+
+    suspend fun fetchProgressive(
+        seriesId: String,
+        vid: String,
+        externalUrl: String?,
+        externalLan: Boolean,
+        onPartial: (HGDanmakuResult) -> Unit,
+    ): HGDanmakuResult {
+        peek(seriesId, vid, externalUrl)?.let { return it }
+        val k = key(seriesId, vid, externalUrl)
+        inflight[k]?.takeIf { it.isActive }?.let { pending ->
+            return pending.await()
+        }
+        return withContext(Dispatchers.IO) {
+            val r = fetchBlocking(seriesId, vid, externalUrl, externalLan, onPartial)
+            store(k, r)
+            r
+        }
+    }
+
+    private fun store(k: String, r: HGDanmakuResult) {
+        synchronized(cache) { cache[k] = Entry(r) }
+    }
+
+    private fun fetchBlocking(
+        seriesId: String,
+        vid: String,
+        externalUrl: String?,
+        externalLan: Boolean,
+        onPartial: ((HGDanmakuResult) -> Unit)?,
+    ): HGDanmakuResult = when {
+        externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan)
+        PluginVideo.isPlugin(seriesId) -> PluginDanmaku.fetch(seriesId, vid)
+        else -> DanmakuPrefs.client.fetch(seriesId, vid, onPartial = onPartial)
+    }
+}
+
 private data class DanmakuPreviewSample(
     val text: String,
     val color: Color,
@@ -280,7 +426,182 @@ private val PREVIEW_SAMPLES = listOf(
     DanmakuPreviewSample("字号与透明度实时预览", Color.White, 0.86),
 )
 
-/** Scrolling bullet-comment layer synced to the player clock (iOS DanmakuOverlay). Never intercepts touches. */
+private data class DanmakuSpriteKey(
+    val text: String,
+    val badge: String,
+    val bold: Boolean,
+    val colorArgb: Int,
+)
+
+private class DanmakuSprite(
+    val bitmap: ImageBitmap,
+    val widthPx: Int,
+    val heightPx: Int,
+)
+
+/**
+ * Bounded LRU bitmap sprite cache for high-FPS Android danmaku.
+ * Rasterizes each unique comment (stroke + fill + optional ×N badge) ONCE on Android's native Canvas so every
+ * 60/90/120 Hz draw pass emits a single GPU `drawImage` per visible comment with zero per-frame shaping or shadow shaders.
+ * Thread-safe so upcoming comments can be pre-warmed on [Dispatchers.Default] off the UI draw hot path.
+ */
+private class DanmakuSpriteCache(
+    private val fontPx: Float,
+    private val badgeGapPx: Float,
+    private val maxEntries: Int = 180,
+) {
+    private val cache = object : LinkedHashMap<DanmakuSpriteKey, DanmakuSprite>(maxEntries + 1, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<DanmakuSpriteKey, DanmakuSprite>?): Boolean =
+            size > maxEntries
+    }
+
+    private class SpritePainter(fontPx: Float, private val badgeGapPx: Float) {
+        private val strokeWidthPx = (fontPx * 0.14f).coerceIn(2.2f, 5.5f)
+        private val padPx = ceil(strokeWidthPx + 2f).toInt()
+        private val normalTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+        private val boldTypeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+
+        private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = strokeWidthPx
+            color = android.graphics.Color.argb(215, 0, 0, 0)
+            textSize = fontPx
+        }
+        private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            textSize = fontPx
+        }
+        private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeJoin = Paint.Join.ROUND
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = (strokeWidthPx * 0.85f).coerceAtLeast(2.0f)
+            color = android.graphics.Color.argb(215, 0, 0, 0)
+            textSize = fontPx * 0.8f
+            typeface = boldTypeface
+        }
+        private val badgeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+            textSize = fontPx * 0.8f
+            typeface = boldTypeface
+            color = android.graphics.Color.rgb(0xFF, 0xB3, 0x47)
+        }
+
+        fun render(text: String, badge: String, bold: Boolean, colorArgb: Int): DanmakuSprite {
+            val tf = if (bold) boldTypeface else normalTypeface
+            strokePaint.typeface = tf
+            fillPaint.typeface = tf
+            fillPaint.color = colorArgb
+
+            val fm = fillPaint.fontMetrics
+            val textW = fillPaint.measureText(text)
+            val badgeW = if (badge.isNotEmpty()) badgeFillPaint.measureText(badge) else 0f
+            val extraBadgeW = if (badge.isNotEmpty()) badgeGapPx + badgeW else 0f
+            val contentH = fm.descent - fm.ascent
+
+            val bmpW = ceil(textW + extraBadgeW).toInt().coerceAtLeast(1) + padPx * 2
+            val bmpH = ceil(contentH).toInt().coerceAtLeast(1) + padPx * 2
+            val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            val baselineY = padPx - fm.ascent
+
+            canvas.drawText(text, padPx.toFloat(), baselineY, strokePaint)
+            canvas.drawText(text, padPx.toFloat(), baselineY, fillPaint)
+            if (badge.isNotEmpty()) {
+                val bx = padPx + textW + badgeGapPx
+                val bfm = badgeFillPaint.fontMetrics
+                val badgeBaseline = (bmpH - (bfm.descent - bfm.ascent)) * 0.5f - bfm.ascent
+                canvas.drawText(badge, bx, badgeBaseline, badgeStrokePaint)
+                canvas.drawText(badge, bx, badgeBaseline, badgeFillPaint)
+            }
+            return DanmakuSprite(bmp.asImageBitmap(), bmpW, bmpH)
+        }
+    }
+
+    private val drawPainter = SpritePainter(fontPx, badgeGapPx)
+    private val prewarmPainter = SpritePainter(fontPx, badgeGapPx)
+    private val prewarmLock = Any()
+
+    fun getCached(text: String, badge: String, bold: Boolean, colorArgb: Int): DanmakuSprite? {
+        val key = DanmakuSpriteKey(text, badge, bold, colorArgb)
+        return synchronized(cache) { cache[key] }
+    }
+
+    fun getOrRender(text: String, badge: String, bold: Boolean, colorArgb: Int): DanmakuSprite {
+        val key = DanmakuSpriteKey(text, badge, bold, colorArgb)
+        synchronized(cache) { cache[key] }?.let { return it }
+        val sprite = drawPainter.render(text, badge, bold, colorArgb)
+        synchronized(cache) { cache[key] = sprite }
+        return sprite
+    }
+
+    fun prewarm(text: String, badge: String, bold: Boolean, colorArgb: Int) {
+        val key = DanmakuSpriteKey(text, badge, bold, colorArgb)
+        synchronized(cache) { if (cache.containsKey(key)) return }
+        val sprite = synchronized(prewarmLock) { prewarmPainter.render(text, badge, bold, colorArgb) }
+        synchronized(cache) { cache.putIfAbsent(key, sprite) }
+    }
+
+    fun clear() {
+        synchronized(cache) { cache.clear() }
+    }
+}
+
+private data class DanmakuPreparedLayout(
+    val placed: List<DanmakuLayout.Placed> = emptyList(),
+    val colorArgb: IntArray = IntArray(0),
+)
+
+private data class CarryOverComment(
+    val placed: DanmakuLayout.Placed,
+    val colorArgb: Int,
+)
+
+private fun buildDanmakuLayout(
+    raw: List<HGDanmaku>,
+    blockWords: List<String>,
+    mergeDuplicates: Boolean,
+    rows: Int,
+    widthDp: Float,
+    fontSp: Float,
+    duration: Double,
+    likesPriority: Boolean,
+    timeOffset: Double = 0.0,
+    initialLaneTails: Array<DanmakuStageContinuity.LaneTail?>? = null,
+): DanmakuPreparedLayout {
+    if (raw.isEmpty() || widthDp <= 0f) return DanmakuPreparedLayout()
+    val filtered = if (blockWords.isEmpty()) raw else raw.filter { item ->
+        val display = DanmakuText.display(item.text)
+        blockWords.none { kw ->
+            item.text.contains(kw, ignoreCase = true) || display.contains(kw, ignoreCase = true)
+        }
+    }
+    val prepared = if (mergeDuplicates) DanmakuMerger.merge(filtered) else filtered
+    val placed = DanmakuLayout.layout(
+        items = prepared,
+        rows0 = rows,
+        screen = widthDp,
+        font = fontSp,
+        duration = duration,
+        likesPriority = likesPriority,
+        timeOffset = timeOffset,
+        initialLaneTails = initialLaneTails,
+    )
+    val colors = IntArray(placed.size) { idx ->
+        runCatching { android.graphics.Color.parseColor(placed[idx].item.color) }
+            .getOrDefault(android.graphics.Color.WHITE)
+    }
+    return DanmakuPreparedLayout(placed, colors)
+}
+
+/**
+ * Scrolling bullet-comment layer synced to a continuous virtual stage clock (iOS DanmakuOverlay).
+ * Never unmounts across seamless episode transitions: ep N in-flight comments glide off naturally while
+ * ep N+1 comments enter on non-overlapping lanes starting at the monotonically advanced stage offset.
+ * Never intercepts touches.
+ */
 @Composable
 fun DanmakuOverlay(
     player: Player,
@@ -289,30 +610,15 @@ fun DanmakuOverlay(
     laneTop: Dp,
     bottomLimit: Dp,
     previewActive: Boolean = false,
-    /** Comments address delivered by the stream itself (TVBox); wins over the official 红果 comments. */
+    /** Comments address delivered by the stream itself; wins over the official 红果 comments. */
     externalUrl: String? = null,
     externalLan: Boolean = true,
     playing: Boolean = true,
+    transitionSeq: Int = 0,
+    lastTransitionSeamless: Boolean = false,
+    previousEpisodeDurationSec: Double = 0.0,
     onStatus: (String) -> Unit,
 ) {
-    var raw by remember(vid) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
-    LaunchedEffect(seriesId, vid, externalUrl) {
-        if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
-            raw = emptyList()
-            return@LaunchedEffect
-        }
-        onStatus("弹幕加载中…")
-        val r = withContext(Dispatchers.IO) {
-            when {
-                externalUrl != null -> ExternalDanmaku.fetch(externalUrl, externalLan)
-                PluginVideo.isPlugin(seriesId) -> PluginDanmaku.fetch(seriesId, vid)
-                else -> DanmakuPrefs.client.fetch(seriesId, vid)
-            }
-        }
-        raw = r.items
-        onStatus(if (r.items.isEmpty()) r.notice else r.notice.ifEmpty { "本集 ${r.items.size} 条" })
-    }
-
     val areaFraction = DanmakuPrefs.areaFraction
     val opacity = DanmakuPrefs.opacity
     val fontSp = DanmakuPrefs.fontSp
@@ -326,22 +632,20 @@ fun DanmakuOverlay(
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
-    val filtered = remember(raw, blockWords) {
-        if (blockWords.isEmpty()) raw
-        else raw.filter { item ->
-            val display = DanmakuText.display(item.text)
-            blockWords.none { kw ->
-                item.text.contains(kw, ignoreCase = true) || display.contains(kw, ignoreCase = true)
-            }
-        }
-    }
-    val prepared = remember(filtered, mergeDuplicates) {
-        if (mergeDuplicates) DanmakuMerger.merge(filtered) else filtered
-    }
+    // Keyed by seriesId (NEVER by vid) so in-flight comments & stage timeline survive seamless ep transitions.
+    var raw by remember(seriesId) { mutableStateOf<List<HGDanmaku>>(emptyList()) }
+    var stageOffset by remember(seriesId) { mutableDoubleStateOf(0.0) }
+    var layoutStageOffset by remember(seriesId) { mutableDoubleStateOf(0.0) }
+    var carryOver by remember(seriesId) { mutableStateOf<List<CarryOverComment>>(emptyList()) }
+    var carryLaneTails by remember(seriesId) { mutableStateOf<Array<DanmakuStageContinuity.LaneTail?>?>(null) }
+    var appliedTransitionSeq by remember(seriesId) { mutableIntStateOf(transitionSeq) }
+    val latestStageOffset by rememberUpdatedState(stageOffset)
+    val latestSeamless by rememberUpdatedState(lastTransitionSeamless)
 
-    var t by remember(player) { mutableDoubleStateOf(player.currentPosition / 1000.0) }
+    val clockState = remember(player, seriesId) { mutableDoubleStateOf(player.currentPosition / 1000.0) }
     var exoPlaying by remember(player) { mutableStateOf(player.isPlaying) }
     var resumeEpoch by remember { mutableIntStateOf(0) }
+    var discontinuitySeq by remember(player) { mutableIntStateOf(0) }
     DisposableEffect(player) {
         val l = object : androidx.media3.common.Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) { exoPlaying = isPlaying }
@@ -350,7 +654,12 @@ fun DanmakuOverlay(
                 newPosition: androidx.media3.common.Player.PositionInfo,
                 reason: Int,
             ) {
-                t = player.currentPosition / 1000.0
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_SEEK_ADJUSTMENT) {
+                    carryOver = emptyList()
+                    carryLaneTails = null
+                    clockState.doubleValue = latestStageOffset + (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+                    discontinuitySeq++
+                }
             }
         }
         player.addListener(l)
@@ -364,34 +673,25 @@ fun DanmakuOverlay(
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
-    // Frame-clocked only while playing and comments exist; completely idle (0 Hz) when paused or empty.
-    val moving = (playing || exoPlaying) && raw.isNotEmpty()
-    LaunchedEffect(player, moving, resumeEpoch) {
-        t = player.currentPosition / 1000.0
-        if (!moving) return@LaunchedEffect
-        while (isActive) {
-            withFrameNanos { }
-            t = player.currentPosition / 1000.0
-        }
-    }
 
     val currentDuration by rememberUpdatedState(duration)
-    var previewPhase by remember { mutableDoubleStateOf(0.0) }
+    val previewPhaseState = remember { mutableDoubleStateOf(0.0) }
     LaunchedEffect(previewActive) {
         if (!previewActive) return@LaunchedEffect
-        var lastNs = System.nanoTime()
+        var lastNs = 0L
         while (isActive) {
-            withFrameNanos {
-                val nowNs = System.nanoTime()
-                val dtSec = (nowNs - lastNs).coerceIn(0L, 100_000_000L) / 1_000_000_000.0
-                lastNs = nowNs
-                previewPhase = (previewPhase + dtSec / currentDuration) % 1.0
+            withFrameNanos { frameNs ->
+                val dtSec = if (lastNs == 0L) 0.0 else (frameNs - lastNs).coerceIn(0L, 100_000_000L) / 1_000_000_000.0
+                lastNs = frameNs
+                previewPhaseState.doubleValue = (previewPhaseState.doubleValue + dtSec / currentDuration) % 1.0
             }
         }
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val wPx = with(density) { maxWidth.toPx() }
+        val fontPx = with(density) { fontSp.sp.toPx() }
+        val badgeGapPx = with(density) { 4.dp.toPx() }
         val laneH = fontSp * 1.55f
         val availableH = (maxHeight - laneTop).value.coerceAtLeast(0f)
         val subtitleGuard = if (avoidSubtitle) maxOf(maxHeight.value * 0.18f, 72f) else 0f
@@ -402,24 +702,196 @@ fun DanmakuOverlay(
         val targetH = (availableH * areaFraction).coerceAtMost(usableH).coerceAtLeast(laneH)
         val rows = (targetH / laneH).toInt().coerceIn(1, maxRows)
 
-        val placed = remember(prepared, maxWidth, rows, fontSp, duration, likesPriority) {
-            DanmakuLayout.layout(prepared, rows, maxWidth.value, fontSp, duration, likesPriority)
+        val layoutData by produceState(
+            initialValue = if (raw.size <= 250) {
+                buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority, layoutStageOffset, carryLaneTails)
+            } else {
+                DanmakuPreparedLayout()
+            },
+            raw, blockWords, mergeDuplicates, maxWidth, rows, fontSp, duration, likesPriority, layoutStageOffset, carryLaneTails,
+        ) {
+            value = if (raw.size <= 250) {
+                buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority, layoutStageOffset, carryLaneTails)
+            } else {
+                withContext(Dispatchers.Default) {
+                    buildDanmakuLayout(raw, blockWords, mergeDuplicates, rows, maxWidth.value, fontSp, duration, likesPriority, layoutStageOffset, carryLaneTails)
+                }
+            }
         }
-        if (placed.isEmpty() && !previewActive) return@BoxWithConstraints
+        val placed = layoutData.placed
+        val colorArgb = layoutData.colorArgb
 
-        val parsedColors = remember(placed) {
-            placed.map { runCatching { Color(android.graphics.Color.parseColor(it.item.color)) }.getOrDefault(Color.White) }
+        // Handle episode transitions cleanly: seamless auto-advance carries in-flight comments & lane tails; manual switches reset to t=0.
+        LaunchedEffect(transitionSeq) {
+            if (transitionSeq == appliedTransitionSeq) return@LaunchedEffect
+            appliedTransitionSeq = transitionSeq
+            if (lastTransitionSeamless) {
+                val curT = clockState.doubleValue
+                val combinedPlaced = ArrayList<DanmakuLayout.Placed>(carryOver.size + placed.size)
+                val colorLookup = HashMap<DanmakuLayout.Placed, Int>(carryOver.size + placed.size)
+                for (c in carryOver) {
+                    if (curT - c.placed.stageTime in 0.0..<duration) {
+                        combinedPlaced.add(c.placed)
+                        colorLookup[c.placed] = c.colorArgb
+                    }
+                }
+                for (idx in placed.indices) {
+                    val p = placed[idx]
+                    if (curT - p.stageTime in 0.0..<duration) {
+                        combinedPlaced.add(p)
+                        colorLookup[p] = colorArgb[idx]
+                    }
+                }
+                val (activePlaced, tails) = DanmakuStageContinuity.captureActiveCarryOver(
+                    placed = combinedPlaced,
+                    stageTime = curT,
+                    duration = duration,
+                    rows0 = rows,
+                    screen = maxWidth.value,
+                )
+                val nextOffset = DanmakuStageContinuity.nextStageOffset(stageOffset, previousEpisodeDurationSec, curT)
+                carryOver = activePlaced.map { p -> CarryOverComment(p, colorLookup[p] ?: android.graphics.Color.WHITE) }
+                carryLaneTails = tails
+                stageOffset = nextOffset
+                val rawPos = (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+                clockState.doubleValue = maxOf(curT, nextOffset + rawPos)
+            } else {
+                carryOver = emptyList()
+                carryLaneTails = null
+                stageOffset = 0.0
+                layoutStageOffset = 0.0
+                clockState.doubleValue = (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+                discontinuitySeq++
+            }
         }
-        // Cache measured glyph layouts across frames so 60/120 Hz Canvas draws never re-run text shaping.
-        val textLayouts = remember(placed, fontSp) { arrayOfNulls<TextLayoutResult>(placed.size) }
-        val badgeLayouts = remember(placed, fontSp) { arrayOfNulls<TextLayoutResult>(placed.size) }
-        val previewLayouts = remember(fontSp, previewActive) { arrayOfNulls<TextLayoutResult>(PREVIEW_SAMPLES.size) }
 
-        val normalStyle = remember(fontSp) { TextStyle(fontSize = fontSp.sp, fontWeight = FontWeight.SemiBold) }
-        val boldStyle = remember(fontSp) { TextStyle(fontSize = fontSp.sp, fontWeight = FontWeight.Bold) }
-        val badgeStyle = remember(fontSp) { TextStyle(fontSize = (fontSp * 0.8f).sp, fontWeight = FontWeight.Black) }
-        val textShadow = remember(opacity) { Shadow(Color.Black.copy(alpha = 0.85f * opacity), Offset(1f, 1f), 0f) }
-        val badgeColor = remember(opacity) { Color(0xFFFFB347).copy(alpha = opacity) }
+        // Load or immediately apply prefetched danmaku for the active episode (delivering page 1 right away).
+        LaunchedEffect(seriesId, vid, externalUrl, transitionSeq) {
+            if (vid.isEmpty() || (externalUrl == null && !seriesId.all { it.isDigit() } && !PluginVideo.isPlugin(seriesId))) {
+                raw = emptyList()
+                return@LaunchedEffect
+            }
+            val cached = DanmakuCache.peek(seriesId, vid, externalUrl)
+            if (cached != null) {
+                layoutStageOffset = stageOffset
+                raw = cached.items
+                onStatus(if (cached.items.isEmpty()) cached.notice else cached.notice.ifEmpty { "本集 ${cached.items.size} 条" })
+                return@LaunchedEffect
+            }
+            raw = emptyList()
+            onStatus("弹幕加载中…")
+            val mainScope = this
+            val r = DanmakuCache.fetchProgressive(seriesId, vid, externalUrl, externalLan) { partial ->
+                if (mainScope.isActive) {
+                    mainScope.launch {
+                        layoutStageOffset = stageOffset
+                        raw = partial.items
+                        onStatus("本集已载入 ${partial.items.size} 条…")
+                    }
+                }
+            }
+            layoutStageOffset = stageOffset
+            raw = r.items
+            onStatus(if (r.items.isEmpty()) r.notice else r.notice.ifEmpty { "本集 ${r.items.size} 条" })
+        }
+
+        // Smooth VSync-interpolated virtual stage clock anchored to ExoPlayer position so 90/120Hz displays never micro-stutter.
+        // Completely idle (0 Hz) when paused or when both current & carry-over comments are empty.
+        val hasComments = raw.isNotEmpty() || carryOver.isNotEmpty()
+        val moving = (playing || exoPlaying) && hasComments
+        LaunchedEffect(player, moving, resumeEpoch) {
+            var est = maxOf(clockState.doubleValue, latestStageOffset + (player.currentPosition / 1000.0).coerceAtLeast(0.0))
+            if (!latestSeamless && carryOver.isEmpty()) {
+                est = latestStageOffset + (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+            }
+            var lastRawStage = est
+            var lastRawPos = (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+            var lastFrameNs = 0L
+            var lastSeenDiscontinuity = discontinuitySeq
+            clockState.doubleValue = est
+            if (!moving) return@LaunchedEffect
+            while (isActive) {
+                withFrameNanos { frameNs ->
+                    val rawPos = (player.currentPosition / 1000.0).coerceAtLeast(0.0)
+                    val offsetNow = latestStageOffset
+                    val rawStage = offsetNow + rawPos
+                    val isPlayingNow = player.isPlaying && player.playbackState == Player.STATE_READY
+                    if (lastSeenDiscontinuity != discontinuitySeq) {
+                        lastSeenDiscontinuity = discontinuitySeq
+                        est = rawStage
+                        lastRawStage = rawStage
+                        lastRawPos = rawPos
+                        lastFrameNs = frameNs
+                    } else if (!isPlayingNow) {
+                        // During brief gapless handoff frames, never snap backwards below active carry-over time.
+                        est = if (carryOver.isNotEmpty() && rawStage < est - 1.0) est else rawStage
+                        lastRawStage = rawStage
+                        lastRawPos = rawPos
+                        lastFrameNs = frameNs
+                    } else {
+                        val dt = if (lastFrameNs == 0L) 0.0 else ((frameNs - lastFrameNs).coerceIn(0L, 100_000_000L)) / 1_000_000_000.0
+                        lastFrameNs = frameNs
+                        val rate = player.playbackParameters.speed.toDouble().coerceAtLeast(0.1)
+                        est += dt * rate
+                        // If ExoPlayer auto-transitioned (rawPos wrapped back to ~0) 1 frame before Compose updated stageOffset,
+                        // keep advancing monotonically via VSync dt until stageOffset catches up.
+                        val wrappedBeforeOffset = rawPos + 1.5 < lastRawPos && rawStage < est - 1.0
+                        if (!wrappedBeforeOffset) {
+                            if (abs(rawStage - lastRawStage) > 0.001) {
+                                val drift = abs(rawStage - est)
+                                est = if (drift > 0.35) rawStage else est + (rawStage - est) * 0.22
+                                lastRawStage = rawStage
+                            } else if (est > rawStage + 0.35) {
+                                est = rawStage + 0.35
+                            }
+                        }
+                        lastRawPos = rawPos
+                    }
+                    clockState.doubleValue = est
+                    // Drop expired carry-over comments once they have glided completely off the left edge.
+                    if (carryOver.isNotEmpty() && carryOver.all { est - it.placed.stageTime >= currentDuration }) {
+                        carryOver = emptyList()
+                    }
+                }
+            }
+        }
+
+        // Keep spriteCache alive across episode switches (only recreates if font size / density changes).
+        val spriteCache = remember(fontPx, badgeGapPx) { DanmakuSpriteCache(fontPx, badgeGapPx) }
+        DisposableEffect(spriteCache) { onDispose { spriteCache.clear() } }
+
+        // Background sprite pre-warmer: rasterizes upcoming 2.5s of comments off the UI draw hot path.
+        LaunchedEffect(placed, spriteCache, blockColor, moving) {
+            if (placed.isEmpty() || !moving) return@LaunchedEffect
+            while (isActive) {
+                val tNow = clockState.doubleValue
+                withContext(Dispatchers.Default) {
+                    var lo = 0
+                    var hi = placed.size
+                    while (lo < hi) {
+                        val m = (lo + hi) ushr 1
+                        if (placed[m].stageTime < tNow - 0.5) lo = m + 1 else hi = m
+                    }
+                    var warmed = 0
+                    var idx = lo
+                    while (idx < placed.size && warmed < 24) {
+                        val p = placed[idx]
+                        if (p.stageTime > tNow + 2.5) break
+                        val merged = p.item.count > 1
+                        val argb = if (blockColor) android.graphics.Color.WHITE else colorArgb[idx]
+                        spriteCache.prewarm(
+                            text = p.text,
+                            badge = if (merged) p.badge else "",
+                            bold = merged || p.item.likes >= 50,
+                            colorArgb = argb,
+                        )
+                        warmed++
+                        idx++
+                    }
+                }
+                delay(450L)
+            }
+        }
 
         val areaLabel = DanmakuPrefs.AREA_LABELS[DanmakuPrefs.areaLevel.coerceIn(0, 4)]
         val guideText = "弹幕显示区域 · $areaLabel"
@@ -431,10 +903,15 @@ fun DanmakuOverlay(
             with(density) { PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f) }
         }
 
+        // Keep Canvas mounted continuously across episode switches so spriteCache and in-flight comments never tear down.
         Canvas(Modifier.fillMaxSize()) {
+            val activeCarry = carryOver
+            if (placed.isEmpty() && activeCarry.isEmpty() && !previewActive) return@Canvas
+            val t = clockState.doubleValue
             val laneTopPx = laneTop.toPx()
             val laneHPx = laneH.dp.toPx()
-            val badgeGapPx = 4.dp.toPx()
+            var syncRasters = 0
+            val maxSyncRasters = 4
 
             if (previewActive) {
                 val areaHeightPx = rows * laneHPx
@@ -445,47 +922,56 @@ fun DanmakuOverlay(
                 )
             }
 
+            fun drawPlacedItem(p: DanmakuLayout.Placed, argb: Int) {
+                val elapsed = t - p.stageTime
+                if (elapsed < 0.0 || elapsed >= duration || p.lane >= rows) return
+                val merged = p.item.count > 1
+                val badge = if (merged) p.badge else ""
+                val bold = merged || p.item.likes >= 50
+                val cachedSprite = spriteCache.getCached(p.text, badge, bold, argb)
+                val sprite = if (cachedSprite != null) {
+                    cachedSprite
+                } else if (syncRasters < maxSyncRasters) {
+                    syncRasters++
+                    spriteCache.getOrRender(p.text, badge, bold, argb)
+                } else {
+                    return
+                }
+                val travelW = maxOf(p.width.dp.toPx(), sprite.widthPx.toFloat())
+                val x = wPx - (elapsed / duration).toFloat() * (wPx + travelW)
+                val y = laneTopPx + laneHPx / 2f + p.lane * laneHPx
+                drawImage(
+                    image = sprite.bitmap,
+                    topLeft = Offset(x, y - sprite.heightPx / 2f),
+                    alpha = opacity,
+                )
+            }
+
+            // 1. Draw in-flight comments carried over from the previous episode until they glide off screen.
+            for (c in activeCarry) {
+                val argb = if (blockColor) android.graphics.Color.WHITE else c.colorArgb
+                drawPlacedItem(c.placed, argb)
+            }
+
+            // 2. Draw current episode comments on the continuous virtual stage clock.
             var lo = 0
             var hi = placed.size
             while (lo < hi) {
-                val m = (lo + hi) / 2
-                if (placed[m].item.time < t - duration) lo = m + 1 else hi = m
+                val m = (lo + hi) ushr 1
+                if (placed[m].stageTime < t - duration) lo = m + 1 else hi = m
             }
             var i = lo
             while (i < placed.size) {
                 val idx = i
                 val p = placed[idx]
-                if (p.item.time > t) break
+                if (p.stageTime > t) break
                 i++
-                val elapsed = t - p.item.time
-                if (elapsed < 0 || elapsed >= duration || p.lane >= rows) continue
-                val wDpPx = p.width.dp.toPx()
-                val x = wPx - (elapsed / duration).toFloat() * (wPx + wDpPx)
-                val y = laneTopPx + laneHPx / 2f + p.lane * laneHPx
-                val merged = p.item.count > 1
-                val layout = textLayouts[idx] ?: measurer.measure(
-                    p.text,
-                    if (merged || p.item.likes >= 50) boldStyle else normalStyle,
-                ).also { textLayouts[idx] = it }
-                val baseColor = if (blockColor) Color.White else parsedColors[idx]
-                drawText(
-                    layout,
-                    color = baseColor.copy(alpha = opacity),
-                    topLeft = Offset(x, y - layout.size.height / 2f),
-                    shadow = textShadow,
-                )
-                if (merged) {
-                    val b = badgeLayouts[idx] ?: measurer.measure(p.badge, badgeStyle).also { badgeLayouts[idx] = it }
-                    drawText(
-                        b,
-                        color = badgeColor,
-                        topLeft = Offset(x + layout.size.width + badgeGapPx, y - b.size.height / 2f),
-                        shadow = textShadow,
-                    )
-                }
+                val argb = if (blockColor) android.graphics.Color.WHITE else colorArgb[idx]
+                drawPlacedItem(p, argb)
             }
 
             if (previewActive) {
+                val previewPhase = previewPhaseState.doubleValue
                 val previewLanes = intArrayOf(
                     0,
                     (rows / 4).coerceIn(0, rows - 1),
@@ -494,18 +980,15 @@ fun DanmakuOverlay(
                     (rows - 1).coerceAtLeast(0),
                 )
                 PREVIEW_SAMPLES.forEachIndexed { idx, sample ->
-                    val layout = previewLayouts[idx] ?: measurer.measure(sample.text, normalStyle).also {
-                        previewLayouts[idx] = it
-                    }
+                    val argb = if (blockColor) android.graphics.Color.WHITE else sample.color.toArgb()
+                    val sprite = spriteCache.getOrRender(sample.text, "", bold = false, colorArgb = argb)
                     val progress = ((previewPhase + sample.phaseOffset) % 1.0).toFloat()
-                    val x = wPx - progress * (wPx + layout.size.width)
+                    val x = wPx - progress * (wPx + sprite.widthPx)
                     val y = laneTopPx + laneHPx / 2f + previewLanes[idx] * laneHPx
-                    val baseColor = if (blockColor) Color.White else sample.color
-                    drawText(
-                        layout,
-                        color = baseColor.copy(alpha = opacity),
-                        topLeft = Offset(x, y - layout.size.height / 2f),
-                        shadow = textShadow,
+                    drawImage(
+                        image = sprite.bitmap,
+                        topLeft = Offset(x, y - sprite.heightPx / 2f),
+                        alpha = opacity,
                     )
                 }
 
@@ -560,7 +1043,7 @@ fun DanmakuSettingsSheet(
 ) {
     val haptic = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
 
     val areaLevel = DanmakuPrefs.areaLevel
     val opacity = DanmakuPrefs.opacity
@@ -667,18 +1150,49 @@ fun DanmakuSettingsSheet(
 
     Spacer(Modifier.height(12.dp))
 
-    DanmakuSliderHeader("弹幕字号", "${(fontScale * 100f).roundToInt()}%", pc.accent)
+    DanmakuSliderHeader("弹幕字号", "${(fontScale * 100f).roundToInt()}% · ${DanmakuPrefs.fontSp.roundToInt()}sp", pc.accent)
     Spacer(Modifier.height(6.dp))
     DanmakuContinuousSlider(
         value = fontScale,
-        valueRange = 0.65f..1.40f,
+        valueRange = DanmakuPrefs.MIN_FONT_SCALE..DanmakuPrefs.MAX_FONT_SCALE,
         accent = pc.accent,
         onValueChange = { DanmakuPrefs.fontScale = it },
     )
+    Spacer(Modifier.height(6.dp))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        DanmakuPrefs.FONT_PRESETS.forEach { (label, presetScale) ->
+            val on = abs(fontScale - presetScale) < 0.05f
+            Box(
+                Modifier
+                    .weight(1f)
+                    .height(30.dp)
+                    .then(
+                        if (liquid) Modifier.glassPill(RoundedCornerShape(9.dp), selected = on, dark = true, accent = pc.accent)
+                        else Modifier
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (on) pc.accentSoft else Color.White.copy(alpha = 0.08f))
+                            .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(9.dp)),
+                    )
+                    .pressClick(0.95f, label = label) {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        DanmakuPrefs.fontScale = presetScale
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    label,
+                    color = if (on) pc.accent else Color.White.copy(alpha = 0.84f),
+                    fontSize = 11.5.sp,
+                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 
     Spacer(Modifier.height(12.dp))
 
-    DanmakuSliderHeader("弹幕速度", DanmakuPrefs.speedLabel, pc.accent)
+    DanmakuSliderHeader("弹幕速度", "${DanmakuPrefs.speedLabel} · ${DanmakuPrefs.speedDurationLabel}", pc.accent)
     Spacer(Modifier.height(8.dp))
     DanmakuStepBar(
         labels = DanmakuPrefs.SPEED_LABELS,
@@ -840,34 +1354,46 @@ private fun DanmakuStepBar(
     pc: IdjColors,
     onSelect: (Int) -> Unit,
 ) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
-    Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        labels.forEachIndexed { idx, title ->
-            val on = idx == selected
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(34.dp)
-                    .then(
-                        if (liquid) Modifier.glassPill(RoundedCornerShape(10.dp), selected = on, dark = true, accent = pc.accent)
-                        else Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (on) pc.accentSoft else Color.White.copy(alpha = 0.08f))
-                            .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
-                    )
-                    .pressClick(0.95f, label = title) { if (!on) onSelect(idx) },
-                contentAlignment = Alignment.Center,
+    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
+    val rows = remember(labels) {
+        if (labels.size <= 5) listOf(labels.indices.toList())
+        else {
+            val split = (labels.size + 1) / 2
+            listOf((0 until split).toList(), (split until labels.size).toList())
+        }
+    }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { rowIndices ->
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text(
-                    title,
-                    color = if (on) pc.accent else Color.White.copy(alpha = 0.84f),
-                    fontSize = 12.sp,
-                    fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                )
+                rowIndices.forEach { idx ->
+                    val title = labels[idx]
+                    val on = idx == selected
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(34.dp)
+                            .then(
+                                if (liquid) Modifier.glassPill(RoundedCornerShape(10.dp), selected = on, dark = true, accent = pc.accent)
+                                else Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (on) pc.accentSoft else Color.White.copy(alpha = 0.08f))
+                                    .border(0.8.dp, if (on) pc.accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f), RoundedCornerShape(10.dp)),
+                            )
+                            .pressClick(0.95f, label = title) { if (!on) onSelect(idx) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            title,
+                            color = if (on) pc.accent else Color.White.copy(alpha = 0.84f),
+                            fontSize = 12.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }
@@ -939,7 +1465,7 @@ private fun DanmakuContinuousSlider(
 
 @Composable
 private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, onClick: () -> Unit) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
     Row(
         Modifier
             .then(

@@ -1,9 +1,9 @@
 [package]
 name = "idj_core"
-version = "1.0.21"
+version = "1.0.36"
 edition = "2021"
 license = "GPL-3.0-only"
-description = "iDuanJu Desktop Rust Core: idj1/MusicFree/LX QuickJS sandbox, local media decryption proxy, MacCMS/M3U/TVBox, and cross-platform WebDAV/.idjbackup sync."
+description = "iDuanJu Desktop Rust Core: idj1/MusicFree/LX QuickJS sandbox, local media decryption proxy, M3U live playlists, and cross-platform WebDAV/.idjbackup sync."
 
 [lib]
 name = "idj_core"
@@ -43,6 +43,10 @@ thiserror = "2"
 chrono = { version = "0.4", features = ["serde"] }
 regex = "1"
 uuid = { version = "1", features = ["v4"] }
+grammers-client = { version = "0.12.0", default-features = false, features = ["fs", "parse_invite_link", "proxy"] }
+grammers-mtsender = { version = "0.12.0", features = ["proxy"] }
+grammers-session = { version = "0.12.0", default-features = false, features = ["serde"] }
+grammers-tl-types = "0.12.0"
 
 [profile.release]
 opt-level = "z"

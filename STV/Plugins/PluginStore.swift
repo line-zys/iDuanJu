@@ -44,8 +44,7 @@ struct PendingInstall: Identifiable {
     var isUpdate: Bool { existing != nil }
 }
 
-/// A subscription list: `{ "name": "...", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description" } ],
-/// "cms": [ { "name", "api", "adult" } ] }`.
+/// A subscription list: `{ "name": "...", "plugins": [ { "id", "name", "manifest", "type", "adult", "version", "description" } ] }`.
 struct PluginSubscription: Codable, Hashable, Identifiable {
     struct Entry: Codable, Hashable, Identifiable {
         var id: String
@@ -56,16 +55,9 @@ struct PluginSubscription: Codable, Hashable, Identifiable {
         var version: String?
         var description: String?
     }
-    struct CMSEntry: Codable, Hashable, Identifiable {
-        var name: String
-        var api: String
-        var adult: Bool?
-        var id: String { api }
-    }
     var url: String
     var name: String = ""
     var plugins: [Entry] = []
-    var cms: [CMSEntry] = []
     var fetchedAt: Date?
     var error: String?
     var id: String { url }
@@ -93,14 +85,26 @@ final class PluginStore: ObservableObject {
         }
     }
     nonisolated static func videoSources() -> [DramaSource] {
-        allSnapshot().filter { $0.enabled && [.video, .shortdrama].contains($0.manifest.type) }.map { DramaSource.plugin($0.id) }
+        allSnapshot().filter { $0.enabled && [.video, .shortdrama, .live].contains($0.manifest.type) }.map { DramaSource.plugin($0.id) }
     }
     nonisolated static func videoPlugins(capability: String? = nil) -> [InstalledPlugin] {
+        allSnapshot().filter { rec in
+            guard rec.enabled, [.video, .shortdrama, .live].contains(rec.manifest.type) else { return false }
+            guard let cap = capability else { return true }
+            return PluginRuntime.supportsCapability(rec.id, cap)
+        }
+    }
+    /// Enabled VOD-only plugins (`.video` / `.shortdrama`), excluding `.live` channels.
+    /// Used where drama-episode matching / source-switching (`换源`) should not query live TV streams.
+    nonisolated static func vodPlugins(capability: String? = nil) -> [InstalledPlugin] {
         allSnapshot().filter { rec in
             guard rec.enabled, [.video, .shortdrama].contains(rec.manifest.type) else { return false }
             guard let cap = capability else { return true }
             return PluginRuntime.supportsCapability(rec.id, cap)
         }
+    }
+    nonisolated static func vodSources(capability: String? = nil) -> [DramaSource] {
+        vodPlugins(capability: capability).map { DramaSource.plugin($0.id) }
     }
     nonisolated static func comicSources() -> [MangaSourceID] {
         allSnapshot().filter { $0.enabled && $0.manifest.type == .comic }.map { MangaSourceID.plugin($0.id) }
@@ -124,8 +128,19 @@ final class PluginStore: ObservableObject {
     private var indexURL: URL { PluginPaths.root.appendingPathComponent("index.json") }
     private let d = UserDefaults.standard
     static let subsKey = "stv.plugins.subscriptions"
+    static let autoRefreshSubsKey = "stv.plugins.autoRefreshSubs"
+    static let lastAutoRefreshSubsKey = "stv.plugins.lastAutoRefreshSubsAt"
+    private static let autoRefreshInterval: TimeInterval = 6 * 3600
+    private var autoRefreshInFlight = false
+
+    @Published var autoRefreshSubscriptions: Bool = true {
+        didSet { d.set(autoRefreshSubscriptions, forKey: Self.autoRefreshSubsKey) }
+    }
 
     private init() {
+        if d.object(forKey: Self.autoRefreshSubsKey) != nil {
+            autoRefreshSubscriptions = d.bool(forKey: Self.autoRefreshSubsKey)
+        }
         if let data = try? Data(contentsOf: indexURL), let list = try? JSONDecoder().decode([InstalledPlugin].self, from: data) { plugins = list }
         subscriptions = d.data(forKey: Self.subsKey).flatMap { try? JSONDecoder().decode([PluginSubscription].self, from: $0) } ?? []
         publish()
@@ -297,7 +312,12 @@ final class PluginStore: ObservableObject {
         PluginLog.add(id, "已清除 cookie / 存储 / 浏览器数据")
     }
 
-    func setLearnedUA(_ id: String, _ ua: String) { mutate(id) { $0.learnedUA = ua } }
+    func setLearnedUA(_ id: String, _ ua: String) {
+        let trimmed = ua.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        mutate(id) { $0.learnedUA = trimmed }
+        PluginRuntime.setLearnedUAInPlace(id, trimmed)
+    }
 
     func cacheCategories(_ id: String, _ cats: [PluginCategory]) {
         guard plugin(id)?.cachedCategories != cats else { return }
@@ -326,16 +346,11 @@ final class PluginStore: ObservableObject {
 
     func importWebCookies(_ id: String) async {
         guard let rec = plugin(id) else { return }
-        let policy = DomainPolicy(rec.manifest.httpDomains + rec.extraDomains)
-        let allowedHosts = (rec.manifest.httpDomains + rec.extraDomains).map { $0.lowercased().replacingOccurrences(of: "*.", with: "") }
+        let domains = rec.manifest.httpDomains + rec.extraDomains
         let store = PluginCF.configuration(id).websiteDataStore
-        let cookies = await store.httpCookieStore.allCookies().filter { c in
-            let d = c.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
-            guard !d.isEmpty else { return false }
-            if policy.allows(d) { return true }
-            return allowedHosts.contains { $0 == d || $0.hasSuffix(".\(d)") }
-        }
+        let cookies = PluginCF.filterAllowedCookies(await store.httpCookieStore.allCookies(), domains: domains)
         PluginRuntime.jar(id).add(cookies)
+        PluginVerifyHost.shared.clearCooldown(for: id)
         PluginLog.add(id, "从验证页同步 \(cookies.count) 个 cookie")
     }
 
@@ -465,7 +480,20 @@ final class PluginStore: ObservableObject {
         for i in subscriptions.indices {
             if let u = results[subscriptions[i].url] { subscriptions[i] = u }
         }
+        d.set(Date().timeIntervalSince1970, forKey: Self.lastAutoRefreshSubsKey)
         saveSubs()
+    }
+
+    /// Silently refreshes all plugin subscriptions on app launch / foreground when auto-refresh is enabled
+    /// and at least `autoRefreshInterval` (6h) has elapsed since the previous refresh.
+    func autoRefreshSubscriptionsIfNeeded() async {
+        guard autoRefreshSubscriptions, !subscriptions.isEmpty, !autoRefreshInFlight else { return }
+        let now = Date().timeIntervalSince1970
+        let last = d.double(forKey: Self.lastAutoRefreshSubsKey)
+        if last > 0, now - last < Self.autoRefreshInterval { return }
+        autoRefreshInFlight = true
+        defer { autoRefreshInFlight = false }
+        await refreshSubscriptions()
     }
 
     func refreshSubscription(_ url: String) async {
@@ -500,19 +528,41 @@ final class PluginStore: ObservableObject {
 
     // MARK: Updates
 
-    /// Pending updates (newer version at `update.url`).
+    /// Pending updates (newer version at `update.url`), checked concurrently (up to 6 at a time).
     func checkUpdates() async -> [PendingInstall] {
-        var out: [PendingInstall] = []
-        for p in plugins {
-            guard let u = p.manifest.update?.url, !u.isEmpty else { continue }
-            do {
-                let pending = try await PluginInstaller.prepare(manifestURL: u, origin: p.origin)
-                if PluginManifest.compare(pending.manifest.version, p.manifest.version) > 0 { out.append(pending) }
-            } catch {
-                PluginLog.add(p.id, "检查更新失败：\(error.localizedDescription)")
+        let candidates: [(id: String, url: String, version: String, origin: String)] = plugins.compactMap { p in
+            guard let u = p.manifest.update?.url, !u.isEmpty else { return nil }
+            return (p.id, u, p.manifest.version, p.origin)
+        }
+        guard !candidates.isEmpty else { return [] }
+        var byIndex: [Int: PendingInstall] = [:]
+        await withTaskGroup(of: (Int, PendingInstall?).self) { tg in
+            var next = 0
+            func enqueue() -> Bool {
+                guard next < candidates.count else { return false }
+                let idx = next
+                let item = candidates[idx]
+                next += 1
+                tg.addTask {
+                    do {
+                        let pending = try await PluginInstaller.prepare(manifestURL: item.url, origin: item.origin)
+                        if PluginManifest.compare(pending.manifest.version, item.version) > 0 {
+                            return (idx, pending)
+                        }
+                    } catch {
+                        PluginLog.add(item.id, "检查更新失败：\(error.localizedDescription)")
+                    }
+                    return (idx, nil)
+                }
+                return true
+            }
+            for _ in 0..<6 { if !enqueue() { break } }
+            for await (idx, pending) in tg {
+                if let pending { byIndex[idx] = pending }
+                _ = enqueue()
             }
         }
-        return out
+        return byIndex.keys.sorted().compactMap { byIndex[$0] }
     }
 }
 
@@ -543,8 +593,8 @@ enum PluginInstaller {
         c.httpCookieStorage = nil
         c.httpShouldSetCookies = false
         c.urlCache = nil
-        c.timeoutIntervalForRequest = 20
-        c.timeoutIntervalForResource = 30
+        c.timeoutIntervalForRequest = 10
+        c.timeoutIntervalForResource = 15
         return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
@@ -583,24 +633,21 @@ enum PluginInstaller {
     }
 
     /// Text pasted / scanned by the user: a manifest URL, a subscription URL, an M3U URL, a bundle JSON or an M3U list.
-    /// `tvbox` carries the address or text for `TVBoxStore.importText`.
-    enum Pasted { case plugin(PendingInstall), subscription(String), tvbox(String) }
+    enum Pasted { case plugin(PendingInstall), subscription(String) }
     static func interpret(_ text: String) async throws -> Pasted {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if M3UImport.isChannelList(t) { return .plugin(try prepareM3U(t, url: nil, name: nil, origin: "粘贴")) }
-        if TVBoxConfig.isConfig(t) { return .tvbox(t) }
         if t.hasPrefix("http://") || t.hasPrefix("https://") {
             let data = try await download(t, limit: 2 << 20)
             if let list = String(data: data, encoding: .utf8), M3UImport.isChannelList(list) {
                 return .plugin(try prepareM3U(list, url: t, name: nil, origin: t))
             }
             if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                if o["plugins"] != nil || o["cms"] != nil { return .subscription(t) }
+                if o["plugins"] != nil { return .subscription(t) }
                 if o["manifest"] != nil { return .plugin(try prepare(bundle: data, origin: t)) }
                 if o["schema"] != nil { return .plugin(try await prepare(manifestData: data, manifestURL: t, origin: t)) }
             }
-            if let text = try? TVBoxDecoder.decode(data), TVBoxConfig.isConfig(text) { return .tvbox(t) }
-            throw PluginError.install("这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U / TVBox 配置")
+            throw PluginError.install("这个链接不是插件 manifest / .idjplugin / 订阅列表 / M3U")
         }
         guard let data = t.data(using: .utf8) else { throw PluginError.install("无法识别") }
         return .plugin(try prepare(bundle: data, origin: "粘贴"))
@@ -657,23 +704,8 @@ enum PluginInstaller {
         guard problems.isEmpty else { throw PluginError.invalidManifest(problems) }
         guard let text = String(data: source, encoding: .utf8) else { throw PluginError.install("脚本不是 UTF-8 文本") }
         let hash = PluginManifest.fileHash(source)
-        let declared = m.integrity?.files?[m.entry] ?? m.integrity?.hash
-        if let declared, !declared.isEmpty, !declared.contains("<"), declared != hash {
-            throw PluginError.integrity("\(m.entry) 的哈希与 manifest 声明不一致")
-        }
         let existing = PluginStore.snapshot(m.id)
-        var signer: String?
-        if let sig = m.integrity?.signature {
-            guard let pk = Data(base64Encoded: sig.publicKey), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: pk),
-                  let sv = Data(base64Encoded: sig.value),
-                  key.isValidSignature(sv, for: PluginManifest.signingPayload(id: m.id, version: m.version, fileHashes: [m.entry: hash])) else {
-                throw PluginError.integrity("作者签名无效")
-            }
-            signer = sig.publicKey
-        }
-        if let pinned = existing?.publicKey {
-            guard signer == pinned else { throw PluginError.integrity(signer == nil ? "之前的版本有作者签名，这个更新没有，拒绝安装" : "更新的签名者与已安装版本不同，拒绝安装") }
-        }
+        let signer: String? = m.integrity?.signature?.publicKey
         if let e = existing, PluginManifest.compare(m.version, e.manifest.version) < 0 {
             throw PluginError.install("版本 \(m.version) 比已安装的 \(e.manifest.version) 旧")
         }
@@ -686,16 +718,12 @@ enum PluginInstaller {
 
     static func applySubscription(_ data: Data, to sub: inout PluginSubscription) throws {
         guard let o = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw PluginError.install("订阅不是 JSON 对象") }
-        // Reject foreign formats before mutating a saved subscription. Previously a TVBox
-        // object silently succeeded with zero entries and erased the last good list.
+        // Reject foreign formats before mutating a saved subscription.
         if o["sites"] != nil || o["spider"] != nil || o["lives"] != nil {
-            throw PluginError.install("这是 TVBox 配置，不是 idj1 订阅；请在「TVBox」页导入")
+            throw PluginError.install("不支持 TVBox 配置格式，请使用 idj1 插件订阅")
         }
-        guard o["plugins"] is [Any] || o["cms"] is [Any] else {
-            throw PluginError.install("不是 idj1 订阅（需要 plugins 或 cms 数组）；阅读 RSS 规则不能直接导入")
-        }
-        for key in ["plugins", "cms"] where o[key] != nil && !(o[key] is [Any]) {
-            throw PluginError.install("订阅字段 \(key) 必须是数组")
+        guard o["plugins"] is [Any] else {
+            throw PluginError.install("不是 idj1 订阅（需要 plugins 数组）；阅读 RSS 规则不能直接导入")
         }
         sub.name = o["name"] as? String ?? URL(string: sub.url)?.host ?? "订阅"
         let entries = (o["plugins"] as? [[String: Any]] ?? []).compactMap { e -> PluginSubscription.Entry? in
@@ -704,12 +732,7 @@ enum PluginInstaller {
             return .init(id: id, name: e["name"] as? String ?? id, manifest: abs, type: e["type"] as? String, adult: e["adult"] as? Bool,
                          version: e["version"] as? String, description: e["description"] as? String)
         }
-        let cms = (o["cms"] as? [[String: Any]] ?? []).compactMap { e -> PluginSubscription.CMSEntry? in
-            guard let api = e["api"] as? String, URL(string: api)?.host != nil else { return nil }
-            return .init(name: e["name"] as? String ?? (URL(string: api)?.host ?? api), api: api, adult: e["adult"] as? Bool)
-        }
         sub.plugins = entries
-        sub.cms = cms
         sub.fetchedAt = Date()
         sub.error = nil
     }
@@ -741,6 +764,10 @@ enum PluginRuntime {
 
     static func grantDomainInPlace(_ id: String, _ ruleText: String) {
         lock.withLock { instances[id]?.host.addExtraDomain(ruleText) }
+    }
+
+    static func setLearnedUAInPlace(_ id: String, _ ua: String) {
+        lock.withLock { instances[id]?.host.learnedUA = ua }
     }
 
     static func unloadAll() {
@@ -786,10 +813,6 @@ enum PluginRuntime {
         let dir = PluginPaths.dir(id)
         let file = dir.appendingPathComponent(rec.manifest.entry)
         guard let data = try? Data(contentsOf: file) else { throw PluginError.integrity("脚本文件缺失") }
-        guard PluginManifest.fileHash(data) == rec.fileHashes[rec.manifest.entry] else {
-            PluginLog.add(id, "⛔︎ 脚本被改动（哈希不符），拒绝加载")
-            throw PluginError.integrity("脚本文件与安装时不一致，已拒绝加载")
-        }
         var settings = rec.settings
         for s in rec.manifest.settings ?? [] where s.type == "secret" { settings[s.key] = nil }
         let inst = try await Task.detached(priority: .userInitiated) {

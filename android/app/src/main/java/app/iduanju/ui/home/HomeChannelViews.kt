@@ -1,7 +1,6 @@
 package app.iduanju.ui.home
 
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import app.iduanju.ui.components.*
@@ -50,6 +49,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.FilterAltOff
+import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.Movie
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Widgets
@@ -109,7 +109,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
 import app.iduanju.core.hongguo.HGRankGenre
 import app.iduanju.core.hongguo.HGRankSub
 import app.iduanju.core.hongguo.HGSeries
@@ -138,16 +137,16 @@ object HomeJump { var label by androidx.compose.runtime.mutableStateOf<String?>(
 private enum class HomeChannelBucket(val label: String) {
     SHORTDRAMA("短剧插件"),
     VIDEO("长视频插件"),
-    CMS("采集站"),
+    LIVE("直播"),
     BUILTIN("内置与功能"),
     OTHER("其他片源"),
 }
 
 private fun homeBucketOf(item: HomePageRef): HomeChannelBucket = when (item.kind) {
-    HomePageKind.CMS -> HomeChannelBucket.CMS
     HomePageKind.PLUGIN -> when ((item.target as? PluginStore.Installed)?.type) {
         "shortdrama" -> HomeChannelBucket.SHORTDRAMA
         "video" -> HomeChannelBucket.VIDEO
+        "live" -> HomeChannelBucket.LIVE
         else -> HomeChannelBucket.OTHER
     }
     HomePageKind.BUILTIN, HomePageKind.FEATURE -> HomeChannelBucket.BUILTIN
@@ -156,7 +155,7 @@ private fun homeBucketOf(item: HomePageRef): HomeChannelBucket = when (item.kind
 private fun homeBucketIcon(b: HomeChannelBucket): ImageVector = when (b) {
     HomeChannelBucket.SHORTDRAMA -> Icons.Outlined.Bolt
     HomeChannelBucket.VIDEO -> Icons.Outlined.Movie
-    HomeChannelBucket.CMS -> Icons.Outlined.Dns
+    HomeChannelBucket.LIVE -> Icons.Outlined.LiveTv
     HomeChannelBucket.BUILTIN -> Icons.Outlined.Widgets
     HomeChannelBucket.OTHER -> Icons.Outlined.Extension
 }
@@ -164,7 +163,7 @@ private fun homeBucketIcon(b: HomeChannelBucket): ImageVector = when (b) {
 private fun homeBucketTint(c: app.iduanju.ui.theme.IdjColors, b: HomeChannelBucket): Color = when (b) {
     HomeChannelBucket.SHORTDRAMA -> c.accent
     HomeChannelBucket.VIDEO -> if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB)
-    HomeChannelBucket.CMS -> c.accentWarm
+    HomeChannelBucket.LIVE -> c.danger
     HomeChannelBucket.BUILTIN -> c.ok
     HomeChannelBucket.OTHER -> if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
 }
@@ -454,10 +453,8 @@ private fun ChannelWorkbenchBody(
                         .clickable {
                             val shorts = allItems.filter { homeBucketOf(it) == HomeChannelBucket.SHORTDRAMA }.map { it.key }
                             val videos = allItems.filter { homeBucketOf(it) == HomeChannelBucket.VIDEO }.map { it.key }
-                            val cms = allItems.filter { homeBucketOf(it) == HomeChannelBucket.CMS }.map { it.key }
                             if (shorts.size >= 2) settings.createFolder("短剧", "bolt", shorts)
                             if (videos.size >= 2) settings.createFolder("影视", "film", videos)
-                            if (cms.size >= 2) settings.createFolder("采集站", "server", cms)
                         }
                         .padding(horizontal = 9.dp, vertical = 4.dp),
                 ) {
@@ -630,7 +627,7 @@ private fun ChannelWorkbenchBody(
             val p = page.target as? HomeSource ?: return@forEach
             val subs: List<String> = when (p) {
                 HomeSource.huangguo -> listOf("视频站", "App 源")
-                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.cms.adultUnlocked) listOf("黄果 AI 站") else emptyList()
+                HomeSource.ai -> p.subs().map { it.subLabel } + if (IdjApp.instance.settings.adultUnlocked) listOf("黄果 AI 站") else emptyList()
                 HomeSource.hongguo -> p.subs().map { it.subLabel }
                 else -> emptyList()
             }
@@ -652,10 +649,11 @@ private fun ChannelWorkbenchBody(
     }
 
     // Collapsible feature & navigation switches
-    val enabledFeatureCount = listOf(
+    val featureSwitches = listOf(
         settings.showChannelsTab, settings.showMangaTab, settings.showNovelTab,
-        settings.showMusicTab, settings.showTVBoxTab, settings.enableCMS,
-    ).count { it }
+        settings.showMusicTab,
+    )
+    val enabledFeatureCount = featureSwitches.count { it }
     Column(Modifier.fillMaxWidth().dsCard(16.dp)) {
         Row(
             Modifier.fillMaxWidth().clickable(onClick = onToggleFeaturesExpanded).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -675,7 +673,7 @@ private fun ChannelWorkbenchBody(
             Text("功能频道与导航开关", color = c.text, fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
             Spacer(Modifier.width(7.dp))
             Text(
-                "$enabledFeatureCount/6",
+                "$enabledFeatureCount/${featureSwitches.size}",
                 color = c.secondary,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -693,8 +691,6 @@ private fun ChannelWorkbenchBody(
                 }
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     SheetTile("底部音乐", settings.showMusicTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowMusicTab(!settings.showMusicTab) }
-                    SheetTile("底部 TVBox", settings.showTVBoxTab, Modifier.weight(1f).fillMaxHeight()) { settings.updateShowTVBoxTab(!settings.showTVBoxTab) }
-                    SheetTile("苹果 CMS", settings.enableCMS, Modifier.weight(1f).fillMaxHeight()) { settings.updateEnableCMS(!settings.enableCMS) }
                 }
             }
         }
@@ -1060,19 +1056,6 @@ internal fun ChannelBar(
                                             onClick = { menuToken = null; app.plugins.remove(pl.id); onToast("已卸载「${pl.name}」") },
                                         )
                                     }
-                                    is CMSSite -> {
-                                        val site = entry.page.target
-                                        DropdownMenuItem(
-                                            text = { Text("停用采集站", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.PauseCircle, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
-                                            onClick = { menuToken = null; app.cms.setEnabled(site.key, false); onToast("已停用「${entry.page.label}」") },
-                                        )
-                                        DropdownMenuItem(
-                                            text = { Text("删除采集站", color = c.danger) },
-                                            leadingIcon = { Icon(Icons.Outlined.Delete, null, tint = c.danger, modifier = Modifier.size(18.dp)) },
-                                            onClick = { menuToken = null; app.cms.remove(site.key); onToast("已删除「${site.name}」") },
-                                        )
-                                    }
                                 }
                             }
                         }
@@ -1117,7 +1100,6 @@ internal fun ChannelBar(
                                     menuToken = null
                                     val pIds = entry.members.mapNotNull { (it.target as? PluginStore.Installed)?.id }
                                     if (pIds.isNotEmpty()) app.plugins.setEnabledBatch(pIds.toSet(), false)
-                                    entry.members.mapNotNull { (it.target as? CMSSite)?.key }.forEach { app.cms.setEnabled(it, false) }
                                     onToast("已整组停用「${entry.folder.name}」片源")
                                 },
                             )
@@ -1215,12 +1197,6 @@ internal fun FolderMemberStrip(
                         DropdownMenuItem(
                             text = { Text("停用该插件", color = c.danger) },
                             onClick = { memberMenuKey = null; app.plugins.setEnabled(pl.id, false) },
-                        )
-                    }
-                    (m.target as? CMSSite)?.let { site ->
-                        DropdownMenuItem(
-                            text = { Text("停用采集站", color = c.danger) },
-                            onClick = { memberMenuKey = null; app.cms.setEnabled(site.key, false) },
                         )
                     }
                 }
@@ -1330,7 +1306,7 @@ internal fun HomeFolderEditorDialog(
     }
 }
 
-/** Yimeng-inspired editorial channel tab: 24 sp heavy ink + hand-drawn scribble ring & wavy crayon underline. */
+/** Channel tab, duanjuzhijia skin: clean iOS editorial tab — heavier ink when selected, thin underline, no doodles. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChannelTab(
@@ -1342,13 +1318,13 @@ private fun ChannelTab(
     onLongClick: (() -> Unit)? = null,
 ) {
     val c = IdjThemeColors
-    val drawn = remember { Animatable(if (on) 1f else 0f) }
+    val underline = remember { Animatable(if (on) 1f else 0f) }
     LaunchedEffect(on) {
         if (on) {
-            drawn.snapTo(0.02f)
-            drawn.animateTo(1f, tween(460, easing = FastOutSlowInEasing))
+            underline.snapTo(0.02f)
+            underline.animateTo(1f, tween(320, easing = FastOutSlowInEasing))
         } else {
-            drawn.snapTo(0f)
+            underline.snapTo(0f)
         }
     }
     Box(
@@ -1363,31 +1339,7 @@ private fun ChannelTab(
             .semantics { contentDescription = "home.channel.$label" },
         contentAlignment = Alignment.BottomStart,
     ) {
-        Box(
-            Modifier.padding(bottom = 7.dp).drawBehind {
-                val p = drawn.value.coerceIn(0f, 1f)
-                if (p > 0.03f) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
-                    val rx = size.width * 0.56f + 6.dp.toPx()
-                    val ry = size.height * 0.54f + 2.dp.toPx()
-                    val fullPath = androidx.compose.ui.graphics.Path()
-                    for (k in 0..32) {
-                        val t = k.toFloat() / 32f
-                        val ang = t * 2.0 * kotlin.math.PI * 1.08 - 0.35
-                        val wob = (1.0 + 0.045 * kotlin.math.sin(ang * 3.0 + label.hashCode())).toFloat()
-                        val x = cx + kotlin.math.cos(ang).toFloat() * wob * rx
-                        val y = cy + kotlin.math.sin(ang).toFloat() * wob * ry
-                        if (k == 0) fullPath.moveTo(x, y) else fullPath.lineTo(x, y)
-                    }
-                    val pm = androidx.compose.ui.graphics.PathMeasure()
-                    pm.setPath(fullPath, false)
-                    val seg = androidx.compose.ui.graphics.Path()
-                    pm.getSegment(0f, pm.length * p, seg, true)
-                    drawPath(seg, color = c.accent.copy(alpha = 0.28f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round))
-                }
-            },
-        ) {
+        Box(Modifier.padding(bottom = 7.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (leadingIcon != null) {
                     Icon(
@@ -1400,8 +1352,8 @@ private fun ChannelTab(
                 Text(
                     label,
                     color = if (on) c.text else c.secondary,
-                    fontSize = if (on) 24.sp else 17.sp,
-                    fontWeight = if (on) FontWeight.ExtraBold else FontWeight.Normal,
+                    fontSize = if (on) 22.sp else 17.sp,
+                    fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1423,24 +1375,15 @@ private fun ChannelTab(
                 }
             }
         }
-        if (drawn.value > 0.03f) {
-            androidx.compose.foundation.Canvas(
-                Modifier.offset(x = 1.dp).size(34.dp, 7.dp),
-            ) {
-                val fullPath = androidx.compose.ui.graphics.Path().apply {
-                    moveTo(2f, size.height * 0.72f)
-                    quadraticTo(size.width * 0.48f, size.height * 0.12f, size.width - 2f, size.height * 0.52f)
-                }
-                val pm = androidx.compose.ui.graphics.PathMeasure()
-                pm.setPath(fullPath, false)
-                val seg = androidx.compose.ui.graphics.Path()
-                pm.getSegment(0f, pm.length * drawn.value.coerceIn(0f, 1f), seg, true)
-                drawPath(
-                    path = seg,
-                    color = c.accent,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round),
-                )
-            }
+        if (underline.value > 0.03f) {
+            // Straight accent underline, width follows the label; drawn in on selection.
+            Box(
+                Modifier.offset(y = 2.dp)
+                    .height(3.dp)
+                    .fillMaxWidth(0.62f * underline.value.coerceIn(0f, 1f))
+                    .clip(CircleShape)
+                    .background(c.accent.copy(alpha = 0.9f)),
+            )
         }
     }
 }

@@ -30,8 +30,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.cms.CMSSite
-import app.iduanju.core.cms.MacCMS
 import app.iduanju.core.hongguo.HGSeries
 import app.iduanju.ui.components.*
 import app.iduanju.ui.theme.IdjThemeColors
@@ -58,23 +56,6 @@ private object FeedGridCache {
     val buckets = java.util.concurrent.ConcurrentHashMap<String, Bucket>()
 
     fun bucket(key: String, cat: String): Bucket = buckets.computeIfAbsent("$key|$cat") { Bucket() }
-}
-
-/** iOS HomeFeedPage for `.site(cms)`. */
-@Composable
-fun SiteFeedPage(site: CMSSite, onOpen: (String) -> Unit, isPrimary: Boolean = false) {
-    LaunchedEffect(site.key) {
-        if (site.categories.isEmpty()) {
-            val categories = withContext(Dispatchers.IO) { runCatching { MacCMS.fetchCategories(site.api) }.getOrNull() }
-            if (!categories.isNullOrEmpty()) IdjApp.instance.cms.cacheCategories(site.key, categories)
-        }
-    }
-    val cats = remember(site.categories) { listOf("" to "最新") + site.categories.map { it.id to it.name } }
-    FeedGrid("cms:" + site.key, cats, { cat, page ->
-        val o = MacCMS.fetch(site.api, buildMap { put("ac", "detail"); put("pg", page.toString()); if (cat.isNotEmpty()) put("t", cat) })
-        if (cat.isEmpty() && page == 1) MacCMS.parseCategories(o).takeIf { it.isNotEmpty() }?.let { IdjApp.instance.cms.cacheCategories(site.key, it) }
-        MacCMS.page(o, site.key, page)
-    }, onOpen, isPrimary = isPrimary, showHero = !site.adult)
 }
 
 /** iOS HomeFeedPage for `.site(plugin)` (JSVideoProvider): 推荐 + the categories `home()` returned. */
@@ -165,6 +146,12 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
 
     val cols = LocalLayoutMetrics.current.posterCols
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
+    val heroVisible by remember(items, showHero, safeSel) { derivedStateOf { showHero && safeSel == 0 && items.size >= 5 } }
+    val heroItems by remember(items, heroVisible) { derivedStateOf { if (heroVisible) items.take(5) else emptyList() } }
+    val gridItems by remember(items, heroVisible) { derivedStateOf { if (heroVisible) items.drop(5) else items.toList() } }
+    val watching by remember(isPrimary, safeSel) {
+        derivedStateOf { if (isPrimary && safeSel == 0) IdjApp.instance.library.continueWatching.take(10) else emptyList() }
+    }
     Box(Modifier.fillMaxSize()) {
         GlassPullToRefresh(
             isRefreshing = refreshing,
@@ -180,16 +167,11 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                         FeedGridCache.selectedTab[key] = i
                     }
                 }
-                val heroVisible = showHero && safeSel == 0 && items.size >= 5
-                val gridItems = if (heroVisible) items.drop(5) else items
                 if (heroVisible) item("hero", full, "hero") {
-                    PosterHero(cats.getOrNull(safeSel)?.second ?: "", items.take(5), onOpen, horizontalPadding = 0.dp)
+                    PosterHero(cats.getOrNull(safeSel)?.second ?: "", heroItems, onOpen, horizontalPadding = 0.dp)
                 }
-                if (isPrimary && safeSel == 0) {
-                    val watching = IdjApp.instance.library.continueWatching.take(10)
-                    if (watching.isNotEmpty()) item("watching", full, "watching") {
-                        Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
-                    }
+                if (watching.isNotEmpty()) item("watching", full, "watching") {
+                    Box(Modifier.padding(vertical = 6.dp)) { ContinueRow(watching, onOpen) }
                 }
                 items(gridItems, key = { it.seriesId }, contentType = { "poster" }) { HomePosterCard(it, onOpen) }
                 if (items.isEmpty()) {
@@ -199,7 +181,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                         error != null -> item("state", full, "state") { ErrorState("加载失败", note = error) { scope.launch { more() } } }
                         loading || !bucket.loaded -> items(cols * 3, key = { "skeleton$it" }, contentType = { "skeleton" }) { PosterSkeleton() }
                         else -> item("state", full, "state") {
-                            EmptyState("该分类暂无内容", note = "部分采集站的父分类不直接提供资源，请选择动作片、国产剧等具体分类。", icon = Icons.Rounded.VideoLibrary)
+                            EmptyState("该分类暂无内容", note = "当前分类暂未返回片源，请尝试切换其他具体分类。", icon = Icons.Rounded.VideoLibrary)
                         }
                     }
                 } else item("footer", full, "footer") {
@@ -208,7 +190,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                         when {
                             loading && !refreshing -> GlassSpinner(size = 24.dp)
                             v != null -> app.iduanju.huangguo.VerifyRequiredState(v) { scope.launch { more() } }
-                            error != null -> GlassTextButton(error!! + " · 点击重试", color = c.secondary, fontSize = 13.sp) { scope.launch { more() } }
+                            error != null -> GlassTextButton(error!! + " · 点击重试", color = c.secondary, fontSize = 13.sp) { app.iduanju.ui.components.SiteVerifyHost.clearCooldown(); scope.launch { more() } }
                         }
                     }
                 }
@@ -234,6 +216,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
                 }
             }
             RefreshDisc(refreshing, !loading, Modifier) {
+                app.iduanju.ui.components.SiteVerifyHost.clearCooldown()
                 scope.launch {
                     grid.animateScrollToItem(0)
                     more(reset = true)
