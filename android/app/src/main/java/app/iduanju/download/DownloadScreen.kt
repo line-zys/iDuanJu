@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Settings
@@ -362,6 +363,16 @@ private fun ActiveGroupCard(
                                 Icons.Rounded.Refresh, "重试",
                                 Modifier.size(30.dp).clickable { DownloadScheduler.retry(ep.key) }.padding(6.dp), tint = c.accent,
                             )
+                        } else if (ep.status == DlStatus.RUNNING || ep.status == DlStatus.QUEUED) {
+                            Icon(
+                                Icons.Rounded.Pause, "暂停",
+                                Modifier.size(30.dp).clickable { DownloadScheduler.pause(ep.key) }.padding(6.dp), tint = c.secondary,
+                            )
+                        } else if (ep.status == DlStatus.PAUSED) {
+                            Icon(
+                                Icons.Rounded.PlayArrow, "继续",
+                                Modifier.size(30.dp).clickable { DownloadScheduler.resume(ep.key) }.padding(6.dp), tint = c.accent,
+                            )
                         }
                         Icon(
                             Icons.Rounded.Delete, "删除",
@@ -464,9 +475,12 @@ private fun SeriesMenuDialog(
 @Composable
 private fun DeleteEpisodesDialog(group: DlSeries, onDismiss: () -> Unit) {
     val c = IdjThemeColors
-    // 只列真正有落盘文件的集：localUri 是空串的旧记录不该出现在删除列表里（点删什么也删不掉）。
+    // 本地已有的文件 + 还没下完的记录都要能删：只按 localUri 过滤会让暂停/失败/排队的集选不中，
+    // 用户在「下载中」长按看到「共 0 集」，却没有别的入口能清掉它们。
     val candidates = remember(group.episodes) {
-        group.episodes.filter { !it.localUri.isNullOrEmpty() }.sortedBy { it.ep }
+        group.episodes
+            .filter { !it.localUri.isNullOrEmpty() || it.status != DlStatus.DONE }
+            .sortedBy { it.ep }
     }
     var selected by remember(group.seriesId) { mutableStateOf<Set<Int>>(emptySet()) }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -478,7 +492,7 @@ private fun DeleteEpisodesDialog(group: DlSeries, onDismiss: () -> Unit) {
                     .padding(16.dp),
             ) {
                 Text("选择删除 · ${group.title}", color = c.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                Text("共 ${candidates.size} 集本地文件，删除后同时清理系统媒体库", color = c.secondary, fontSize = 11.sp)
+                Text("共 ${candidates.size} 集，删除后同时清理系统媒体库与下载缓存", color = c.secondary, fontSize = 11.sp)
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     GlassButton("全选", tone = ButtonTone.Glass) { selected = candidates.map { it.ep }.toSet() }
                     GlassButton("反选", tone = ButtonTone.Glass) { selected = candidates.map { it.ep }.toSet() - selected }

@@ -192,6 +192,9 @@ class PlayerSession internal constructor(
         private set
     private var playable: Playable? = null
 
+    /** 本地缓存播放失败的私有副本兜底只做一次，避免「坏文件→复制→再播→再失败」的死循环。 */
+    private var localCopyTried = false
+
     // ── state shown by the chrome ───────────────────────────────────────────────────────────────────────
 
     /** Text while something is prepared ("取流中…"); empty = media handed to the player. */
@@ -671,13 +674,18 @@ class PlayerSession internal constructor(
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 android.util.Log.w("IDJ", "Player media load failed", e)
-                // SAF/公共媒体库的 content:// 个别机型不认：复制到私有目录再播一次。
-                val localCopy = playable?.takeIf { it.uri.startsWith("content://") }
-                    ?.let { app.iduanju.download.DownloadStore.copyLocalFallback(seriesId, ep.ep) }
-                if (localCopy != null) {
-                    openedAt = System.currentTimeMillis()
-                    play(ep, localCopy, startAt)
-                    return@launch
+                // SAF/公共媒体库的 content:// 个别机型不认：复制到私有目录再播一次（只试一次）。
+                if (!localCopyTried) {
+                    val localCopy = withContext(Dispatchers.IO) {
+                        playable?.takeIf { it.uri.startsWith("content://") }
+                            ?.let { app.iduanju.download.DownloadStore.copyLocalFallback(seriesId, ep.ep) }
+                    }
+                    if (localCopy != null) {
+                        localCopyTried = true
+                        openedAt = System.currentTimeMillis()
+                        play(ep, localCopy, startAt)
+                        return@launch
+                    }
                 }
                 if (!refreshed && !channelList && (reused || app.iduanju.data.Catalog.isHongguo(seriesId))) {
                     refreshed = true
@@ -696,6 +704,8 @@ class PlayerSession internal constructor(
     }
 
     private fun play(ep: HGEpisode, p: Playable, startAt: Long) {
+        // 换了一集/换了一个地址就重新允许一次本地兜底（每次播放只兜底一次）。
+        if (playable?.uri != p.uri) localCopyTried = false
         playable = p
         quality = p.quality
         status = ""
@@ -745,6 +755,8 @@ class PlayerSession internal constructor(
     /** Next episodes: resolved, opened and their first bytes local, plus danmaku prefetch. */
     private fun prefetch(ep: HGEpisode) {
         if (channelList || queued || fixture || (tvPlayback && multiLine) || !IdjApp.instance.settings.prefetchEnabled) return
+        // 离线模式：预取会真的发网络请求（解析下一集地址 + 拉弹幕），与 OfflineGate 的约定冲突，直接跳过。
+        if (app.iduanju.download.OfflineGate.isOn()) return
         val index = epIndex
         prefetchJob = scope.launch {
             delay(if (clock.dur > 15 * 60_000L) 3_000L else 1_500L)
@@ -817,6 +829,12 @@ class PlayerSession internal constructor(
                 frameShown()
                 return@launch
             }
+            // 本地文件出问题：重新解析地址/换线路都无意义（离线时更没有网可换），如实报错。
+            if (isLocalPlayback()) {
+                player.pause()
+                fail("本地缓存文件无法播放，请删除后重新下载该集")
+                return@launch
+            }
             if (!refreshed && !channelList) {
                 refreshed = true
                 episode?.let { ep ->
@@ -839,6 +857,22 @@ class PlayerSession internal constructor(
 
     /** Playing on without a surface: nothing will ever render, and nothing is wrong. */
     private fun playsUnseen(): Boolean = !hasSurface() && player.playbackState == Player.STATE_READY
+
+    /**
+     * 当前播放的是本地文件（离线下载成品 / 本地播放列表）而不是在线地址。
+     * 这类失败换线路、重新解析都没有意义，看门狗与错误回调要走本地分支。
+     * 注意与 PlayerSources 的判定保持一致：EpisodeCache 目录（hg-play）也算本地文件。
+     */
+    private fun isLocalPlayback(): Boolean {
+        val p = playable ?: return false
+        if (p.uri.startsWith("http", ignoreCase = true)) return false
+        if (p.uri.startsWith("$CENC_SCHEME://")) return false
+        if (p.uri.startsWith("content://")) return true
+        return runCatching {
+            val path = java.io.File(p.uri).canonicalPath
+            path.startsWith(EpisodeCache.folder) || app.iduanju.download.DownloadStore.isLocalUri(android.net.Uri.parse(p.uri))
+        }.getOrDefault(false)
+    }
 
     private fun watchStall() {
         if (stallJob?.isActive == true || queued || fixture) return
@@ -864,6 +898,11 @@ class PlayerSession internal constructor(
                 }
             }
             if (player.playbackState != Player.STATE_BUFFERING || !mediaReady) return@launch
+            if (isLocalPlayback()) {
+                player.pause()
+                fail("本地缓存文件无法播放，请删除后重新下载该集")
+                return@launch
+            }
             if (failover("缓冲超时")) return@launch
             if (autoSwitches < MAX_AUTO_SWITCHES) {
                 autoSwitches++
@@ -992,6 +1031,28 @@ class PlayerSession internal constructor(
         // A late error of the previous episode while the next one is still being resolved.
         if (queued || !mediaReady) return
         android.util.Log.w("IDJ", "playback error ${e.errorCodeName}", e)
+        // 本地缓存播放失败：不换源、不重新取流，只尝试一次私有目录副本，仍失败就如实报错。
+        // 复制涉及整集文件，必须在 IO 线程做（此回调在主线程）。
+        if (isLocalPlayback()) {
+            val ep = episode
+            val cur = playable
+            if (ep == null || cur == null || localCopyTried || !cur.uri.startsWith("content://")) {
+                fail("本地缓存文件无法播放，请删除后重新下载该集")
+                return
+            }
+            localCopyTried = true
+            scope.launch {
+                val copy = withContext(Dispatchers.IO) {
+                    app.iduanju.download.DownloadStore.copyLocalFallback(seriesId, ep.ep)
+                }
+                if (copy != null) {
+                    play(ep, copy, resumeAnchor() ?: 0L)
+                } else {
+                    fail("本地缓存文件无法播放，请删除后重新下载该集")
+                }
+            }
+            return
+        }
         if (live && e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
             player.seekToDefaultPosition(); player.prepare(); return
         }

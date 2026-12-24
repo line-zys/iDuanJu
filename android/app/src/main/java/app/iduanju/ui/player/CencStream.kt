@@ -52,6 +52,9 @@ internal class RangeSet {
     fun firstMissing(from: Long): Long = m.floorEntry(from)?.value?.takeIf { it > from } ?: from
 
     fun covers(total: Long): Boolean = total > 0 && m.floorEntry(0L)?.value?.let { it >= total } == true
+
+    /** 已覆盖的总字节数（区间合并后）。给离线下载算真实进度 / 判断是否还在推进。 */
+    fun covered(): Long = m.entries.sumOf { it.value - it.key }
 }
 
 /**
@@ -103,6 +106,13 @@ internal class CencFile(
 
     /** 已解析出的文件总长；-1 表示 moov / Content-Range 还没到。给离线下载算进度用，不阻塞。 */
     val totalBytes: Long get() = lock.withLock { total }
+
+    /**
+     * 已经落到本地文件的字节数。离线下载用它算进度与判活：
+     * 下载期间数据写在 `part` 上、`target` 只在 [finish] 时 rename 生成，
+     * 所以外部读 `target.length()` 永远是 0。
+     */
+    val downloadedBytes: Long get() = lock.withLock { have.covered() }
 
     /** Download the first [bytes] even while nobody reads (next-episode warm-up; Long.MAX_VALUE = all of it). */
     fun prefetch(bytes: Long) = lock.withLock {
@@ -160,6 +170,17 @@ internal class CencFile(
         worker?.cancel()
         synchronized(io) { runCatching { raf?.close() }; raf = null }
         if (!complete) part.delete()
+    }
+
+    /**
+     * 停掉后台传输但**保留** `part`：暂停/失败时用这个，下次还能接着下。
+     * [shutdown] 会连 `part` 一起删，只适合「用户删除任务」或「彻底作废」。
+     */
+    fun halt() {
+        lock.withLock { closed = true; changed.signalAll() }
+        runCatching { activeCall?.cancel() }
+        worker?.cancel()
+        synchronized(io) { runCatching { raf?.close() }; raf = null }
     }
 
     private fun startWorker() {

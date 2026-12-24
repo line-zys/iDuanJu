@@ -167,6 +167,15 @@ object GlassStylePref {
 
     fun reset() = applyPreset(presets.first())
 
+    /** 当前参数是否等于某个预设（0.01 容差），供面板显示「当前预设」。只读，不改任何状态。 */
+    fun matches(p: GlassPreset): Boolean =
+        kotlin.math.abs(strength - p.strength) < 0.01f &&
+            kotlin.math.abs(bubbleAlpha - p.bubbleAlpha) < 0.01f &&
+            kotlin.math.abs(refraction - p.refraction) < 0.01f &&
+            kotlin.math.abs(edgeLens - p.edgeLens) < 0.01f &&
+            kotlin.math.abs(ior - p.ior) < 0.01f &&
+            kotlin.math.abs(dispersion - p.dispersion) < 0.01f
+
     /**
      * LIQUID 通透度 0..1 (我的 → 外观): 0 = densest tint / most readable, 1 = crystal-clear glass with the strongest lens
      * refraction. Every LIQUID surface and capsule interpolates continuously from it.

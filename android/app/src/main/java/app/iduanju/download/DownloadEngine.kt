@@ -7,14 +7,16 @@ import app.iduanju.core.hongguo.HGEpisode
 import app.iduanju.core.hongguo.HGStream
 import app.iduanju.core.hongguo.HGStreamKind
 import app.iduanju.ui.player.CencFile
-import app.iduanju.ui.player.CencStore
 import app.iduanju.ui.player.EpisodeCache
 import app.iduanju.ui.player.MediaKind
 import app.iduanju.ui.player.MediaKinds
 import app.iduanju.ui.player.PlayerHttp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -35,6 +37,9 @@ object DownloadEngine {
 
     private const val UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
     private const val CHUNK = 64 * 1024
+
+    /** 加密流「连续多久没有新字节」视为卡死（不同于总时长：大文件慢慢下是正常的）。 */
+    private const val CENC_STALL_MS = 90_000L
 
     suspend fun run(ctx: Context, item: DlEpisode, onProgress: (Progress) -> Unit): DlEpisode =
         withContext(Dispatchers.IO) {
@@ -206,7 +211,7 @@ object DownloadEngine {
         }
     }
 
-    private fun fetchInto(ctx: Context, stream: HGStream, part: File, item: DlEpisode, onProgress: (Progress) -> Unit) {
+    private suspend fun fetchInto(ctx: Context, stream: HGStream, part: File, item: DlEpisode, onProgress: (Progress) -> Unit) {
         val client = PlayerHttp.client(true)
         val headers = PlayerHttp.safe(stream.headers)
         var offset = if (part.isFile) part.length() else 0L
@@ -215,38 +220,45 @@ object DownloadEngine {
         if (headers.keys.none { it.equals("user-agent", true) }) builder.header("User-Agent", UA)
         if (offset > 0) builder.header("Range", "bytes=$offset-")
         val call = client.newCall(builder.build())
-        call.execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("下载失败 HTTP ${resp.code}")
-            val body = resp.body ?: throw IOException("下载失败：响应为空")
-            val append = resp.code == 206
-            if (!append) offset = 0L
-            val total = when {
-                append -> contentRangeTotal(resp.header("Content-Range")) ?: (offset + body.contentLength())
-                else -> body.contentLength().takeIf { it > 0 } ?: stream.size.toLong()
-            }
-            var written = offset
-            var lastTick = 0L
-            var lastBytes = written
-            java.io.FileOutputStream(part, append).use { out ->
-                val buf = ByteArray(CHUNK)
-                body.byteStream().use { input ->
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        out.write(buf, 0, n)
-                        written += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastTick >= 320) {
-                            val speed = if (lastTick == 0L) 0L else ((written - lastBytes) * 1000 / (now - lastTick))
-                            lastTick = now
-                            lastBytes = written
-                            val fraction = if (total > 0) (written.toFloat() / total).coerceIn(0f, 0.99f) else 0f
-                            onProgress(Progress(fraction, written, speed))
+        // 协程取消（暂停/删除）时主动断掉阻塞中的 socket，否则会把当前这一集读完才停。
+        val canceller = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("下载失败 HTTP ${resp.code}")
+                val body = resp.body ?: throw IOException("下载失败：响应为空")
+                val append = resp.code == 206
+                if (!append) offset = 0L
+                val total = when {
+                    append -> contentRangeTotal(resp.header("Content-Range")) ?: (offset + body.contentLength())
+                    else -> body.contentLength().takeIf { it > 0 } ?: stream.size.toLong()
+                }
+                var written = offset
+                var lastTick = 0L
+                var lastBytes = written
+                java.io.FileOutputStream(part, append).use { out ->
+                    val buf = ByteArray(CHUNK)
+                    body.byteStream().use { input ->
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                            written += n
+                            val now = System.currentTimeMillis()
+                            if (now - lastTick >= 320) {
+                                val speed = if (lastTick == 0L) 0L else ((written - lastBytes) * 1000 / (now - lastTick))
+                                lastTick = now
+                                lastBytes = written
+                                val fraction = if (total > 0) (written.toFloat() / total).coerceIn(0f, 0.99f) else 0f
+                                onProgress(Progress(fraction, written, speed))
+                            }
                         }
                     }
                 }
+                if (total > 0 && written < total) throw IOException("下载中断：$written/$total")
             }
-            if (total > 0 && written < total) throw IOException("下载中断：$written/$total")
+        } finally {
+            canceller.dispose()
         }
     }
 
@@ -277,7 +289,8 @@ object DownloadEngine {
                 mediaText = fetchText(stream, mediaUrl)
             }
         }
-        val dir = File(ctx.cacheDir, "idj-dl/${tag(item)}").apply { mkdirs() }
+        // 缓存目录带上变体 URL 的哈希：换画质/换 CDN 后不会把不同清晰度的分片混拼成一集。
+        val dir = File(ctx.cacheDir, "idj-dl/${tag(item)}-${md5(mediaUrl).take(8)}").apply { mkdirs() }
         val (segs, seq) = parseMedia(mediaText, mediaUrl)
         if (segs.isEmpty()) throw IOException("播放列表没有分片")
 
@@ -296,6 +309,11 @@ object DownloadEngine {
             if (k == null || !k.method.equals("AES-128", true)) return null
             if (inlineKey != null) return inlineKey
             return keyCache.getOrPut(k.uri) { fetchKey(stream, k.uri) }
+        }
+        // 只支持明文与 AES-128：SAMPLE-AES 等分片解不开，落盘就是一堆密文。
+        // 放在下载循环之前失败，避免白下几十个分片再报错。
+        segs.firstOrNull { it.key != null && !it.key.method.equals("AES-128", true) }?.let { seg ->
+            throw IOException("不支持的加密方式（${seg.key?.method ?: "未知"}）")
         }
 
         var done = 0
@@ -492,14 +510,28 @@ object DownloadEngine {
         }
     }
 
-    private fun fetchTo(stream: HGStream, seg: Seg, dest: File) {
+    private suspend fun fetchTo(stream: HGStream, seg: Seg, dest: File) {
         val b = Request.Builder().url(seg.url)
         PlayerHttp.safe(stream.headers).forEach { (k, v) -> b.header(k, v) }
         if (seg.length > 0) b.header("Range", "bytes=${seg.range}-${seg.range + seg.length - 1}")
-        PlayerHttp.client(true).newCall(b.build()).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("分片 HTTP ${resp.code}")
-            val input = resp.body?.byteStream() ?: throw IOException("分片为空")
-            input.use { src -> dest.outputStream().use { out -> src.copyTo(out, CHUNK) } }
+        val call = PlayerHttp.client(true).newCall(b.build())
+        val canceller = currentCoroutineContext().job.invokeOnCompletion { call.cancel() }
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) throw IOException("分片 HTTP ${resp.code}")
+                val body = resp.body ?: throw IOException("分片为空")
+                // 服务器忽略 Range 返回 200 时，只有当「返回长度 != 期望长度」才算错：
+                // BYTERANGE 覆盖整个文件（0 起、长度等于文件大小）返回 200 在语义上是正确的。
+                if (seg.length > 0 && resp.code != 206) {
+                    val len = body.contentLength()
+                    if (len < 0 || len != seg.length) {
+                        throw IOException("分片不支持范围请求（HTTP ${resp.code}，长度 $len ≠ ${seg.length}）")
+                    }
+                }
+                body.byteStream().use { src -> dest.outputStream().use { out -> src.copyTo(out, CHUNK) } }
+            }
+        } finally {
+            canceller.dispose()
         }
     }
 
@@ -527,39 +559,47 @@ object DownloadEngine {
         onProgress: (Progress) -> Unit,
     ): Quad {
         val id = tag(item)
-        val target = File(ctx.cacheDir, "idj-dl/cenc/$id.mp4").apply { parentFile?.mkdirs() }
+        val dir = File(ctx.cacheDir, "idj-dl/cenc").apply { mkdirs() }
+        val target = File(dir, "$id.mp4")
         val urls = listOfNotNull(stream.url, stream.backupURL?.takeIf { it.isNotBlank() && it != stream.url })
-        val file = CencStore.open(id, urls) {
-            CencFile(id, urls, PlayerHttp.safe(stream.headers), stream.key, target) {}
-        }
-        file.prefetch(Long.MAX_VALUE)
-        // stream.size 常常是 0（加密流的真实长度只有 moov / Content-Range 里才有），
-        // 以前这种情况进度会永远卡在 0.35、速度永远是 0。改成：优先用元数据里的长度，
-        // 拿不到就等 CencFile 解析出总长；两者都没有时才退化成「只知道在长」的估计值。
-        val declared = stream.size.toLong().takeIf { it > 0 } ?: 0L
-        var last = -1L
-        var lastAt = 0L
-        var lastBytes = 0L
-        while (!file.complete && !file.isFailed) {
-            val len = target.length()
-            if (len != last) {
-                val now = System.currentTimeMillis()
-                val expected = declared.takeIf { it > 0 } ?: file.totalBytes
-                val speed = if (lastAt > 0L && now > lastAt) (len - lastBytes) * 1000 / (now - lastAt) else 0L
-                val fraction = if (expected > 0) {
-                    (len.toFloat() / expected).coerceIn(0f, 0.99f)
-                } else {
-                    // 总长未知：按每 8MB 收敛到 0.5，至少让进度条在动，不至于看起来卡死。
-                    (0.05f + len.toFloat() / (8f * 1024 * 1024) * 0.45f).coerceIn(0f, 0.5f)
+        // 不复用播放器的 CencStore：它会对非焦点文件 relax()（把预取额度清零），
+        // 也会按 MAX_OPEN 淘汰 readers==0 的条目，下载任务会因此永久卡在「未完成」。
+        val file = CencFile(id, urls, PlayerHttp.safe(stream.headers), stream.key, target) {}
+        try {
+            file.prefetch(Long.MAX_VALUE)
+            val declared = stream.size.toLong().takeIf { it > 0 } ?: 0L
+            var lastBytes = -1L
+            var lastAt = 0L
+            var stalledSince = System.currentTimeMillis()
+            while (!file.complete && !file.isFailed && !file.isClosed) {
+                currentCoroutineContext().ensureActive()
+                // 进度必须读 CencFile 自己记的已落盘字节：下载期间数据写在 part 上，
+                // target.length() 在整个过程中恒为 0（只有 finish() 的 rename 才生成它）。
+                val got = file.downloadedBytes
+                if (got != lastBytes) {
+                    val now = System.currentTimeMillis()
+                    val expected = declared.takeIf { it > 0 } ?: file.totalBytes
+                    val speed = if (lastAt > 0L && now > lastAt) (got - lastBytes) * 1000 / (now - lastAt) else 0L
+                    val fraction = if (expected > 0) {
+                        (got.toFloat() / expected).coerceIn(0f, 0.99f)
+                    } else {
+                        (0.05f + got.toFloat() / (8f * 1024 * 1024) * 0.45f).coerceIn(0f, 0.5f)
+                    }
+                    lastBytes = got
+                    lastAt = now
+                    stalledSince = now
+                    onProgress(Progress(fraction, got, speed.coerceAtLeast(0L)))
+                } else if (System.currentTimeMillis() - stalledSince > CENC_STALL_MS) {
+                    throw IOException("加密流下载停滞（已下载 ${DownloadRoots.formatBytes(got)}）")
                 }
-                last = len
-                lastAt = now
-                lastBytes = len
-                onProgress(Progress(fraction, len, speed.coerceAtLeast(0L)))
+                delay(400)
             }
-            delay(400)
+            if (!file.complete) throw IOException("加密流下载失败")
+        } catch (e: Throwable) {
+            // 暂停/删除/失败：只停传，不删 part（删除任务时的清理由 DownloadStore 负责）。
+            file.halt()
+            throw e
         }
-        if (!file.complete) throw IOException("加密流下载失败")
         val sink = DownloadRoots.openSink(
             ctx, item.seriesTitle, DownloadRoots.episodeFileName(item.ep), "video/mp4",
             IdjApp.instance.settings.downloadTreeUri.takeIf { it.isNotBlank() },
@@ -573,7 +613,6 @@ object DownloadEngine {
         }
         val size = target.length()
         val duration = readDuration(ctx, target.absolutePath)
-        CencStore.remove(id)
         target.delete()
         return Quad(sink.uri.toString(), target.absolutePath, size, "mp4", sink.root, duration)
     }
@@ -589,7 +628,8 @@ object DownloadEngine {
         val durationMs: Long = 0L,
     )
 
-    private fun tag(item: DlEpisode): String = md5("${item.seriesId}|${item.ep}|${item.vid}").take(16)
+    /** 一集下载中间产物的目录前缀。清理时必须用同一个函数，否则会漏删（见 DownloadStore.deleteCacheArtifacts）。 */
+    internal fun tag(item: DlEpisode): String = md5("${item.seriesId}|${item.ep}|${item.vid}").take(16)
 
     private fun md5(s: String): String = MessageDigest.getInstance("MD5")
         .digest(s.toByteArray()).joinToString("") { "%02x".format(it) }

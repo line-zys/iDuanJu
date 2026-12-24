@@ -20,12 +20,14 @@ object HlsRemuxer {
         if (pieces.isEmpty()) return false
         val muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         var started = false
+        var wroteSomething = false
         val trackMap = LinkedHashMap<Int, Int>()
         val lastPts = HashMap<Int, Long>()
         var shiftUs = 0L
         var buffer = ByteBuffer.allocateDirect(INITIAL_BUFFER)
         val info = MediaCodec.BufferInfo()
-        return try {
+        var ok = false
+        try {
             for (piece in pieces) {
                 val extractor = MediaExtractor()
                 try {
@@ -68,6 +70,7 @@ object HlsRemuxer {
                                 0
                             }
                             muxer.writeSampleData(dstIdx, buffer, info)
+                            wroteSomething = true
                             lastPts[dstIdx] = info.presentationTimeUs
                             segmentEnd = maxOf(segmentEnd, info.presentationTimeUs + 1_000)
                             extractor.advance()
@@ -79,13 +82,18 @@ object HlsRemuxer {
                     runCatching { extractor.release() }
                 }
             }
-            out.isFile && out.length() > 0
+            ok = wroteSomething && out.isFile && out.length() > 0
         } catch (e: Exception) {
-            runCatching { out.delete() }
-            false
+            ok = false
         } finally {
-            if (started) runCatching { muxer.stop() }
+            // stop() 失败意味着 moov / 索引没写完整：这种文件长度 > 0 也放不出来。
+            val stopped = if (started) runCatching { muxer.stop() }.isSuccess else false
             runCatching { muxer.release() }
+            if (!ok || !stopped) {
+                ok = false
+                runCatching { out.delete() }
+            }
         }
+        return ok
     }
 }

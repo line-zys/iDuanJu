@@ -25,7 +25,6 @@ import app.iduanju.ui.components.GlassBlurMode
 import app.iduanju.ui.components.GlassSlider
 import app.iduanju.ui.components.GlassStyle
 import app.iduanju.ui.components.GlassStylePref
-import app.iduanju.ui.components.GlassSwitch
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.OptionChip
 import app.iduanju.ui.components.pressClick
@@ -58,7 +57,12 @@ internal fun GlassThemePanel() {
             ) { WaterDropGlyph(c.accent, Modifier.size(19.dp)) }
             Spacer(Modifier.width(10.dp))
             Text("Liquid Glass", color = c.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            ResetCapsule { p.reset() }
+            ResetCapsule {
+                // 重置要覆盖同一面板里的全部项，否则「玻璃模式 / 深色背景」看起来没被重置。
+                p.reset()
+                p.updateBlurMode(GlassBlurMode.ON)
+                DarkBgPref.update(DarkBg.DEFAULT)
+            }
         }
         PanelHairline()
 
@@ -76,7 +80,7 @@ internal fun GlassThemePanel() {
         PanelSection(title = "风格预设", note = "一键应用整组参数；滑块会同步到预设值") {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 p.presets.forEach { preset ->
-                    OptionChip(preset.label, false, minHeight = 34.dp) { p.applyPreset(preset) }
+                    OptionChip(preset.label, p.matches(preset), minHeight = 34.dp) { p.applyPreset(preset) }
                 }
             }
         }
@@ -139,14 +143,8 @@ internal fun GlassThemePanel() {
         }
 
         // ── 扩展至所有界面 ──
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("扩展至所有界面", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text("为更多菜单、悬浮面板与底部栏启用该主题效果", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            GlassSwitch(p.spreadToAll, { p.updateSpread(it) })
-        }
+        // 暂时隐藏：GlassStylePref.spreadToAll 目前在渲染层没有任何消费点（全仓库仅本文件读写），
+        // 开关点了不生效。真正实现前先不展示，避免误导。
         PanelHairline()
 
         // ── 深色背景：默认灰黑 / OLED 纯黑 ──

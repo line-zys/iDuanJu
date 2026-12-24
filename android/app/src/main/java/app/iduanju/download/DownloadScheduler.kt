@@ -98,26 +98,39 @@ object DownloadScheduler {
     }
 
     fun remove(key: String) {
-        synchronized(lock) { jobs[key]?.cancel() }
-        DownloadStore.findKey(key)?.let { runCatching { DownloadStore.deleteLocalFile(it) } }
-        DownloadStore.remove(key)
-        NotificationCenter.refreshNow()
+        removeSelected(listOf(key))
     }
 
     /** 多选删除：停止任务 → 删本地媒体 → 删索引，全部删空后卡片自然消失。 */
     fun removeSelected(keys: Collection<String>) {
-        keys.forEach { key ->
-            synchronized(lock) { jobs[key]?.cancel() }
-            DownloadStore.findKey(key)?.let { item ->
-                runCatching { DownloadStore.deleteLocalFile(item) }
-                DownloadStore.remove(key)
+        if (keys.isEmpty()) return
+        // 先取快照，并在取消的同时摘掉该任务的调度表条目：任务整条删除后不再需要它。
+        // 只删键、不「换一代」——换成新令牌会让旧协程收尾时判不出自己那一代，jobs 条目永久残留。
+        val items = keys.mapNotNull { key ->
+            val item = DownloadStore.findKey(key)
+            synchronized(lock) {
+                jobs[key]?.cancel()
+                rounds.remove(key)
+                jobs.remove(key)
             }
+            item
         }
         NotificationCenter.refreshNow()
+        // 删文件是磁盘操作，放到 IO 线程；两个方法对外签名保持不变。
+        scope.launch {
+            items.forEach { item ->
+                runCatching { DownloadStore.deleteLocalFile(item) }
+                DownloadStore.remove(item.key)
+                runCatching { DownloadStore.deleteCacheArtifacts(item) }
+            }
+            DownloadStore.flush()
+            NotificationCenter.refreshNow()
+        }
     }
 
     fun removeSeries(seriesId: String) {
-        DownloadStore.series(seriesId)?.episodes?.forEach { remove(it.key) }
+        val keys = DownloadStore.series(seriesId)?.episodes?.map { it.key }.orEmpty()
+        removeSelected(keys)
     }
 
     fun isRunning(): Boolean = DownloadStore.all().any { it.status == DlStatus.RUNNING }
@@ -190,6 +203,11 @@ object DownloadScheduler {
                             updatedAt = System.currentTimeMillis(),
                         )
                     }
+                    // 下载途中被删除：状态已经写不回索引，成品文件必须在这里清掉，
+                    // 否则会变成媒体库里存在、App 内看不到也删不掉的孤儿。
+                    if (DownloadStore.findKey(key) == null) {
+                        runCatching { DownloadStore.deleteLocalFile(result) }
+                    }
                 } catch (e: CancellationException) {
                     // 只在还是自己那一代时才写状态：暂停后马上恢复时，新一轮已经把状态改成 QUEUED，
                     // 旧协程收尾再写一次 PAUSED 会让任务卡住不动。
@@ -207,6 +225,7 @@ object DownloadScheduler {
                 } finally {
                     if (held) gate.release()
                     synchronized(lock) {
+                        // 只有当 jobs[key] 仍指向自己这个协程时才清理，避免覆盖新一轮的条目。
                         if (rounds[key] === round) {
                             rounds.remove(key)
                             jobs.remove(key)
@@ -214,6 +233,11 @@ object DownloadScheduler {
                         launched = (launched - 1).coerceAtLeast(0)
                     }
                     lastTick.remove(key)
+                    // 索引里已经没有这条（用户点了删除）：中间产物也不该留着。
+                    // 仍在索引里的（暂停 / 失败）保留断点，下次可以接着下。
+                    if (DownloadStore.findKey(key) == null) {
+                        runCatching { DownloadStore.deleteCacheArtifacts(task) }
+                    }
                     DownloadStore.flush()
                     NotificationCenter.refreshNow()
                     pump()
