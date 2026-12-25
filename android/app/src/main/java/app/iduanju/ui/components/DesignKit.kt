@@ -334,7 +334,8 @@ fun Modifier.ymDockSurface(
 ): Modifier {
     val c = IdjThemeColors
     val effectiveBackdrop = backdrop ?: LocalGlassBackdrop.current
-    val useLiveGlass = effectiveBackdrop != null &&
+    val useLiveGlass = !GlassStylePref.reduceTransparency &&
+        effectiveBackdrop != null &&
         shape is androidx.compose.foundation.shape.CornerBasedShape &&
         GlassRenderSafety.canUseBackdropBlur
     if (useLiveGlass && shape is androidx.compose.foundation.shape.CornerBasedShape) {
@@ -348,7 +349,12 @@ fun Modifier.ymDockSurface(
             veil = 0f,
         )
     }
-    val fill = if (c.dark) Color(0xE60E0E12) else Color(0xF2FAF9F6)
+    val fill = when {
+        GlassStylePref.reduceTransparency && c.dark -> Color(0xFF16181D)
+        GlassStylePref.reduceTransparency -> Color(0xFFF7F7F8)
+        c.dark -> Color(0xE60E0E12)
+        else -> Color(0xF2FAF9F6)
+    }
     val rim = if (c.dark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.09f)
     val shadowCol = Color.Black.copy(alpha = if (c.dark) 0.45f else 0.12f)
     return this
@@ -389,6 +395,9 @@ fun Modifier.ymControlSurface(
     val c = IdjThemeColors
     val isDark = onMedia || c.dark
     val fill = when {
+        // 降低透明度：浮层控件也改成不透明实色，避免图标压在透明底上看不清。
+        GlassStylePref.reduceTransparency && onMedia -> Color(0xFF0B0B0F)
+        GlassStylePref.reduceTransparency -> if (isDark) Color(0xFF16181D) else Color(0xFFF7F7F8)
         onMedia -> Color(0x990B0B0F)
         floating -> if (isDark) Color(0xD9121216) else Color(0xEBFCFBF8)
         else -> c.card

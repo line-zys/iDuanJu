@@ -689,6 +689,22 @@ fun Modifier.liquidGlass(
         else -> Color(0xFF15171C)
     }
 
+    // 无障碍「降低透明度」：完全不走 AGSL / 硬件模糊 / 半透明填充，直接不透明实色 + 细边。
+    // 这是规范的 static fallback，也是低端机与投屏场景最稳的一档。
+    if (pref.reduceTransparency) {
+        val solid = when {
+            fallbackBase != Color.Unspecified -> blendOpaque(fallbackBase, if (isDark) Color(0xFF14161A) else Color.White, 0.88f)
+            isDark -> Color(0xFF1C1E24)
+            else -> Color(0xFFF7F7F8)
+        }
+        val rim = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
+        return@composed this
+            .then(if (shadow && shadowRadius > 0.dp) Modifier.shadow(shadowRadius, shape, ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f), spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.10f)) else Modifier)
+            .clip(shape)
+            .background(solid)
+            .border(0.8.dp, rim, shape)
+    }
+
     val useAgsl = isLiquid && !blurKilled && backdrop != null && GlassRenderSafety.canUseAgsl
 
     if (useAgsl && backdrop != null) {
@@ -958,7 +974,8 @@ fun Modifier.glassSelectionLens(
     val isDark = dark ?: c.dark
     val isLiquid = GlassStylePref.style == GlassStyle.LIQUID
     val density = LocalDensity.current.density
-    val useLens = isLiquid && backdrop != null && GlassRenderSafety.canUseAgsl
+    // 降低透明度时不画透镜高光，改走不透明胶囊（见下方 else 分支的 glassPill）。
+    val useLens = isLiquid && !GlassStylePref.reduceTransparency && backdrop != null && GlassRenderSafety.canUseAgsl
 
     if (useLens && backdrop != null) {
         val renderer = remember(density) {
