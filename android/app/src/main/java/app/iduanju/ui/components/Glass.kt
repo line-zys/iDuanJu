@@ -80,6 +80,14 @@ class SearchDockState(initialQuery: String = "") {
     }
 }
 
+/**
+ * 圆角基准（对标规范 ~24px）：控件与导航层统一用 [GLASS_CONTROL_RADIUS]，
+ * 浮层面板用 [GLASS_PANEL_RADIUS]。卡片/海报等密集内容仍按其自身尺度（CardShape/PosterShape），
+ * 不强行统一——正文区域过大的圆角会压缩可读宽度。
+ */
+val GLASS_CONTROL_RADIUS: Dp = 24.dp
+val GLASS_PANEL_RADIUS: Dp = 26.dp
+
 /** Global glass material, switchable live from 我的 → 外观. */
 enum class GlassStyle(val label: String) { LIQUID("液态玻璃"), FROSTED("毛玻璃") }
 
@@ -109,6 +117,7 @@ object GlassStylePref {
     private const val KEY_IOR = "ui.glass.ior"
     private const val KEY_DISPERSION = "ui.glass.dispersion"
     private const val KEY_SPREAD = "ui.glass.spreadToAll"
+    private const val KEY_REDUCE_TRANSPARENCY = "ui.glass.reduceTransparency"
     private val prefs by lazy {
         runCatching { app.iduanju.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
     }
@@ -135,6 +144,20 @@ object GlassStylePref {
     /** 扩展至所有界面：把玻璃折射铺到更多菜单、悬浮面板与底部栏。 */
     var spreadToAll: Boolean by mutableStateOf(prefs?.getBoolean(KEY_SPREAD, false) ?: false)
         private set
+
+    /**
+     * 降低透明度（无障碍）：开启后所有玻璃表面改成不透明实色，关闭模糊/折射/高光，
+     * 保证在强光、低视力、远程投屏等场景下正文与图标始终可读。
+     * 与 [blurMode] 的区别：blurMode=OFF 只关模糊、仍保留半透明填充；这里是完全不透明。
+     */
+    var reduceTransparency: Boolean by mutableStateOf(prefs?.getBoolean(KEY_REDUCE_TRANSPARENCY, false) ?: false)
+        private set
+
+    fun updateReduceTransparency(on: Boolean) {
+        if (reduceTransparency == on) return
+        reduceTransparency = on
+        prefs?.edit()?.putBoolean(KEY_REDUCE_TRANSPARENCY, on)?.apply()
+    }
 
     fun update(newStyle: GlassStyle) {
         if (style == newStyle) return
@@ -240,6 +263,17 @@ object GlassStylePref {
     }
 }
 
+/** 把 [top] 按 [amount] 压到不透明的 [base] 上，结果 alpha 恒为 1（无障碍「降低透明度」用）。 */
+internal fun blendOpaque(top: Color, base: Color, amount: Float): Color {
+    val a = amount.coerceIn(0f, 1f)
+    return Color(
+        red = base.red + (top.red - base.red) * a,
+        green = base.green + (top.green - base.green) * a,
+        blue = base.blue + (top.blue - base.blue) * a,
+        alpha = 1f,
+    )
+}
+
 /** Linear blend from the 不透明 end ([low], strength 0) to the 通透 end ([high], strength 1). */
 private fun glassLerp(low: Float, high: Float, s: Float) = low + (high - low) * s
 
@@ -320,6 +354,21 @@ fun Modifier.glassPill(
     neutralSelected: Boolean = false,
 ): Modifier {
     val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    // 降低透明度：胶囊也改为不透明实色（保留选中态区分，只去掉透明与高光）。
+    if (GlassStylePref.reduceTransparency) {
+        val fill = when {
+            selected && neutralSelected -> if (dark) Color(0xFF3A3D45) else Color.White
+            // 选中态用不透明实色（按主题把 accent 压到实底上），不能留 alpha，否则仍会透出后方内容。
+            selected -> if (dark) blendOpaque(accent, Color(0xFF1C1E24), 0.42f) else blendOpaque(accent, Color.White, 0.18f)
+            else -> if (dark) Color(0xFF262932) else Color(0xFFF1F1F3)
+        }
+        val line = when {
+            selected && !neutralSelected -> accent.copy(alpha = 0.60f)
+            dark -> Color.White.copy(alpha = 0.14f)
+            else -> Color.Black.copy(alpha = 0.10f)
+        }
+        return this.clip(shape).background(fill).border(0.7.dp, line, shape)
+    }
     return if (liquid) {
         val k = liquidFillScale(GlassStylePref.strength)
         val fill = when {

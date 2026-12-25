@@ -25,6 +25,7 @@ import app.iduanju.ui.components.GlassBlurMode
 import app.iduanju.ui.components.GlassSlider
 import app.iduanju.ui.components.GlassStyle
 import app.iduanju.ui.components.GlassStylePref
+import app.iduanju.ui.components.GlassSwitch
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.OptionChip
 import app.iduanju.ui.components.pressClick
@@ -145,6 +146,17 @@ internal fun GlassThemePanel() {
         // ── 扩展至所有界面 ──
         // 暂时隐藏：GlassStylePref.spreadToAll 目前在渲染层没有任何消费点（全仓库仅本文件读写），
         // 开关点了不生效。真正实现前先不展示，避免误导。
+        PanelHairline()
+
+        // ── 无障碍：降低透明度（静态降级，不吃 GPU，正文永远可读） ──
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("降低透明度", color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("用不透明底色替换玻璃与模糊；强光、投屏、低视力时更清晰", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            GlassSwitch(p.reduceTransparency, { p.updateReduceTransparency(it) })
+        }
         PanelHairline()
 
         // ── 深色背景：默认灰黑 / OLED 纯黑 ──
