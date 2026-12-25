@@ -589,6 +589,25 @@ internal class GlassSheet(
     private var pressDim = 0f
     private var arcAmount = 0f
     private val lineWidth = LINE_WIDTH_DP * density
+    // 主体面板的光学参数（来自 我的 → 外观 → Liquid Glass 的滑块）。
+    // 之前这四个滑块只作用于选中态胶囊透镜（GlassLens），主体表面写死默认值，
+    // 所以用户调滑块看不到任何变化。这里接入后主体才会跟着变。
+    private var optRefraction = 1f
+    private var optDispersion = 0.4f
+    private var optEdgeLens = 1f
+    private var optIorGain = 1f
+
+    /**
+     * 主体表面的光学参数（我的 → 外观 → Liquid Glass 的四个滑块）。
+     * 此前它们只作用于选中态胶囊透镜，主体写死默认值，拖滑块看不到变化。
+     */
+    fun setOptics(refraction: Float, dispersion: Float, edgeLens: Float, ior: Float) {
+        optRefraction = refraction.coerceIn(0f, 2f)
+        optDispersion = dispersion.coerceIn(0f, 1f)
+        optEdgeLens = edgeLens.coerceIn(0f, 2f)
+        // ior 1.50..2.00 → 增益 0.55..1.15
+        optIorGain = 0.55f + ((ior.coerceIn(1.5f, 2f) - 1.5f) / 0.5f) * 0.60f
+    }
 
     fun setNight(isNight: Boolean) {
         night = isNight
@@ -688,6 +707,10 @@ internal class GlassSheet(
         val maxSrcY = max(0.5f, srcH - 0.5f)
         shader.setFloatUniform("coordScale", 1f)
         shader.setFloatUniform("density", density)
+        shader.setFloatUniform("optRefract", optRefraction)
+        shader.setFloatUniform("optDispersion", optDispersion)
+        shader.setFloatUniform("optEdgeLens", optEdgeLens)
+        shader.setFloatUniform("optIorGain", optIorGain)
         shader.setFloatUniform("invDensity", invD)
         shader.setFloatUniform("outsideLimit", max(1f, 0.85f * density))
         shader.setFloatUniform("dropShift", 8f * density)
@@ -1170,6 +1193,10 @@ internal class GlassSheet(
                 uniform float sideA;
                 uniform float3 shadowA;
                 uniform float density;
+                uniform float optRefract;
+                uniform float optDispersion;
+                uniform float optEdgeLens;
+                uniform float optIorGain;
                 uniform float invDensity;
                 uniform float outsideLimit;
                 uniform float dropShift;
@@ -1207,7 +1234,8 @@ internal class GlassSheet(
 
                     $exactSdfBlock
                     float deep = -d * invDensity;
-                    float height = min(m * 0.25, 20.0) * density;
+                    // edgeLens 滑块（0..2，1 = 默认）控制折射带厚度。
+                    float height = min(m * 0.25, 20.0) * density * optEdgeLens;
                     float2 n = float2(0.0, -1.0);
                     float cover = 1.0;
                     if (-d < height || deep < 8.7 || d > -1.5) {
@@ -1236,15 +1264,33 @@ internal class GlassSheet(
                     if (cover <= 0.0) return around;
 
                     float2 q = p;
+                    // Dampen vertical refraction to prevent horizontal text beneath top/bottom rims from smearing into vertical streaks.
+                    float2 refractN = float2(n.x, n.y * 0.42);
                     if (-d < height) {
-                        float amount = min(m * 0.5, 48.0) * density;
+                        // refraction 滑块（0..2，1 = 默认）真正作用于主体表面。
+                        float amount = min(m * 0.5, 48.0) * density * optRefract;
                         float u = 1.0 - clamp(-d / height, 0.0, 1.0);
-                        // Dampen vertical refraction to prevent horizontal text beneath top/bottom rims from smearing into vertical streaks.
-                        float2 refractN = float2(n.x, n.y * 0.42);
                         q = p - refractN * (amount * (1.0 - sqrt(max(1.0 - u * u, 0.0))));
                     }
 
                     $sampleBaseBlock
+                    // 边缘色散（图二的彩虹棱镜边）：只作用在紧贴边缘的一圈。
+                    // 用 deep（到边的距离）而不是 (m - deep) 当带宽：m 在双形状过渡时是被 mix 的插值，
+                    // 拿它算宽度会在形变中途忽然变宽变窄。
+                    // 采样基准用未折射的 p：色散是同一入射方向上不同波长的分离，
+                    // 在已折射的 q 上再偏一次会让边缘过度扭曲、且与 optRefract 强耦合。
+                    if (optDispersion > 0.001) {
+                        float spread = optDispersion * 6.0 * density;
+                        float rimWeight = 1.0 - smoothstep(0.0, spread * 2.2 + 0.001, max(deep, 0.0));
+                        if (rimWeight > 0.001) {
+                            float2 shift = refractN * spread * rimWeight;
+                            float rCh = sharp(p + shift).r;
+                            float bCh = sharp(p - shift).b;
+                            color = float3(mix(color.r, rCh, rimWeight * 0.85),
+                                           color.g,
+                                           mix(color.b, bCh, rimWeight * 0.85));
+                        }
+                    }
                     color = mix(color, float3(tint.rgb), float(tint.a));
                     $pressVeilLine
                     if (deep < 21.0) {
@@ -1267,7 +1313,8 @@ internal class GlassSheet(
                             }
                             if (edge > 0.0) color = clamp(color + edge * (vibrant(color) - color), 0.0, 1.0);
                             float control = 1.0 - clamp((m - 64.0) * 0.01041667, 0.0, 1.0);
-                            float specular = 0.52 * control * smoothstep(0.32, 1.0, facing) * (1.0 - smoothstep(0.0, 1.8, deep));
+                            // ior 滑块（1.50..2.00）映射到 0.55..1.15 的高光增益：折射率越高边缘越亮。
+                            float specular = 0.52 * control * optIorGain * smoothstep(0.32, 1.0, facing) * (1.0 - smoothstep(0.0, 1.8, deep));
                             color = mix(color, float3(1.0), specular);
                         }
                         float rimSheen = 0.18 * (1.0 - smoothstep(0.0, 1.1, deep));

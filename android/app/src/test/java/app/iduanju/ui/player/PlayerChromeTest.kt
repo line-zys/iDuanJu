@@ -35,11 +35,12 @@ class PlayerChromeTest {
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT, defaultAppOrientation(smallestScreenWidthDp = 412))
         assertEquals(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED, defaultAppOrientation(smallestScreenWidthDp = 600))
 
-        // Manual landscape must NOT use raw SENSOR_LANDSCAPE (prevents 90<->270 flapping while held upright)
+        // 横屏素材手动全屏：SENSOR_LANDSCAPE（跟随设备翻转 180°，但不会掉回竖屏）。
         assertEquals(
-            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
             resolvePlayerOrientation(locked = false, manual = true, lockPortraitAutoRotate = false),
         )
+        // 竖屏素材手动转横屏：仍用固定 LANDSCAPE（视频在竖框里铺满，翻转 90<->270 只会白白换边）。
         assertEquals(
             ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE,
             resolvePlayerOrientation(locked = false, manual = true, lockPortraitAutoRotate = true),

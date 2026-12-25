@@ -121,6 +121,7 @@ import androidx.compose.animation.togetherWith
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -191,7 +192,12 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     if (!bootstrapped && cats == null) {
         val metrics = LocalLayoutMetrics.current
         Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            SkeletonBlock(Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth().height(if (metrics.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
+            // 与真 Hero 同高同圆角，避免加载完成时高度跳变。
+            // 用 aspectRatio 表达同样的 宽:高 ≈ 1:0.56，不必为了拿 maxWidth 引入 BoxWithConstraints。
+            SkeletonBlock(
+                Modifier.fillMaxWidth().padding(horizontal = metrics.pagePadding).aspectRatio(1f / 0.56f),
+                GLASS_CONTROL_RADIUS,
+            )
             Row(Modifier.padding(horizontal = metrics.pagePadding), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 repeat(if (metrics.tier == SizeTier.Compact) 3 else 5) { PosterSkeleton(Modifier.weight(1f)) }
             }
@@ -271,11 +277,15 @@ private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
     when {
         picks.isNotEmpty() -> PosterHero(board!!.title, picks, onOpen)
         items == null && failed != null -> ErrorState("加载失败", note = failed) { BoardCache.load(board, force = true) }
-        items == null -> SkeletonBlock(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(if (LocalLayoutMetrics.current.tier == SizeTier.Compact) 178.dp else 204.dp), 22.dp)
+        // 骨架高度必须与真 Hero 一致（Hero ≈ 宽 × 0.56），否则加载完会跳一下。
+        items == null -> SkeletonBlock(
+            Modifier.fillMaxWidth().padding(horizontal = LocalLayoutMetrics.current.pagePadding).aspectRatio(1f / 0.56f),
+            GLASS_CONTROL_RADIUS,
+        )
     }
 }
 
-private val HeroShape = RoundedCornerShape(22.dp)
+private val HeroShape = RoundedCornerShape(GLASS_CONTROL_RADIUS)
 private val HeroGold = Color(0xFFF2B55C)
 private val NoFontPadding = PlatformTextStyle(includeFontPadding = false)
 private val HeroTitle = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, platformStyle = NoFontPadding)
@@ -297,18 +307,30 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
     // and cancel the scroll, leaving the hero stuck between two pages.
     LaunchedEffect(pager, picks.size) {
         if (picks.size > 1) snapshotFlow { pager.settledPage }.collectLatest { page ->
-            delay(6000)
-            if (!pager.isScrollInProgress) heroScrollTo(pager, (page + 1) % picks.size)
+            // 3 秒一轮播（原来 6 秒，配合下面的柔和过渡才不显突兀）。
+            delay(3000)
+            // 先等用户彻底停下（含惯性滑动）再自动翻页：
+            // 原来只做一次 isScrollInProgress 瞬时判断，手指刚离屏、惯性未停时会与自动翻页抢方向。
+            snapshotFlow { pager.isScrollInProgress }.first { !it }
+            // 等停稳这段时间里用户可能已经手动翻页，页码变了就不要替他翻。
+            if (pager.settledPage != page) return@collectLatest
+            heroScrollTo(pager, (page + 1) % picks.size)
         }
     }
     val metrics = LocalLayoutMetrics.current
     val scope = rememberCoroutineScope()
     // Tablet: keep the side stack companion (non-compact tiers).
     val withSide = metrics.tier != SizeTier.Compact && picks.size > 1
-    // 双层结构：模糊氛围底 + 清晰主体；容器 264dp 纯黑地色、clipToBounds——图片必须铺满到四条边，无灰框。
-    BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black).clipToBounds()) {
+    // 圆角卡片式 Hero：与下方「继续观看 / 热播榜」等卡片统一（同样的页边距 + 圆角 + 投影）。
+    // 原来是满宽、直角、顶到状态栏的纯黑容器，和周围圆角卡片断裂，视觉上很突兀。
+    BoxWithConstraints(
+        Modifier.fillMaxWidth()
+            .padding(horizontal = horizontalPadding)
+            .shadow(18.dp, HeroShape, ambientColor = Color.Black.copy(0.30f), spotColor = Color.Black.copy(0.30f))
+            .clip(HeroShape),
+    ) {
         val fullW = maxWidth
-        val heroHeight = (fullW * 0.56f).coerceIn(240.dp, 280.dp)
+        val heroHeight = (fullW * 0.56f).coerceIn(210.dp, 268.dp)
         Row(Modifier.fillMaxWidth()) {
             Box(Modifier.weight(1f).height(heroHeight).clipToBounds()) {
                 HeroBackdrop(picks, pager)
@@ -323,7 +345,14 @@ internal fun PosterHero(board: String, picks: List<HGSeries>, onOpen: (String) -
     }
 }
 
-private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateScrollToPage(page, animationSpec = DS.panel())
+/**
+ * 自动轮播的翻页动画。原来用 DS.panel()（面板弹出用的短缓动），配合 3 秒节奏显得很急；
+ * 这里换成 620ms 的强缓出，起步快、收尾长，观感更接近"滑过去停稳"而不是"弹一下"。
+ */
+private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateScrollToPage(
+    page,
+    animationSpec = tween(620, easing = Motion.Emphasized),
+)
 
 /** 深蓝黑地色已弃用：容器改纯黑 + clipToBounds，图片铺满到边。 */
 
@@ -342,7 +371,12 @@ private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
 /** Sharp subject page: face-biased crop (center 22%), bottom+left scrim, title bottom-left, dots bottom-right. */
 @Composable
 private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: PagerState, onOpen: (String) -> Unit) {
-    Box(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer { alpha = 1f - kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f) * 1.6f }
+    // 原来系数 1.6：滑到半程 alpha 就归零，肉眼是「闪一下再出现」，这是突兀感的主因。
+    // 改为轻微淡出且保底 0.45，翻页过程始终有画面。
+    Box(Modifier.fillMaxSize().testTag("home.hero.page.$i").graphicsLayer {
+        val off = kotlin.math.abs(pager.getOffsetDistanceInPages(i)).coerceIn(0f, 1f)
+        alpha = 1f - off * 0.55f
+    }
         .pressClick(0.98f, label = "${heroKicker(board, i)}，${s.title}") {
             app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
             onOpen(s.seriesId)

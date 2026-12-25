@@ -5,6 +5,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -26,6 +30,7 @@ import app.iduanju.ui.components.GlassSlider
 import app.iduanju.ui.components.GlassStyle
 import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.GlassSwitch
+import app.iduanju.ui.components.GlassToast
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.OptionChip
 import app.iduanju.ui.components.pressClick
@@ -44,6 +49,9 @@ internal fun GlassThemePanel() {
     val c = IdjThemeColors
     val p = GlassStylePref
     val shape = RoundedCornerShape(22.dp)
+    // 默认折叠：面板原来把 4 组 chip + 7 个滑块一次性铺开，要滚很久才能看到底部项。
+    // 收起后只留标题 + 当前参数摘要，点标题行展开。
+    var expanded by remember { mutableStateOf(false) }
     Column(
         Modifier.fillMaxWidth().clip(shape)
             .background(c.sheet.copy(alpha = 0.92f))
@@ -51,20 +59,47 @@ internal fun GlassThemePanel() {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // ── 顶部标题栏：水滴图标 + 标题 + 重置 ──
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // ── 顶部标题栏：水滴图标 + 标题 + 当前参数摘要 + 展开箭头（整行可点） ──
+        Row(
+            Modifier.fillMaxWidth()
+                .pressClick(0.99f, label = if (expanded) "收起 Liquid Glass 设置" else "展开 Liquid Glass 设置") { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 Modifier.size(34.dp).clip(CircleShape).background(c.accentSoft), contentAlignment = Alignment.Center,
             ) { WaterDropGlyph(c.accent, Modifier.size(19.dp)) }
             Spacer(Modifier.width(10.dp))
-            Text("Liquid Glass", color = c.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text("Liquid Glass", color = c.accent, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                if (!expanded) {
+                    // 收起时给一行摘要，让用户知道当前是什么档位，而不用展开找。
+                    // 窄屏下 refraction 可到 200%，必须允许省略号，否则会被硬切。
+                    Text(
+                        "折射 ${(p.refraction * 100).roundToInt()}% · 色散 ${(p.dispersion * 100).roundToInt()}% · 着色 ${(p.strength * 100).roundToInt()}%",
+                        color = c.secondary, fontSize = 11.sp, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                    )
+                }
+            }
             ResetCapsule {
                 // 重置要覆盖同一面板里的全部项，否则「玻璃模式 / 深色背景」看起来没被重置。
                 p.reset()
                 p.updateBlurMode(GlassBlurMode.ON)
                 DarkBgPref.update(DarkBg.DEFAULT)
+                // 收起态下摘要只显示 3 个数值、看不到 blurMode 与深色背景，给一句提示以免以为没反应。
+                if (!expanded) GlassToast.show("已恢复默认玻璃参数")
             }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = null,
+                tint = c.secondary,
+                modifier = Modifier.size(20.dp),
+            )
         }
+
+        // 收起时只保留标题栏。
+        if (!expanded) return@Column
         PanelHairline()
 
         // ── 玻璃模式 ──
