@@ -219,6 +219,8 @@ internal object ProfileIcons {
     val manga = Icons.AutoMirrored.Outlined.MenuBook
     val download = Icons.Outlined.Download
     val sources = Icons.Outlined.Layers
+    /** 内容过滤词表：与「片源管理」区分，避免两个菱形图标一模一样。 */
+    val contentFilter = Icons.Outlined.Shield
     val plugin = Icons.Outlined.Extension
     val license = Icons.Outlined.Description
     val update = Icons.Outlined.SystemUpdate

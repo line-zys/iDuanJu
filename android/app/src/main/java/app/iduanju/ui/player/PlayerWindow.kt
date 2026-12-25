@@ -52,8 +52,10 @@ internal fun isPlayerWindowActive(): Boolean = windowOwner != null
 
 /**
  * Pure orientation resolver for player playback:
- * - explicit manual landscape uses `SCREEN_ORIENTATION_LANDSCAPE` (not raw `SENSOR_LANDSCAPE`) so holding
- *   the phone upright or lying down never flaps 90° <-> 270°;
+ * - explicit manual landscape uses `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` so full-screen playback follows the device
+ *   when the user flips the phone 180° (swapping hands), while never dropping back to portrait on its own;
+ * - portrait media keeps `SCREEN_ORIENTATION_LANDSCAPE`: there the video fills a portrait frame, and letting it
+ *   flip 90° <-> 270° would swap the letterboxed content for no benefit;
  * - portrait media stays locked to portrait unless the user explicitly enters landscape.
  */
 internal fun resolvePlayerOrientation(
@@ -62,7 +64,10 @@ internal fun resolvePlayerOrientation(
     lockPortraitAutoRotate: Boolean,
 ): Int = when {
     locked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
-    manual == true -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    // lockPortraitAutoRotate 为真 = 竖屏素材手动进横屏：保持固定，避免 90<->270 抖动。
+    manual == true && lockPortraitAutoRotate -> ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+    // 横屏素材全屏：跟随传感器做 180° 翻转（这就是"全屏后不能随设备旋转"的修复点）。
+    manual == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     manual == false -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     lockPortraitAutoRotate -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
     else -> ActivityInfo.SCREEN_ORIENTATION_USER
@@ -151,38 +156,10 @@ internal fun PlayerWindowEffects(
     LaunchedEffect(ui.locked, ui.manualLandscape, lockPortraitAutoRotate, activity) {
         requestOrientation(activity, ui.locked, ui.manualLandscape, lockPortraitAutoRotate)
     }
-    // 手动锁方向时，等设备转到目标方向后交还传感器；竖屏素材保持手动锁，防止一转就被拉回竖屏。
-    val watchSensor = ui.manualLandscape != null && !ui.locked && !lockPortraitAutoRotate
-    val lockPortraitLatest by rememberUpdatedState(lockPortraitAutoRotate)
-    DisposableEffect(activity, watchSensor) {
-        if (!watchSensor) return@DisposableEffect onDispose {}
-        val tracker = OrientationReleaseTracker()
-        val listener = object : OrientationEventListener(ctx) {
-            override fun onOrientationChanged(orientation: Int) {
-                if (ui.locked) {
-                    tracker.reset()
-                    return
-                }
-                val target = ui.manualLandscape ?: return
-                val now = android.os.SystemClock.elapsedRealtime()
-                if (tracker.shouldReleaseManual(
-                        orientationDeg = orientation,
-                        manualTargetLandscape = target,
-                        lockPortraitAutoRotate = lockPortraitLatest,
-                        autoRotateEnabled = isAutoRotateEnabled(ctx),
-                        nowMs = now,
-                        manualChangedAtMs = ui.manualLandscapeChangedAtMs,
-                    )
-                ) {
-                    tracker.reset()
-                    ui.manualLandscape = null
-                    requestOrientation(activity, ui.locked, null, lockPortraitLatest)
-                }
-            }
-        }
-        if (listener.canDetectOrientation()) listener.enable()
-        onDispose { listener.disable() }
-    }
+    // 原「传感器交还」监听已移除：它会在用户全屏后把 manualLandscape 释放成 null，
+    // 方向解析随即落到 SCREEN_ORIENTATION_USER —— 设备稍有倾斜或平放就自动转回竖屏，
+    // 这正是「全屏后方向被锁定/被弹回」的病根。退出全屏已有返回键与全屏按钮两条显式路径，
+    // 不需要传感器替用户决定。OrientationReleaseTracker 类与其单测保持原样不动。
     DisposableEffect(activity) {
         val me = Any().also { windowOwner = it }
         onDispose {

@@ -10,6 +10,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +43,7 @@ import app.iduanju.data.displayCover
 import app.iduanju.data.displayTitle
 import app.iduanju.ui.components.*
 import app.iduanju.ui.profile.SubPage
+import app.iduanju.ui.theme.IdjDarkColors
 import app.iduanju.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 
@@ -46,7 +51,7 @@ import coil.compose.AsyncImage
  * iOS LibraryListView parity:
  * - 我的收藏: long-press menu (立即播放 / 查看详情 / 移出收藏) + top-right 管理 mode with multi-select, corner ✕ delete,
  *   and floating glass batch action dock (全选 / 删除所选 / 清空).
- * - 观看历史: rows with progress; ✕ or long press removes a record.
+ * - 观看历史: 瀑布流海报卡（3:4 封面 + 底部渐变上的标题/集数/进度）；右上角 ✕ 或长按删除单条记录。
  */
 @Composable
 fun LibraryListScreen(
@@ -64,6 +69,7 @@ fun LibraryListScreen(
     var editing by remember { mutableStateOf(false) }
     val selected = remember { mutableStateListOf<String>() }
     val grid = rememberLazyGridState()
+    val staggered = rememberLazyStaggeredGridState()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottom = navBottom + if (fav && editing) 92.dp else 24.dp
 
@@ -102,7 +108,10 @@ fun LibraryListScreen(
     SubPage(
         title = if (fav) "我的收藏" else "观看历史",
         onBack = onBack,
-        pinned = { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 4 },
+        pinned = {
+            if (fav) grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 4
+            else staggered.firstVisibleItemIndex > 0 || staggered.firstVisibleItemScrollOffset > 4
+        },
         trailing = {
             if (fav && favItems.isNotEmpty()) {
                 GlassTextButton(if (editing) "完成" else "管理", color = if (editing) c.accent else c.text) {
@@ -204,16 +213,20 @@ fun LibraryListScreen(
         } else {
             val items by remember { derivedStateOf { lib.continueWatching } }
             if (items.isEmpty()) EmptyState("还没有观看记录", Modifier.padding(top = top + 80.dp), icon = Icons.Outlined.Schedule)
-            else LazyVerticalGrid(
-                GridCells.Fixed(LocalLayoutMetrics.current.listCols),
+            else LazyVerticalStaggeredGrid(
+                // 与首页/收藏一致的海报列数。
+                // 注意：卡片是固定 3:4 海报，高度一致，所以视觉上等同三列网格而非错落瀑布流
+                // （这是刻意选择：同屏信息密度稳定；若改成按封面原始比例，行高会参差）。
+                StaggeredGridCells.Fixed(LocalLayoutMetrics.current.posterCols),
                 Modifier.fillMaxSize(),
-                grid,
-                PaddingValues(start = 16.dp, end = 8.dp, top = top + 8.dp, bottom = bottom),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                staggered,
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = top + 8.dp, bottom = bottom),
+                // staggered grid 没有 verticalArrangement：垂直间距是 verticalItemSpacing（Dp，不是 Arrangement）
+                verticalItemSpacing = 14.dp,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 items(items, key = { it.seriesId }, contentType = { "history" }) { p ->
-                    HistoryRow(
+                    HistoryCard(
                         p,
                         onOpenDetail,
                         { lib.removeProgress(it) },
@@ -295,26 +308,75 @@ internal fun FavoriteManageCell(
     }
 }
 
+/**
+ * 瀑布流观看历史卡片：3:4 海报 + 底部渐变上的标题/集数/进度条。
+ * 与首页、收藏的海报卡保持同一视觉语言；长按弹菜单，右上角 ✕ 删除单条记录。
+ */
 @Composable
-private fun HistoryRow(p: WatchProgress, onOpen: (String) -> Unit, onRemove: (String) -> Unit, modifier: Modifier) {
+private fun HistoryCard(
+    p: WatchProgress,
+    onOpen: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val c = IdjThemeColors
     var menu by remember { mutableStateOf(false) }
+    val s = p.seconds.toInt()
     Box(modifier) {
-        Row(
-            Modifier.fillMaxWidth().pressLongClick(0.98f, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        // 整卡点击区不带删除按钮：内层再套一个 clickable 会让 pressScale 叠加（点删除时整卡跟着缩），
+        // 且小尺寸按钮贴着卡片边缘容易误触。删除按钮改为独立叠在卡片之上、不参与整卡手势。
+        Column(
+            Modifier.fillMaxWidth()
+                .pressLongClick(0.97f, label = p.displayTitle(), longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            Box(Modifier.size(64.dp, 86.dp).continuitySharedElement("poster-${p.seriesId}").clip(RoundedCornerShape(8.dp)).background(c.glass)) {
-                Icon(Icons.Outlined.Movie, null, tint = c.secondary.copy(alpha = 0.45f), modifier = Modifier.align(Alignment.Center).size(22.dp))
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(0.75f)
+                    .continuitySharedElement("poster-${p.seriesId}")
+                    .clip(PosterShape).background(c.glass),
+            ) {
+                Icon(Icons.Outlined.Movie, null, tint = c.secondary.copy(alpha = 0.45f), modifier = Modifier.align(Alignment.Center).size(26.dp))
                 AsyncImage(p.displayCover(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                // 底部渐变：让白字在任何海报上都读得出来。
+                Box(
+                    Modifier.matchParentSize().background(
+                        androidx.compose.ui.graphics.Brush.verticalGradient(
+                            0.45f to Color.Transparent,
+                            1f to Color.Black.copy(alpha = 0.72f),
+                        ),
+                    ),
+                )
+                Column(
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        p.displayTitle(),
+                        color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        "${p.resumeLabel} · ${s / 60}:${"%02d".format(s % 60)}",
+                        color = Color.White.copy(alpha = 0.78f), fontSize = 11.sp,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    )
+                    GlassProgressBar({ p.fraction }, height = 3.dp, colors = IdjDarkColors)
+                }
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(p.displayTitle(), color = c.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val s = p.seconds.toInt()
-                Text("${p.resumeLabel} · ${s / 60}:${"%02d".format(s % 60)}", color = c.secondary, fontSize = 12.sp)
-                GlassProgressBar({ p.fraction }, height = 4.dp)
+        }
+        // 删除：叠在整卡点击区之上（后声明 = 绘制在上层且优先接收手势）。
+        // 可点区域 32dp（视觉圆点仍 24dp），避免 24dp 低于最小触摸目标导致误触。
+        Box(
+            Modifier.align(Alignment.TopEnd).padding(4.dp).size(32.dp)
+                .clip(CircleShape).pressClick(0.90f, label = "删除观看记录") { onRemove(p.seriesId) },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(24.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(14.dp))
             }
-            PlainIconButton(Icons.Rounded.Close, "删除观看记录", tint = c.secondary, iconSize = 18.dp) { onRemove(p.seriesId) }
         }
         GlassMenu(menu, { menu = false }) {
             GlassMenuItem("删除观看记录", icon = Icons.Outlined.Delete, destructive = true, staggerIndex = 0) { menu = false; onRemove(p.seriesId) }

@@ -366,6 +366,10 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
     private var cachedDark = !dark
     private var cachedShadow = !shadow
     private var cachedTint = 0
+    private var cachedRefraction = Float.NaN
+    private var cachedDispersion = Float.NaN
+    private var cachedEdgeLens = Float.NaN
+    private var cachedIor = Float.NaN
     private var cachedGeneration = -1L
     private var cachedBoundsLeft = Int.MIN_VALUE
     private var cachedBoundsTop = Int.MIN_VALUE
@@ -386,6 +390,12 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
         shadow: Boolean,
         @ColorInt tintColor: Int,
         @ColorInt pageBgArgb: Int,
+        // 光学参数由组合阶段读好传进来：draw() 是普通函数，在这里读 Compose State
+        // 不会被快照系统记录成依赖，用户拖滑块时其他已绘制的表面不会重绘（改动等于无效）。
+        refraction: Float,
+        dispersion: Float,
+        edgeLens: Float,
+        ior: Float,
     ): Boolean {
         if (!GlassRenderSafety.canUseAgsl || !sourceNode.hasDisplayList()) return false
         if (!relLeft.isFinite() || !relTop.isFinite() || !widthPx.isFinite() || !heightPx.isFinite() || widthPx < 1f || heightPx < 1f) {
@@ -407,14 +417,19 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
             val srcW = srcRect.width().coerceAtLeast(1)
             val srcH = srcRect.height().coerceAtLeast(1)
 
+            // 光学参数（折射 / 色散 / 透镜 / 折射率）也算进脏判定：
+            // 参数来自 draw() 入参（组合阶段读取），不是在这里读 State。
             val effectDirty = !hasEffect || w != cachedW || h != cachedH ||
                 clampedRadius != cachedRadius || dark != cachedDark ||
-                shadow != cachedShadow || tintColor != cachedTint
+                shadow != cachedShadow || tintColor != cachedTint ||
+                refraction != cachedRefraction || dispersion != cachedDispersion ||
+                edgeLens != cachedEdgeLens || ior != cachedIor
             if (effectDirty) {
                 layers.layout(srcW, srcH, panel, sideDp)
                 sheet.setNight(dark)
                 sheet.setShadow(shadow)
                 sheet.setTint(tintColor)
+                sheet.setOptics(refraction, dispersion, edgeLens, ior)
                 sheet.setShapes(GlassShape(shapeBounds, clampedRadius), null, srcRect.left, srcRect.top, 0f)
                 sheet.setLayers(srcW, srcH, layers)
                 val fx = sheet.effect() ?: return false
@@ -422,6 +437,8 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
                 outNode.setRenderEffect(fx)
                 cachedW = w; cachedH = h; cachedRadius = clampedRadius
                 cachedDark = dark; cachedShadow = shadow; cachedTint = tintColor
+                cachedRefraction = refraction; cachedDispersion = dispersion
+                cachedEdgeLens = edgeLens; cachedIor = ior
                 hasEffect = true
             }
 
@@ -707,6 +724,13 @@ fun Modifier.liquidGlass(
 
     val useAgsl = isLiquid && !blurKilled && backdrop != null && GlassRenderSafety.canUseAgsl
 
+    // 在组合阶段读取光学参数（与 effectiveStrength 同样的读法），再把值传进 draw()。
+    // 不能在 draw() 里读：那里不是快照订阅上下文，拖滑块不会触发其他表面重绘。
+    val optRefraction = pref.refraction
+    val optDispersion = pref.dispersion
+    val optEdgeLens = pref.edgeLens
+    val optIor = pref.ior
+
     if (useAgsl && backdrop != null) {
         val renderer = remember(density) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -791,6 +815,10 @@ fun Modifier.liquidGlass(
                         shadow = shadow,
                         tintColor = combinedTint.toArgb(),
                         pageBgArgb = pageBgArgb,
+                        refraction = optRefraction,
+                        dispersion = optDispersion,
+                        edgeLens = optEdgeLens,
+                        ior = optIor,
                     )
                 } else {
                     false

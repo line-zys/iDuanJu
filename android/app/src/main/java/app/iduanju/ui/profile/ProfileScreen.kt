@@ -190,6 +190,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "RSS 阅读",
                 Icons.Outlined.RssFeed,
+                iconTint = Color(0xFFF2823C),
                 sub = "RSS、Atom、OPML 与阅读插件",
                 trailing = ia.rssRepository.feeds.size.takeIf { it > 0 }?.let { "$it 个订阅" },
             ) { go("rss") }
@@ -197,6 +198,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "工具",
                 Icons.Outlined.Build,
+                iconTint = Color(0xFF4FA3A8),
                 sub = "接口配方、原生小程序与受控网页工具",
                 trailing = ia.plugins.plugins.count { it.type == "tool" }.takeIf { it > 0 }?.let { "$it 个插件" },
             ) { go("tools") }
@@ -258,7 +260,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             RowDivider()
             LinkRow(
                 "内容过滤词表",
-                ProfileIcons.sources,
+                ProfileIcons.contentFilter,
                 iconTint = Color(0xFFE8613C),
                 sub = "自维护未成年人与非自愿题材词表，保存后立即生效",
                 trailing = if (ia.contentFilter.isDefault) "默认" else "已自定义",
@@ -274,6 +276,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "版本列表与回退",
                 ProfileIcons.update,
+                iconTint = Color(0xFFE8A23C),
                 sub = "查看所有 Android 历史版本，更新异常时可下载旧版回退",
             ) { showReleaseList = true }
             RowDivider()
@@ -282,6 +285,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 ProfileIcons.update,
                 "启动时自动检查 GitHub 新版本，关闭后仍可手动检查",
                 up.autoCheckEnabled,
+                iconTint = Color(0xFFE8A23C),
             ) { enabled ->
                 up.updateAutoCheckEnabled(enabled)
                 notify(if (enabled) "已开启启动自动检测更新" else "已关闭自动检测更新")
