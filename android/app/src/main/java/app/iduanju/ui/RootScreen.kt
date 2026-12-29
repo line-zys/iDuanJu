@@ -34,12 +34,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import app.iduanju.ui.components.YMTabGlyph
 import app.iduanju.ui.components.YMTabIcon
+import app.iduanju.ui.components.glassLensWarp
 import app.iduanju.ui.components.ymDockSurface
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -151,6 +155,18 @@ fun RootScreen(initialRoute: String? = null) {
     val latestTabRoutes by rememberUpdatedState(tabRoutes)
     val homeTabIndex = tabRoutes.indexOf("home").coerceAtLeast(0)
     var tab by remember { mutableIntStateOf(homeTabIndex) }
+    var tabBarMinimized by remember { mutableStateOf(false) }
+    val tabBarScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.Drag) {
+                    if (available.y < -6f) tabBarMinimized = true
+                    else if (available.y > 6f) tabBarMinimized = false
+                }
+                return Offset.Zero
+            }
+        }
+    }
     var novelImmersive by remember { mutableStateOf(false) }
     val back = nav.currentBackStackEntryAsState().value
     val route = back?.destination?.route ?: "home"
@@ -301,9 +317,11 @@ fun RootScreen(initialRoute: String? = null) {
                         NavHost(
                             nav,
                             startDestination = "home",
-                            modifier = Modifier.weight(1f).fillMaxHeight().then(
-                                if (metrics.useRail || !app.iduanju.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
-                            ),
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                                .nestedScroll(tabBarScrollConnection)
+                                .then(
+                                    if (metrics.useRail || !app.iduanju.ui.components.GlassRenderSafety.canUseBackdropBlur) Modifier else Modifier.glassBackdropSource(rootBackdrop, rootBg)
+                                ),
                             // Directional tab transitions + continuity push/pop (respects LocalReduceMotion).
                             // Keep underlying page 100% opaque when popping back from dark player / manga reader.
                             enterTransition = {
@@ -658,6 +676,7 @@ fun RootScreen(initialRoute: String? = null) {
                                 selected = tab,
                                 items = navItems,
                                 onSelect = onSelectTab,
+                                minimized = tabBarMinimized,
                             )
                         }
                     }
@@ -706,10 +725,16 @@ private fun SwipeableGlassTabBar(
     items: List<Pair<String, @Composable (Boolean) -> Unit>>,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    minimized: Boolean = false,
 ) {
     val c = IdjThemeColors
     val haptic = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
+    val minimizeProgress by animateFloatAsState(
+        targetValue = if (minimized && !reduceMotion) 1f else 0f,
+        animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 380f),
+        label = "tabBarMinimize",
+    )
 
     var isPressed by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(selected.toFloat()) }
@@ -772,7 +797,16 @@ private fun SwipeableGlassTabBar(
         Brush.verticalGradient(listOf(Color.White.copy(alpha = if (c.dark) 0.27f else 0.58f), Color.Transparent))
     }
 
-    Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier.fillMaxWidth().graphicsLayer {
+            val m = minimizeProgress.coerceIn(0f, 1f)
+            scaleX = 1f - 0.10f * m
+            scaleY = 1f - 0.22f * m
+            translationY = 12f * m
+            alpha = 1f - 0.10f * m
+        },
+        contentAlignment = Alignment.Center,
+    ) {
         val density = LocalDensity.current
         BoxWithConstraints(
             Modifier
@@ -956,7 +990,19 @@ private fun SwipeableGlassTabBar(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.then(
+                                if (on && !reduceMotion && prox > 0.01f) {
+                                    Modifier.glassLensWarp(
+                                        cornerRadius = 18.dp,
+                                        displacement = 3.dp * prox,
+                                        bevel = 8.dp,
+                                        aberration = 0.045f,
+                                    )
+                                } else Modifier,
+                            ),
+                        ) {
                             icon(on)
                             Spacer(Modifier.height(2.dp))
                             Text(
@@ -967,7 +1013,7 @@ private fun SwipeableGlassTabBar(
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 2.dp),
+                                modifier = Modifier.padding(horizontal = 2.dp).graphicsLayer { alpha = (1f - minimizeProgress).coerceIn(0f, 1f) },
                             )
                         }
                     }

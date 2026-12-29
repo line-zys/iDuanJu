@@ -29,6 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -81,7 +83,7 @@ private fun Window.glassBehind(radiusPx: Int, dim: Float?) {
 
 /** Blur what is behind the dialog / sheet window this is composed in. */
 @Composable
-private fun WindowGlass(radius: Dp, dim: Float? = null) {
+internal fun WindowGlass(radius: Dp, dim: Float? = null) {
     val view = LocalView.current
     val px = with(LocalDensity.current) { radius.roundToPx() }
     LaunchedEffect(view, px, dim, GlassRenderSafety.hardwareBlurDisabled) {
@@ -102,16 +104,22 @@ private fun rememberWindowBlur(): Boolean {
 /** Panel fill for overlay windows: translucent over a real window blur, dense where the platform cannot blur.
  * 卡片/气泡不透明度 ([GlassStylePref.bubbleAlpha]) drives the fill density in liquid mode. */
 @Composable
-fun Modifier.overlaySurface(shape: Shape): Modifier {
+internal fun overlayPanelFill(): Color {
     val c = IdjThemeColors
     val p = GlassStylePref
     val blur = rememberWindowBlur()
     val liquid = p.style == GlassStyle.LIQUID && p.blurMode != GlassBlurMode.OFF
-    val fill = c.sheet.copy(alpha = when {
+    return c.sheet.copy(alpha = when {
         !blur -> (0.72f + 0.28f * p.bubbleAlpha).coerceAtMost(0.985f)
         liquid -> (0.98f - 0.18f * p.strength).coerceIn(0.55f, 0.985f) * (0.55f + 0.45f * p.bubbleAlpha) + 0.08f * (1f - p.bubbleAlpha)
         else -> 0.92f
     })
+}
+
+@Composable
+fun Modifier.overlaySurface(shape: Shape): Modifier {
+    val c = IdjThemeColors
+    val fill = overlayPanelFill()
     val rim = if (c.dark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)
     return this.clip(shape).background(fill)
         .border(0.6.dp, rim, shape)
@@ -345,9 +353,11 @@ fun GlassMenu(
                 } else {
                     val p = expandProgress.value
                     transformOrigin = origin
+                    // Teardrop morph: stretch vertically mid-open, settle with the scale.
+                    val stretch = kotlin.math.sin(p * kotlin.math.PI).toFloat()
                     val s = 0.86f + 0.14f * p
-                    scaleX = s
-                    scaleY = s
+                    scaleX = s * (1f - 0.07f * stretch)
+                    scaleY = s * (1f + 0.09f * stretch)
                     alpha = p.coerceIn(0f, 1f)
                 }
             }
@@ -423,6 +433,47 @@ fun GlassMenuItem(
 
 @Composable
 fun GlassMenuDivider() = Box(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp).height(1.dp).background(IdjThemeColors.hairline))
+
+/**
+ * Submenu item: tapping toggles an inline nested section (iOS 26/27 style nested menu) with a chevron indicator.
+ * [content] is usually a list of [GlassMenuItem]s.
+ */
+@Composable
+fun GlassSubMenuItem(
+    text: String,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    enabled: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    val c = IdjThemeColors
+    GlassMenuItem(
+        text = text,
+        modifier = modifier,
+        icon = icon,
+        enabled = enabled,
+        detail = if (open) "▾" else "▸",
+        onClick = { open = !open },
+    )
+    AnimatedVisibility(
+        visible = open,
+        enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut(),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 18.dp, end = 4.dp, bottom = 4.dp)
+                .drawBehind {
+                    drawRect(
+                        color = c.hairline,
+                        topLeft = Offset(0f, 0f),
+                        size = androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height),
+                    )
+                },
+            content = content,
+        )
+    }
+}
 
 // MARK: toast
 

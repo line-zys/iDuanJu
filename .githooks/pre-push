@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Reject pushes that are not to the user's own fork via `origin`.
+set -euo pipefail
+remote="${1:-}"
+url="${2:-}"
+if [ "$remote" != "origin" ]; then
+  echo "BLOCKED: pre-push only allows remote 'origin' (got '$remote')." >&2
+  exit 1
+fi
+case "$url" in
+  https://github.com/line-zys/*|git@github.com:line-zys/*|ssh://git@github.com/line-zys/*) ;;
+  *)
+    echo "BLOCKED: pre-push target '$url' is not a repository under line-zys." >&2
+    exit 1
+    ;;
+esac
+case "$url" in
+  *line-zys/iDuanJu|*line-zys/iDuanJu.git|*line-zys/iDuanJu/*) ;;
+  *)
+    echo "BLOCKED: pre-push target '$url' is not line-zys/iDuanJu." >&2
+    exit 1
+    ;;
+esac

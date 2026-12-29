@@ -596,6 +596,44 @@ internal class GlassSheet(
     private var optDispersion = 0.4f
     private var optEdgeLens = 1f
     private var optIorGain = 1f
+    private var optSaturation = 1.12f
+    private var optLightAngle = 90f
+    private var optRimShade = 0.35f
+    private var optRimLight = 0.85f
+    private var optMeniscus = 0.35f
+    private var optFrost = 0.30f
+    private var optFaceCurve = 0.75f
+    private var optParaxial = 0.65f
+    private var optThickness = 1f
+    private var optAmbient = 0.15f
+    private var optFresnel = 1f
+
+    /** P0 optical material parameters (saturation, light direction, rim, meniscus, frost, face curve, paraxial lens). */
+    fun setAdvancedOptics(
+        saturation: Float,
+        lightAngle: Float,
+        rimShade: Float,
+        rimLight: Float,
+        meniscus: Float,
+        frost: Float,
+        faceCurve: Float,
+        paraxial: Float,
+        thickness: Float,
+        ambient: Float,
+        fresnel: Float,
+    ) {
+        optSaturation = saturation.coerceIn(0.6f, 2.4f)
+        optLightAngle = lightAngle.coerceIn(0f, 360f)
+        optRimShade = rimShade.coerceIn(0f, 1.5f)
+        optRimLight = rimLight.coerceIn(0f, 1.5f)
+        optMeniscus = meniscus.coerceIn(0f, 1f)
+        optFrost = frost.coerceIn(0f, 1f)
+        optFaceCurve = faceCurve.coerceIn(0f, 1f)
+        optParaxial = paraxial.coerceIn(0f, 1f)
+        optThickness = thickness.coerceIn(0.5f, 2f)
+        optAmbient = ambient.coerceIn(0f, 1f)
+        optFresnel = fresnel.coerceIn(0f, 2f)
+    }
 
     /**
      * 主体表面的光学参数（我的 → 外观 → Liquid Glass 的四个滑块）。
@@ -711,6 +749,17 @@ internal class GlassSheet(
         shader.setFloatUniform("optDispersion", optDispersion)
         shader.setFloatUniform("optEdgeLens", optEdgeLens)
         shader.setFloatUniform("optIorGain", optIorGain)
+        shader.setFloatUniform("optSaturation", optSaturation)
+        shader.setFloatUniform("optLightAngle", Math.toRadians(optLightAngle.toDouble()).toFloat())
+        shader.setFloatUniform("optRimShade", optRimShade)
+        shader.setFloatUniform("optRimLight", optRimLight)
+        shader.setFloatUniform("optMeniscus", optMeniscus)
+        shader.setFloatUniform("optFrost", optFrost)
+        shader.setFloatUniform("optFaceCurve", optFaceCurve)
+        shader.setFloatUniform("optParaxial", optParaxial)
+        shader.setFloatUniform("optThickness", optThickness)
+        shader.setFloatUniform("optAmbient", optAmbient)
+        shader.setFloatUniform("optFresnel", optFresnel)
         shader.setFloatUniform("invDensity", invD)
         shader.setFloatUniform("outsideLimit", max(1f, 0.85f * density))
         shader.setFloatUniform("dropShift", 8f * density)
@@ -1148,12 +1197,14 @@ internal class GlassSheet(
                 }
                 float3 wide = sampleCell(mix(q, p, t), fillOrigin, fillMax, 0.25);
                 c = mix(c, wide, mix($controlBlur, 0.5, t));
+                if (optFrost > 0.001) c = mix(c, wide, optFrost * (0.35 + 0.45 * (1.0 - t)));
                 c = mix(c, ${if (night) "min(c, wide)" else "max(c, wide)"}, 0.9 * t);
                 if (hasEdge > 0.5 && deep < EDGE_DEPTH) {
                     float line = EDGE_SHARE * clamp(1.0 - deep, 0.0, 1.0);
                     if (line > 0.0) c = mix(c, sampleCell(p + n * (max(16.0, 0.25 * m) * EDGE_REACH * density), edgeOrigin, edgeMax, 0.25), line);
                 }
                 float3 color = face(c, t, t2);
+                color = mix(c, color, optFaceCurve);
                 if (hasGlow > 0.5 && t > 0.0) {
                     color = mix(color, face(sampleCell(p, glowOrigin, glowMax, 0.125), t, t2), 0.1 * t * t);
                 }
@@ -1161,14 +1212,17 @@ internal class GlassSheet(
                 float3 c = sharp(q);
                 float3 soft = sampleCell(q, fillOrigin, fillMax, 0.25);
                 c = mix(c, soft, $controlBlur);
+                if (optFrost > 0.001) c = mix(c, soft, optFrost * 0.55);
                 if (hasEdge > 0.5 && deep < EDGE_DEPTH) {
                     float line = EDGE_SHARE * clamp(1.0 - deep, 0.0, 1.0);
                     if (line > 0.0) c = mix(c, sampleCell(p + n * (max(16.0, 0.25 * m) * EDGE_REACH * density), edgeOrigin, edgeMax, 0.25), line);
                 }
                 float3 color = face(c);
+                color = mix(c, color, optFaceCurve);
             """ else """
                 float3 c = sharp(q);
                 float3 color = ${if (panel) "face(c, clamp((m - 64.0) * 0.01041667, 0.0, 1.0), clamp((m - 64.0) * 0.025, 0.0, 1.0))" else "face(c)"};
+                color = mix(c, color, optFaceCurve);
             """
 
             val pressVeilLine = if (pressed) "color = mix(color, float3(1.0), pressVeil * press);" else ""
@@ -1197,6 +1251,17 @@ internal class GlassSheet(
                 uniform float optDispersion;
                 uniform float optEdgeLens;
                 uniform float optIorGain;
+                uniform float optSaturation;
+                uniform float optLightAngle;
+                uniform float optRimShade;
+                uniform float optRimLight;
+                uniform float optMeniscus;
+                uniform float optFrost;
+                uniform float optFaceCurve;
+                uniform float optParaxial;
+                uniform float optThickness;
+                uniform float optAmbient;
+                uniform float optFresnel;
                 uniform float invDensity;
                 uniform float outsideLimit;
                 uniform float dropShift;
@@ -1234,8 +1299,9 @@ internal class GlassSheet(
 
                     $exactSdfBlock
                     float deep = -d * invDensity;
-                    // edgeLens 滑块（0..2，1 = 默认）控制折射带厚度。
-                    float height = min(m * 0.25, 20.0) * density * optEdgeLens;
+                    float2 lightDir = float2(cos(optLightAngle), -sin(optLightAngle));
+                    // edgeLens 滑块（0..2，1 = 默认）控制折射带厚度；thickness 进一步缩放光学倒角厚度。
+                    float height = min(m * 0.25, 20.0) * density * optEdgeLens * optThickness;
                     float2 n = float2(0.0, -1.0);
                     float cover = 1.0;
                     if (-d < height || deep < 8.7 || d > -1.5) {
@@ -1268,12 +1334,19 @@ internal class GlassSheet(
                     float2 refractN = float2(n.x, n.y * 0.42);
                     if (-d < height) {
                         // refraction 滑块（0..2，1 = 默认）真正作用于主体表面。
-                        float amount = min(m * 0.5, 48.0) * density * optRefract;
+                        float amount = min(m * 0.5, 48.0) * density * optRefract * optThickness;
                         float u = 1.0 - clamp(-d / height, 0.0, 1.0);
-                        q = p - refractN * (amount * (1.0 - sqrt(max(1.0 - u * u, 0.0))));
+                        float sph = 1.0 - sqrt(max(1.0 - u * u, 0.0));
+                        // Paraxial lens: deviation proportional to sin^2(incidence) ~ u^2.
+                        float par = u * u;
+                        float profile = mix(sph, par, optParaxial);
+                        q = p - refractN * (amount * profile);
                     }
 
                     $sampleBaseBlock
+                    // Rec.709 chroma preservation (saturation) after face tone mapping.
+                    float lumaSat = dot(color, LUMA);
+                    color = clamp(mix(float3(lumaSat), color, optSaturation), 0.0, 1.0);
                     // 边缘色散（图二的彩虹棱镜边）：只作用在紧贴边缘的一圈。
                     // 用 deep（到边的距离）而不是 (m - deep) 当带宽：m 在双形状过渡时是被 mix 的插值，
                     // 拿它算宽度会在形变中途忽然变宽变窄。
@@ -1314,11 +1387,30 @@ internal class GlassSheet(
                             if (edge > 0.0) color = clamp(color + edge * (vibrant(color) - color), 0.0, 1.0);
                             float control = 1.0 - clamp((m - 64.0) * 0.01041667, 0.0, 1.0);
                             // ior 滑块（1.50..2.00）映射到 0.55..1.15 的高光增益：折射率越高边缘越亮。
-                            float specular = 0.52 * control * optIorGain * smoothstep(0.32, 1.0, facing) * (1.0 - smoothstep(0.0, 1.8, deep));
+                            float specular = 0.52 * control * optIorGain * optFresnel * smoothstep(0.32, 1.0, facing) * (1.0 - smoothstep(0.0, 1.8, deep));
                             color = mix(color, float3(1.0), specular);
                         }
-                        float rimSheen = 0.18 * (1.0 - smoothstep(0.0, 1.1, deep));
+                        float rimSheen = 0.18 * optFresnel * (1.0 - smoothstep(0.0, 1.1, deep));
                         color = mix(color, float3(1.0), rimSheen);
+                    }
+                    // P0 rim light / meniscus absorption / rim shade / ambient fill.
+                    float rimLitness = dot(float2(n.x, n.y), lightDir);
+                    float rimLit = clamp(0.5 + 0.5 * rimLitness, 0.0, 1.0);
+                    float nearEdge = 1.0 - smoothstep(0.0, 3.2, deep);
+                    if (optRimLight > 0.001) {
+                        float rl = optRimLight * 0.32 * nearEdge * (0.35 + 0.65 * rimLit);
+                        color = mix(color, float3(1.0), clamp(rl, 0.0, 0.85));
+                    }
+                    if (optMeniscus > 0.001) {
+                        color *= 1.0 - clamp(optMeniscus * 0.32 * exp(-deep * 0.45), 0.0, 0.6);
+                    }
+                    if (optRimShade > 0.001 && deep < 2.2) {
+                        float across = max(1.0 - rimLitness * rimLitness, 0.0);
+                        float hair = 1.0 - smoothstep(0.0, 1.6, deep);
+                        color *= 1.0 - clamp(optRimShade * 0.55 * hair * mix(0.35, 1.0, across), 0.0, 0.85);
+                    }
+                    if (optAmbient > 0.001) {
+                        color = mix(color, float3(1.0), optAmbient * 0.05 * (1.0 - smoothstep(0.0, 24.0, deep)));
                     }
                     $pressBlock
                     return around * half(1.0 - cover) + half4(half3(color * cover), half(cover));

@@ -9,6 +9,8 @@
 - 基于上游 Android 版（含插件、漫画、小说、音乐、Telegram 频道等模块化能力）
 - **Android 离线下载**（本地下载管理、离线模式开关）
 - **短剧之家风格定制 UI** 与 Liquid Glass 主题面板
+- **Liquid Glass 材质升级（P0）**：新增 iOS 26 / iOS 27 / iOS 27 清透预设，饱和度、边缘描边、边缘高光、暗边吸收、磨砂云雾、近轴透镜、色调曲线、倒角厚度、光照角度、环境光、菲涅尔增益实时可调；新增滚动边缘渐进模糊（ProgressiveBlur）与选中透镜内容折射（LensContentWarp）
+- **Liquid Glass 组件补齐（P1）**：可收起/可拖拽/带底部配件与尾部按钮的 `GlassTabBar`、水滴变形 `GlassMorphSheet`、箭头 `GlassPopover`、非阻塞 `GlassTip`、分组列表 `GlassGroupedSection`/`GlassListTile`/`GlassDisclosureGroup`、`GlassStepper`、`GlassPalettePicker`、`GlassSwipeActions`、`GlassDatePicker`（紧凑/图形/滚轮）、`GlassTextMagnifier`、子菜单 `GlassSubMenuItem` 与 `GlassSegmentedControl`
 - 每天自动同步上游 `main`（自动剥除非 Android 代码，冲突时自动提 Issue 提醒），同步成功自动发布 Android APK
 - 固定签名指纹，支持直接覆盖安装与 App 内检查更新
 

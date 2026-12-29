@@ -456,6 +456,33 @@ fun OptionChip(text: String, selected: Boolean, modifier: Modifier = Modifier, o
     }
 }
 
+/** Segment descriptor for [GlassSegmentedControl] (liquid_glass_widgets-compatible API). */
+data class GlassSegment<T>(val label: String, val value: T)
+
+/** Segmented control matching `liquid_glass_widgets`'s `GlassSegmentedControl` API; delegates to [GlassSegments]. */
+@Composable
+fun <T> GlassSegmentedControl(
+    segments: List<GlassSegment<T>>,
+    selectedIndex: Int,
+    onSegmentSelected: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    onMedia: Boolean = false,
+    enabled: Boolean = true,
+) {
+    val selected = segments.getOrNull(selectedIndex)?.value
+    GlassSegments(
+        options = segments.map { it.label to it.value },
+        selected = selected ?: segments.firstOrNull()?.value ?: return,
+        onSelect = { value ->
+            val idx = segments.indexOfFirst { it.value == value }
+            if (idx >= 0) onSegmentSelected(idx)
+        },
+        modifier = modifier,
+        onMedia = onMedia,
+        enabled = enabled,
+    )
+}
+
 /**
  * Compact segmented control with a sliding thumb for 2–5 short options; [onMedia] draws on the dark player palette.
  * For page-level tabs use [SegmentedTabs].

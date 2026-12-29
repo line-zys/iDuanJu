@@ -10,6 +10,8 @@ import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -114,7 +116,7 @@ internal fun GlassThemePanel() {
 
         // ── 风格预设 ──
         PanelSection(title = "风格预设", note = "一键应用整组参数；滑块会同步到预设值") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 p.presets.forEach { preset ->
                     OptionChip(preset.label, p.matches(preset), minHeight = 34.dp) { p.applyPreset(preset) }
                 }
@@ -175,6 +177,90 @@ internal fun GlassThemePanel() {
                 note = "分离边缘 RGB 通道，呈现棱镜彩虹折射光晕",
                 value = p.dispersion, valueText = "${(p.dispersion * 100).roundToInt()}%",
             ) { p.updateDispersion(it) }
+            PanelHairline()
+
+            // ── 光学材质（P0: liquid_glass_widgets iOS 26/27 材质参数） ──
+            PanelSlider(
+                title = "饱和度",
+                note = "透出背景的色彩浓度 (Rec.709 色度保持)",
+                value = p.saturation, valueText = "${"%.2f".format(p.saturation)}x",
+                range = 0.6f..2.4f,
+            ) { p.updateSaturation(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "边缘描边",
+                note = "玻璃外沿的暗色发丝线强度",
+                value = p.rimShade, valueText = "${(p.rimShade * 100).roundToInt()}%",
+                range = 0f..1.5f,
+            ) { p.updateRimShade(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "边缘高光",
+                note = "内沿镜面高光与 Fresnel 亮度",
+                value = p.rimLight, valueText = "${(p.rimLight * 100).roundToInt()}%",
+                range = 0f..1.5f,
+            ) { p.updateRimLight(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "暗边吸收",
+                note = "Beer-Lambert 边缘厚度暗化 (meniscus)",
+                value = p.meniscus, valueText = "${(p.meniscus * 100).roundToInt()}%",
+            ) { p.updateMeniscus(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "磨砂云雾",
+                note = "半透明磨砂云雾混合比例",
+                value = p.frost, valueText = "${(p.frost * 100).roundToInt()}%",
+            ) { p.updateFrost(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "曲面透镜",
+                note = "0 = 球面折射, 100% = 近轴 (paraxial) 透镜",
+                value = p.paraxial, valueText = "${(p.paraxial * 100).roundToInt()}%",
+            ) { p.updateParaxial(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "色调曲线",
+                note = "CoreAnimation 玻璃面色调映射强度",
+                value = p.faceCurve, valueText = "${(p.faceCurve * 100).roundToInt()}%",
+            ) { p.updateFaceCurve(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "倒角厚度",
+                note = "折射带与透镜厚度倍率",
+                value = p.thickness, valueText = "${"%.2f".format(p.thickness)}x",
+                range = 0.5f..2f,
+            ) { p.updateThickness(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "光照角度",
+                note = "主光方向（90° 为顶部打光）",
+                value = p.lightAngle, valueText = "${p.lightAngle.roundToInt()}°",
+                range = 0f..360f,
+            ) { p.updateLightAngle(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "环境光",
+                note = "玻璃内部环境补光强度",
+                value = p.ambient, valueText = "${(p.ambient * 100).roundToInt()}%",
+            ) { p.updateAmbient(it) }
+            PanelHairline()
+
+            PanelSlider(
+                title = "菲涅尔增益",
+                note = "掠射角高光与边缘反光增益",
+                value = p.fresnel, valueText = "${(p.fresnel * 100).roundToInt()}%",
+                range = 0f..2f,
+            ) { p.updateFresnel(it) }
             PanelHairline()
         }
 

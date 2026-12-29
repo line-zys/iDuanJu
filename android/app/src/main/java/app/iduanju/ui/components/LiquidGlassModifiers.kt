@@ -251,11 +251,12 @@ internal class GlassLens(
             s.setFloatUniform("depth", depth * strength)
             s.setFloatUniform("dispersion", 0.075f * GlassStylePref.dispersion)
             s.setFloatUniform("cyan", 0.14f * strength * GlassStylePref.dispersion)
+            s.setFloatUniform("saturation", GlassStylePref.saturation)
             s.setColorUniform("tint", tintColor)
-            val rimAlpha = (if (dark) 0.34f else 0.72f) * strength
+            val rimAlpha = (if (dark) 0.34f else 0.72f) * strength * GlassStylePref.rimLight.coerceIn(0f, 1.5f)
             s.setFloatUniform("rim", 1f, 1f, 1f, rimAlpha)
             val lineVal = if (dark) 1f else 0f
-            val lineAlpha = (if (dark) 0.14f else 0.10f) * strength
+            val lineAlpha = (if (dark) 0.14f else 0.10f) * strength * GlassStylePref.rimShade.coerceIn(0f, 1.5f)
             s.setFloatUniform("line", lineVal, lineVal, lineVal, lineAlpha)
             s.setFloatUniform("lineWidth", lineWidth)
             s.setFloatUniform("invHighlightPos", 1f / max(highlight * 0.75f, 0.0001f))
@@ -280,6 +281,7 @@ internal class GlassLens(
             uniform float depth;
             uniform float dispersion;
             uniform float cyan;
+            uniform float saturation;
             layout(color) uniform half4 tint;
             uniform float4 rim;
             uniform float4 line;
@@ -331,6 +333,8 @@ internal class GlassLens(
                 );
                 color.g = clamp(color.g + cyan * 0.18 * t, 0.0, 1.0);
                 color.b = clamp(color.b + cyan * 0.30 * t, 0.0, 1.0);
+                float luma = dot(color, float3(0.2126, 0.7152, 0.0722));
+                color = clamp(mix(float3(luma), color, saturation), 0.0, 1.0);
                 color = mix(color, float3(tint.rgb), float(tint.a));
 
                 float up = abs(outward.y);
@@ -370,6 +374,7 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
     private var cachedDispersion = Float.NaN
     private var cachedEdgeLens = Float.NaN
     private var cachedIor = Float.NaN
+    private var cachedAdv = FloatArray(0)
     private var cachedGeneration = -1L
     private var cachedBoundsLeft = Int.MIN_VALUE
     private var cachedBoundsTop = Int.MIN_VALUE
@@ -396,6 +401,7 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
         dispersion: Float,
         edgeLens: Float,
         ior: Float,
+        advanced: FloatArray,
     ): Boolean {
         if (!GlassRenderSafety.canUseAgsl || !sourceNode.hasDisplayList()) return false
         if (!relLeft.isFinite() || !relTop.isFinite() || !widthPx.isFinite() || !heightPx.isFinite() || widthPx < 1f || heightPx < 1f) {
@@ -423,13 +429,27 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
                 clampedRadius != cachedRadius || dark != cachedDark ||
                 shadow != cachedShadow || tintColor != cachedTint ||
                 refraction != cachedRefraction || dispersion != cachedDispersion ||
-                edgeLens != cachedEdgeLens || ior != cachedIor
+                edgeLens != cachedEdgeLens || ior != cachedIor ||
+                !advanced.contentEquals(cachedAdv)
             if (effectDirty) {
                 layers.layout(srcW, srcH, panel, sideDp)
                 sheet.setNight(dark)
                 sheet.setShadow(shadow)
                 sheet.setTint(tintColor)
                 sheet.setOptics(refraction, dispersion, edgeLens, ior)
+                sheet.setAdvancedOptics(
+                    saturation = advanced.getOrElse(0) { 1.12f },
+                    lightAngle = advanced.getOrElse(1) { 90f },
+                    rimShade = advanced.getOrElse(2) { 0.35f },
+                    rimLight = advanced.getOrElse(3) { 0.85f },
+                    meniscus = advanced.getOrElse(4) { 0.35f },
+                    frost = advanced.getOrElse(5) { 0.30f },
+                    faceCurve = advanced.getOrElse(6) { 0.75f },
+                    paraxial = advanced.getOrElse(7) { 0.65f },
+                    thickness = advanced.getOrElse(8) { 1f },
+                    ambient = advanced.getOrElse(9) { 0.15f },
+                    fresnel = advanced.getOrElse(10) { 1f },
+                )
                 sheet.setShapes(GlassShape(shapeBounds, clampedRadius), null, srcRect.left, srcRect.top, 0f)
                 sheet.setLayers(srcW, srcH, layers)
                 val fx = sheet.effect() ?: return false
@@ -439,6 +459,7 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
                 cachedDark = dark; cachedShadow = shadow; cachedTint = tintColor
                 cachedRefraction = refraction; cachedDispersion = dispersion
                 cachedEdgeLens = edgeLens; cachedIor = ior
+                cachedAdv = advanced.copyOf()
                 hasEffect = true
             }
 
@@ -730,6 +751,10 @@ fun Modifier.liquidGlass(
     val optDispersion = pref.dispersion
     val optEdgeLens = pref.edgeLens
     val optIor = pref.ior
+    val optAdvanced = floatArrayOf(
+        pref.saturation, pref.lightAngle, pref.rimShade, pref.rimLight, pref.meniscus,
+        pref.frost, pref.faceCurve, pref.paraxial, pref.thickness, pref.ambient, pref.fresnel,
+    )
 
     if (useAgsl && backdrop != null) {
         val renderer = remember(density) {
@@ -819,6 +844,7 @@ fun Modifier.liquidGlass(
                         dispersion = optDispersion,
                         edgeLens = optEdgeLens,
                         ior = optIor,
+                        advanced = optAdvanced,
                     )
                 } else {
                     false

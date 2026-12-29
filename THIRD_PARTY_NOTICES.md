@@ -141,3 +141,13 @@ server availability is checked separately.
 
 All components above (Apache-2.0, MIT, BSD-2-Clause, PSF-2.0, 0BSD, bzip2, WTFPL, BSL-1.0, Unlicense, LGPL-2.1/LGPL-3.0 with exception, GPL-3.0-only) are
 compatible with distributing the whole work under GPL-3.0. This project itself is licensed under **GPL-3.0** (see `LICENSE`).
+
+## liquid_glass_widgets / liquid_glass_renderer — MIT (Android Liquid Glass material & interaction ports)
+- https://github.com/sdegenaar/liquid_glass_widgets (MIT, Copyright 2026 Sebastian Degenaar / pixel-innovations.com)
+- https://github.com/whynotmake-it/flutter_liquid_glass (liquid_glass_renderer, MIT, Copyright 2024-2025 Tim Lehmann / whynotmake.it)
+- Android/Kotlin ports in `android/app/src/main/java/app/iduanju/ui/components/` (`Glass.kt` presets and
+  optical parameters, `LiquidGlassEngine.kt` AGSL shader parameters, `LiquidGlassModifiers.kt`, `GlassEffects.kt`
+  progressive blur and lens content warp, `GlassAdvanced.kt` stepper / palette / grouped section / swipe actions /
+  popover / tip / date picker / text magnifier / morph sheet) are independent Compose + AGSL re-implementations
+  adapted from the MIT-licensed shader and interaction designs above; no Flutter/Dart code is bundled.
+- MIT license text: https://opensource.org/license/mit — Copyright notices preserved above.
