@@ -438,16 +438,16 @@ private class LiquidGlassSurfaceRenderer(density: Float, dark: Boolean, shadow: 
                 sheet.setTint(tintColor)
                 sheet.setOptics(refraction, dispersion, edgeLens, ior)
                 sheet.setAdvancedOptics(
-                    saturation = advanced.getOrElse(0) { 1.12f },
+                    saturation = advanced.getOrElse(0) { 1.0f },
                     lightAngle = advanced.getOrElse(1) { 90f },
-                    rimShade = advanced.getOrElse(2) { 0.35f },
-                    rimLight = advanced.getOrElse(3) { 0.85f },
-                    meniscus = advanced.getOrElse(4) { 0.35f },
-                    frost = advanced.getOrElse(5) { 0.30f },
-                    faceCurve = advanced.getOrElse(6) { 0.75f },
-                    paraxial = advanced.getOrElse(7) { 0.65f },
+                    rimShade = advanced.getOrElse(2) { 0.0f },
+                    rimLight = advanced.getOrElse(3) { 0.0f },
+                    meniscus = advanced.getOrElse(4) { 0.0f },
+                    frost = advanced.getOrElse(5) { 0.0f },
+                    faceCurve = advanced.getOrElse(6) { 1.0f },
+                    paraxial = advanced.getOrElse(7) { 0.0f },
                     thickness = advanced.getOrElse(8) { 1f },
-                    ambient = advanced.getOrElse(9) { 0.15f },
+                    ambient = advanced.getOrElse(9) { 0.0f },
                     fresnel = advanced.getOrElse(10) { 1f },
                 )
                 sheet.setShapes(GlassShape(shapeBounds, clampedRadius), null, srcRect.left, srcRect.top, 0f)
@@ -610,6 +610,7 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
     private var cachedDark = !dark
     private var cachedStrength = Float.NaN
     private var cachedTint = 0
+    private var cachedOptics = FloatArray(0)
     private var hasEffect = false
 
     fun draw(
@@ -625,6 +626,7 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
         strength: Float,
         @ColorInt tintColor: Int,
         @ColorInt pageBgArgb: Int,
+        optics: FloatArray,
     ): Boolean {
         if (!GlassRenderSafety.canUseAgsl || !sourceNode.hasDisplayList()) return false
         if (!relLeft.isFinite() || !relTop.isFinite() || !widthPx.isFinite() || !heightPx.isFinite() || widthPx < 1f || heightPx < 1f) {
@@ -645,7 +647,8 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
 
             val effectDirty = !hasEffect || w != cachedW || h != cachedH ||
                 clampedRadius != cachedRadius || dark != cachedDark ||
-                strength != cachedStrength || tintColor != cachedTint
+                strength != cachedStrength || tintColor != cachedTint ||
+                !optics.contentEquals(cachedOptics)
             if (effectDirty) {
                 lens.setDark(dark)
                 lens.setStrength(strength)
@@ -656,6 +659,7 @@ private class GlassLensRenderer(density: Float, dark: Boolean) {
                 outNode.setRenderEffect(fx)
                 cachedW = w; cachedH = h; cachedRadius = clampedRadius
                 cachedDark = dark; cachedStrength = strength; cachedTint = tintColor
+                cachedOptics = optics.copyOf()
                 hasEffect = true
             }
 
@@ -1030,6 +1034,11 @@ fun Modifier.glassSelectionLens(
     val density = LocalDensity.current.density
     // 降低透明度时不画透镜高光，改走不透明胶囊（见下方 else 分支的 glassPill）。
     val useLens = isLiquid && !GlassStylePref.reduceTransparency && backdrop != null && GlassRenderSafety.canUseAgsl
+    // Read all lens optical params in composition so slider changes recompose and invalidate the cached lens effect.
+    val lensOptics = floatArrayOf(
+        GlassStylePref.saturation, GlassStylePref.dispersion, GlassStylePref.rimLight, GlassStylePref.rimShade,
+        GlassStylePref.refraction, GlassStylePref.edgeLens, GlassStylePref.ior,
+    )
 
     if (useLens && backdrop != null) {
         val renderer = remember(density) {
@@ -1099,6 +1108,7 @@ fun Modifier.glassSelectionLens(
                         strength = lensStrength,
                         tintColor = tint.toArgb(),
                         pageBgArgb = pageBgArgb,
+                        optics = lensOptics,
                     )
                 } else {
                     false

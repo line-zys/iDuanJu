@@ -160,8 +160,8 @@ fun RootScreen(initialRoute: String? = null) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.Drag) {
-                    if (available.y < -6f) tabBarMinimized = true
-                    else if (available.y > 6f) tabBarMinimized = false
+                    if (available.y < -12f) tabBarMinimized = true
+                    else if (available.y > 12f) tabBarMinimized = false
                 }
                 return Offset.Zero
             }
@@ -172,6 +172,7 @@ fun RootScreen(initialRoute: String? = null) {
     val route = back?.destination?.route ?: "home"
     val activeTab = tabRoutes.indexOf(route).takeIf { it >= 0 } ?: tab.coerceIn(0, (tabRoutes.size - 1).coerceAtLeast(0))
     LaunchedEffect(activeTab) { tab = activeTab }
+    LaunchedEffect(route, activeTab) { tabBarMinimized = false }
     LaunchedEffect(showMusicTab, showNovelTab, showRssTab, showToolsTab) {
         val cur = nav.currentBackStackEntry?.destination?.route
         if ((!showMusicTab && cur == "music") || (!showNovelTab && cur == "novel") ||

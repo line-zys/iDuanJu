@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -108,16 +109,17 @@ data class GlassPreset(
     val ior: Float,             // 折射率 1.50..2.00
     val dispersion: Float,      // 色散棱镜边 0..1
     // ── P0 optical material parameters (ported from liquid_glass_widgets iOS 26/27 presets) ──
-    val saturation: Float = 1.12f,   // backdrop chroma 0.6..2.4
+    // Defaults are neutral (identity) so old saved settings / the default preset keep the pre-P0 look.
+    val saturation: Float = 1.0f,    // backdrop chroma 0.6..2.4
     val lightAngle: Float = 90f,     // key light direction, degrees (90 = from top)
-    val rimShade: Float = 0.35f,     // dark hairline outline 0..1.5
-    val rimLight: Float = 0.85f,     // inner specular rim 0..1.5
-    val meniscus: Float = 0.35f,     // Beer-Lambert edge absorption 0..1
-    val frost: Float = 0.30f,        // frosted cloud mix 0..1
-    val faceCurve: Float = 0.75f,    // CoreAnimation tone curve blend 0..1
-    val paraxial: Float = 0.65f,     // spherical -> paraxial lens blend 0..1
+    val rimShade: Float = 0.0f,      // dark hairline outline 0..1.5
+    val rimLight: Float = 0.0f,      // inner specular rim 0..1.5
+    val meniscus: Float = 0.0f,      // Beer-Lambert edge absorption 0..1
+    val frost: Float = 0.0f,         // frosted cloud mix 0..1
+    val faceCurve: Float = 1.0f,     // CoreAnimation tone curve blend 0..1
+    val paraxial: Float = 0.0f,      // spherical -> paraxial lens blend 0..1
     val thickness: Float = 1.0f,     // bevel thickness multiplier 0.5..2
-    val ambient: Float = 0.15f,      // ambient fill 0..1
+    val ambient: Float = 0.0f,       // ambient fill 0..1
     val fresnel: Float = 1.0f,       // Fresnel/specular gain 0..2
 )
 
@@ -145,6 +147,7 @@ object GlassStylePref {
     private const val KEY_THICKNESS = "ui.glass.thickness"
     private const val KEY_AMBIENT = "ui.glass.ambient"
     private const val KEY_FRESNEL = "ui.glass.fresnel"
+    private const val KEY_OPTICS_VERSION = "ui.glass.opticsVersion"
     private val prefs by lazy {
         runCatching { app.iduanju.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
     }
@@ -178,6 +181,43 @@ object GlassStylePref {
             frost = 0.45f, faceCurve = 0.65f, paraxial = 0.55f, thickness = 0.85f, ambient = 0.18f, fresnel = 0.80f,
         ),
     )
+
+    init {
+        migrateOpticsIfNeeded()
+    }
+
+    /** v2 added 11 optical fields; old users had no such keys. Migrate a legacy preset selection atomically. */
+    private fun migrateOpticsIfNeeded() {
+        val p = prefs ?: return
+        if (p.getInt(KEY_OPTICS_VERSION, 0) >= 2) return
+        val strength = p.getFloat(KEY_STRENGTH, 0.55f)
+        val bubble = p.getFloat(KEY_BUBBLE, 0.80f)
+        val refraction = p.getFloat(KEY_REFRACTION, 1.0f)
+        val edgeLens = p.getFloat(KEY_EDGE_LENS, 1.0f)
+        val ior = p.getFloat(KEY_IOR, 1.65f)
+        val dispersion = p.getFloat(KEY_DISPERSION, 0.40f)
+        fun near(a: Float, b: Float) = kotlin.math.abs(a - b) < 0.01f
+        val matched = presets.firstOrNull {
+            near(it.strength, strength) && near(it.bubbleAlpha, bubble) &&
+                near(it.refraction, refraction) && near(it.edgeLens, edgeLens) &&
+                near(it.ior, ior) && near(it.dispersion, dispersion)
+        }
+        val e = p.edit()
+        if (matched != null) {
+            e.putFloat(KEY_SATURATION, matched.saturation)
+            e.putFloat(KEY_LIGHT_ANGLE, matched.lightAngle)
+            e.putFloat(KEY_RIM_SHADE, matched.rimShade)
+            e.putFloat(KEY_RIM_LIGHT, matched.rimLight)
+            e.putFloat(KEY_MENISCUS, matched.meniscus)
+            e.putFloat(KEY_FROST, matched.frost)
+            e.putFloat(KEY_FACE_CURVE, matched.faceCurve)
+            e.putFloat(KEY_PARAXIAL, matched.paraxial)
+            e.putFloat(KEY_THICKNESS, matched.thickness)
+            e.putFloat(KEY_AMBIENT, matched.ambient)
+            e.putFloat(KEY_FRESNEL, matched.fresnel)
+        }
+        e.putInt(KEY_OPTICS_VERSION, 2).apply()
+    }
 
     var style: GlassStyle by mutableStateOf(
         prefs?.getString(KEY, null)?.let { n -> GlassStyle.entries.firstOrNull { it.name == n } } ?: GlassStyle.LIQUID,
@@ -227,25 +267,61 @@ object GlassStylePref {
         prefs?.edit()?.putBoolean(KEY_SPREAD, on)?.apply()
     }
 
-    /** Apply a preset: overwrites every tuned optical param (style/blur mode untouched). */
+    /** Apply a preset: overwrites every tuned optical param atomically (style/blur mode untouched). */
     fun applyPreset(p: GlassPreset) {
-        updateStrength(p.strength)
-        updateBubbleAlpha(p.bubbleAlpha)
-        updateRefraction(p.refraction)
-        updateEdgeLens(p.edgeLens)
-        updateIor(p.ior)
-        updateDispersion(p.dispersion)
-        updateSaturation(p.saturation)
-        updateLightAngle(p.lightAngle)
-        updateRimShade(p.rimShade)
-        updateRimLight(p.rimLight)
-        updateMeniscus(p.meniscus)
-        updateFrost(p.frost)
-        updateFaceCurve(p.faceCurve)
-        updateParaxial(p.paraxial)
-        updateThickness(p.thickness)
-        updateAmbient(p.ambient)
-        updateFresnel(p.fresnel)
+        val vStrength = p.strength.coerceIn(0f, 1f)
+        val vBubble = p.bubbleAlpha.coerceIn(0.4f, 1f)
+        val vRefraction = p.refraction.coerceIn(0f, 2f)
+        val vEdgeLens = p.edgeLens.coerceIn(0f, 2f)
+        val vIor = p.ior.coerceIn(1.5f, 2f)
+        val vDispersion = p.dispersion.coerceIn(0f, 1f)
+        val vSaturation = p.saturation.coerceIn(0.6f, 2.4f)
+        val vLightAngle = p.lightAngle.coerceIn(0f, 360f)
+        val vRimShade = p.rimShade.coerceIn(0f, 1.5f)
+        val vRimLight = p.rimLight.coerceIn(0f, 1.5f)
+        val vMeniscus = p.meniscus.coerceIn(0f, 1f)
+        val vFrost = p.frost.coerceIn(0f, 1f)
+        val vFaceCurve = p.faceCurve.coerceIn(0f, 1f)
+        val vParaxial = p.paraxial.coerceIn(0f, 1f)
+        val vThickness = p.thickness.coerceIn(0.5f, 2f)
+        val vAmbient = p.ambient.coerceIn(0f, 1f)
+        val vFresnel = p.fresnel.coerceIn(0f, 2f)
+        strength = vStrength
+        bubbleAlpha = vBubble
+        refraction = vRefraction
+        edgeLens = vEdgeLens
+        ior = vIor
+        dispersion = vDispersion
+        saturation = vSaturation
+        lightAngle = vLightAngle
+        rimShade = vRimShade
+        rimLight = vRimLight
+        meniscus = vMeniscus
+        frost = vFrost
+        faceCurve = vFaceCurve
+        paraxial = vParaxial
+        thickness = vThickness
+        ambient = vAmbient
+        fresnel = vFresnel
+        prefs?.edit()
+            ?.putFloat(KEY_STRENGTH, vStrength)
+            ?.putFloat(KEY_BUBBLE, vBubble)
+            ?.putFloat(KEY_REFRACTION, vRefraction)
+            ?.putFloat(KEY_EDGE_LENS, vEdgeLens)
+            ?.putFloat(KEY_IOR, vIor)
+            ?.putFloat(KEY_DISPERSION, vDispersion)
+            ?.putFloat(KEY_SATURATION, vSaturation)
+            ?.putFloat(KEY_LIGHT_ANGLE, vLightAngle)
+            ?.putFloat(KEY_RIM_SHADE, vRimShade)
+            ?.putFloat(KEY_RIM_LIGHT, vRimLight)
+            ?.putFloat(KEY_MENISCUS, vMeniscus)
+            ?.putFloat(KEY_FROST, vFrost)
+            ?.putFloat(KEY_FACE_CURVE, vFaceCurve)
+            ?.putFloat(KEY_PARAXIAL, vParaxial)
+            ?.putFloat(KEY_THICKNESS, vThickness)
+            ?.putFloat(KEY_AMBIENT, vAmbient)
+            ?.putFloat(KEY_FRESNEL, vFresnel)
+            ?.apply()
     }
 
     fun reset() = applyPreset(presets.first())
@@ -336,7 +412,7 @@ object GlassStylePref {
     // ── P0 optical material params ──────────────────────────────────────────
 
     /** Backdrop chroma multiplier 0.6..2.4 (Rec.709 saturation). */
-    var saturation: Float by mutableFloatStateOf(prefs?.getFloat(KEY_SATURATION, 1.12f)?.coerceIn(0.6f, 2.4f) ?: 1.12f)
+    var saturation: Float by mutableFloatStateOf(prefs?.getFloat(KEY_SATURATION, 1.0f)?.coerceIn(0.6f, 2.4f) ?: 1.0f)
         private set
 
     fun updateSaturation(v: Float) {
@@ -352,7 +428,7 @@ object GlassStylePref {
     }
 
     /** Dark hairline outline 0..1.5. */
-    var rimShade: Float by mutableFloatStateOf(prefs?.getFloat(KEY_RIM_SHADE, 0.35f)?.coerceIn(0f, 1.5f) ?: 0.35f)
+    var rimShade: Float by mutableFloatStateOf(prefs?.getFloat(KEY_RIM_SHADE, 0.0f)?.coerceIn(0f, 1.5f) ?: 0.0f)
         private set
 
     fun updateRimShade(v: Float) {
@@ -360,7 +436,7 @@ object GlassStylePref {
     }
 
     /** Inner specular rim 0..1.5. */
-    var rimLight: Float by mutableFloatStateOf(prefs?.getFloat(KEY_RIM_LIGHT, 0.85f)?.coerceIn(0f, 1.5f) ?: 0.85f)
+    var rimLight: Float by mutableFloatStateOf(prefs?.getFloat(KEY_RIM_LIGHT, 0.0f)?.coerceIn(0f, 1.5f) ?: 0.0f)
         private set
 
     fun updateRimLight(v: Float) {
@@ -368,7 +444,7 @@ object GlassStylePref {
     }
 
     /** Beer-Lambert edge absorption 0..1. */
-    var meniscus: Float by mutableFloatStateOf(prefs?.getFloat(KEY_MENISCUS, 0.35f)?.coerceIn(0f, 1f) ?: 0.35f)
+    var meniscus: Float by mutableFloatStateOf(prefs?.getFloat(KEY_MENISCUS, 0.0f)?.coerceIn(0f, 1f) ?: 0.0f)
         private set
 
     fun updateMeniscus(v: Float) {
@@ -376,7 +452,7 @@ object GlassStylePref {
     }
 
     /** Frosted cloud mix 0..1. */
-    var frost: Float by mutableFloatStateOf(prefs?.getFloat(KEY_FROST, 0.30f)?.coerceIn(0f, 1f) ?: 0.30f)
+    var frost: Float by mutableFloatStateOf(prefs?.getFloat(KEY_FROST, 0.0f)?.coerceIn(0f, 1f) ?: 0.0f)
         private set
 
     fun updateFrost(v: Float) {
@@ -384,7 +460,7 @@ object GlassStylePref {
     }
 
     /** CoreAnimation face tone curve blend 0..1. */
-    var faceCurve: Float by mutableFloatStateOf(prefs?.getFloat(KEY_FACE_CURVE, 0.75f)?.coerceIn(0f, 1f) ?: 0.75f)
+    var faceCurve: Float by mutableFloatStateOf(prefs?.getFloat(KEY_FACE_CURVE, 1.0f)?.coerceIn(0f, 1f) ?: 1.0f)
         private set
 
     fun updateFaceCurve(v: Float) {
@@ -392,7 +468,7 @@ object GlassStylePref {
     }
 
     /** Spherical -> paraxial lens blend 0..1. */
-    var paraxial: Float by mutableFloatStateOf(prefs?.getFloat(KEY_PARAXIAL, 0.65f)?.coerceIn(0f, 1f) ?: 0.65f)
+    var paraxial: Float by mutableFloatStateOf(prefs?.getFloat(KEY_PARAXIAL, 0.0f)?.coerceIn(0f, 1f) ?: 0.0f)
         private set
 
     fun updateParaxial(v: Float) {
@@ -408,7 +484,7 @@ object GlassStylePref {
     }
 
     /** Ambient fill 0..1. */
-    var ambient: Float by mutableFloatStateOf(prefs?.getFloat(KEY_AMBIENT, 0.15f)?.coerceIn(0f, 1f) ?: 0.15f)
+    var ambient: Float by mutableFloatStateOf(prefs?.getFloat(KEY_AMBIENT, 0.0f)?.coerceIn(0f, 1f) ?: 0.0f)
         private set
 
     fun updateAmbient(v: Float) {
@@ -634,7 +710,6 @@ fun GlassTabBar(
     val liquid = GlassStylePref.style == GlassStyle.LIQUID
     val reduceMotion = LocalReduceMotion.current
     val focusManager = LocalFocusManager.current
-    val density = LocalDensity.current
     val hasSearch = onSearch != null && searchIcon != null
     val morph by animateFloatAsState(
         targetValue = if (hasSearch && searchSelected) 1f else 0f,
@@ -652,6 +727,8 @@ fun GlassTabBar(
     LaunchedEffect(searchSelected) { if (!searchSelected) focusManager.clearFocus() }
 
     val dense = items.size >= 6
+    val latestSelected by rememberUpdatedState(selected)
+    val latestOnSelect by rememberUpdatedState(onSelect)
     Column(modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         if (bottomAccessory != null) {
             Box(Modifier.padding(bottom = 8.dp)) { bottomAccessory() }
@@ -704,9 +781,11 @@ fun GlassTabBar(
                 ) {
                     if (t < 0.5f) {
                         val tabsAlpha = (1f - t * 2f).coerceIn(0f, 1f)
-                        val tabsWidthPx = with(density) { leftW.toPx() }.coerceAtLeast(1f)
+                        var tabsWidthPx by remember { mutableFloatStateOf(1f) }
                         Row(
-                            Modifier.fillMaxSize().graphicsLayer { alpha = tabsAlpha }
+                            Modifier.fillMaxSize()
+                                .onSizeChanged { tabsWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                                .graphicsLayer { alpha = tabsAlpha }
                                 .pointerInput(items.size, tabsWidthPx) {
                                     if (items.size <= 1) return@pointerInput
                                     detectHorizontalDragGestures(
@@ -720,7 +799,7 @@ fun GlassTabBar(
                                         onDragEnd = {
                                             val target = dragIndex
                                             dragIndex = -1
-                                            if (target >= 0) onSelect(target)
+                                            if (target >= 0 && target != latestSelected) latestOnSelect(target)
                                         },
                                         onDragCancel = { dragIndex = -1 },
                                     )

@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.Magnifier
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -17,9 +18,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,9 +62,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,6 +76,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -84,12 +90,16 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import app.iduanju.ui.theme.IdjThemeColors
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 // P1 component/interaction parity with liquid_glass_widgets (Compose-native, no Flutter dependency).
@@ -111,8 +121,14 @@ fun GlassStepper(
 ) {
     val c = IdjThemeColors
     val shape = RoundedCornerShape(16.dp)
-    val canDec = enabled && value - step >= range.first
-    val canInc = enabled && value + step <= range.last
+    val lo = range.first
+    val hi = range.last
+    val stepEff = step.coerceAtLeast(1).toLong()
+    val validRange = enabled && lo <= hi
+    val canDec = validRange && value.toLong() - stepEff >= lo.toLong()
+    val canInc = validRange && value.toLong() + stepEff <= hi.toLong()
+    fun next(delta: Long): Int =
+        (value.toLong() + delta).coerceIn(lo.toLong(), hi.toLong()).toInt()
     Row(
         modifier
             .heightIn(min = 44.dp)
@@ -122,7 +138,7 @@ fun GlassStepper(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(44.dp).clickable(enabled = canDec, role = Role.Button, onClick = { if (canDec) onValueChange((value - step).coerceIn(range)) })
+            Modifier.size(44.dp).clickable(enabled = canDec, role = Role.Button, onClick = { if (canDec) onValueChange(next(-stepEff)) })
                 .semantics { contentDescription = "减少" },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.Remove, null, Modifier.size(18.dp), tint = if (canDec) c.text else c.tertiary) }
@@ -136,7 +152,7 @@ fun GlassStepper(
             maxLines = 1,
         )
         Box(
-            Modifier.size(44.dp).clickable(enabled = canInc, role = Role.Button, onClick = { if (canInc) onValueChange((value + step).coerceIn(range)) })
+            Modifier.size(44.dp).clickable(enabled = canInc, role = Role.Button, onClick = { if (canInc) onValueChange(next(stepEff)) })
                 .semantics { contentDescription = "增加" },
             contentAlignment = Alignment.Center,
         ) { Icon(Icons.Rounded.Add, null, Modifier.size(18.dp), tint = if (canInc) c.text else c.tertiary) }
@@ -361,22 +377,58 @@ fun GlassSwipeActions(
     if (actions.isEmpty()) { content(); return }
     val c = IdjThemeColors
     val density = LocalDensity.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val actionWidth = 76.dp
     val actionsWidthPx = with(density) { actionWidth.toPx() } * actions.size
-    val offset = remember { Animatable(0f) }
+    val openOffset = if (rtl) actionsWidthPx else -actionsWidthPx
+    val minOffset = min(0f, openOffset)
+    val maxOffset = max(0f, openOffset)
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    var animationJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(actions.size, actionsWidthPx) {
+        offsetX = offsetX.coerceIn(minOffset, maxOffset)
+    }
+    DisposableEffect(Unit) { onDispose { animationJob?.cancel() } }
+
+    fun settleTo(target: Float, spec: androidx.compose.animation.core.AnimationSpec<Float>) {
+        animationJob?.cancel()
+        animationJob = scope.launch {
+            animate(initialValue = offsetX, targetValue = target, animationSpec = spec) { value, _ ->
+                offsetX = value
+            }
+        }
+    }
+
+    val dragState = rememberDraggableState { delta ->
+        animationJob?.cancel()
+        offsetX = (offsetX + delta).coerceIn(minOffset, maxOffset)
+    }
+
     Box(modifier.fillMaxWidth().clip(shape)) {
         Row(
-            Modifier.align(Alignment.CenterEnd).height(IntrinsicSize.Min).width(actionWidth * actions.size),
+            Modifier.matchParentSize(),
+            horizontalArrangement = if (rtl) Arrangement.Start else Arrangement.End,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             actions.forEach { action ->
                 Column(
                     Modifier.width(actionWidth).fillMaxHeight().background(action.background)
-                        .clickable(role = Role.Button) {
-                            scope.launch {
-                                offset.animateTo(0f, tween(Motion.SHORT))
-                                action.onClick()
+                        .clickable(enabled = !busy, role = Role.Button) {
+                            if (busy) return@clickable
+                            busy = true
+                            animationJob?.cancel()
+                            animationJob = scope.launch {
+                                try {
+                                    animate(initialValue = offsetX, targetValue = 0f, animationSpec = tween(Motion.SHORT)) { value, _ ->
+                                        offsetX = value
+                                    }
+                                    action.onClick()
+                                } finally {
+                                    busy = false
+                                }
                             }
                         }
                         .semantics { contentDescription = action.label }
@@ -392,27 +444,16 @@ fun GlassSwipeActions(
         }
         Box(
             Modifier.fillMaxWidth()
-                .offset { IntOffset(offset.value.roundToInt(), 0) }
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .background(c.sheet)
-                .pointerInput(actions.size, actionsWidthPx) {
-                    detectHorizontalDragGestures(
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            scope.launch {
-                                offset.snapTo((offset.value + dragAmount).coerceIn(-actionsWidthPx, 0f))
-                            }
-                        },
-                        onDragEnd = {
-                            scope.launch {
-                                val open = offset.value < -actionsWidthPx * 0.40f
-                                offset.animateTo(if (open) -actionsWidthPx else 0f, spring(dampingRatio = 0.82f, stiffness = 520f))
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch { offset.animateTo(0f, spring(dampingRatio = 0.82f, stiffness = 520f)) }
-                        },
-                    )
-                },
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Horizontal,
+                    onDragStopped = { _ ->
+                        val open = if (rtl) offsetX > actionsWidthPx * 0.40f else offsetX < -actionsWidthPx * 0.40f
+                        settleTo(if (open) openOffset else 0f, spring(dampingRatio = 0.82f, stiffness = 520f))
+                    },
+                ),
         ) { content() }
     }
 }
@@ -453,13 +494,14 @@ private class ArrowPopoverPositionProvider(
 }
 
 @Composable
-private fun PopoverArrow(edge: GlassPopoverArrowEdge, color: Color) {
+private fun PopoverArrow(edge: GlassPopoverArrowEdge, color: Color, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
     val horizontal = edge == GlassPopoverArrowEdge.Top || edge == GlassPopoverArrowEdge.Bottom
     val w = if (horizontal) 16.dp else 8.dp
     val h = if (horizontal) 8.dp else 16.dp
-    Canvas(Modifier.size(w, h)) {
+    Canvas(modifier.size(w, h)) {
         val path = Path()
+        val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.6.dp.toPx())
         when (edge) {
             GlassPopoverArrowEdge.Top -> {
                 path.moveTo(size.width / 2f, 0f); path.lineTo(size.width, size.height); path.lineTo(0f, size.height); path.close()
@@ -475,7 +517,25 @@ private fun PopoverArrow(edge: GlassPopoverArrowEdge, color: Color) {
             }
         }
         drawPath(path, color)
-        drawPath(path, c.hairline, style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.6.dp.toPx()))
+        // Stroke only the two outer slanted sides so the arrow base does not draw a seam across the panel.
+        when (edge) {
+            GlassPopoverArrowEdge.Top -> {
+                drawLine(c.hairline, Offset(size.width / 2f, 0f), Offset(size.width, size.height), stroke.width)
+                drawLine(c.hairline, Offset(size.width / 2f, 0f), Offset(0f, size.height), stroke.width)
+            }
+            GlassPopoverArrowEdge.Bottom -> {
+                drawLine(c.hairline, Offset(size.width / 2f, size.height), Offset(0f, 0f), stroke.width)
+                drawLine(c.hairline, Offset(size.width / 2f, size.height), Offset(size.width, 0f), stroke.width)
+            }
+            GlassPopoverArrowEdge.Left -> {
+                drawLine(c.hairline, Offset(0f, size.height / 2f), Offset(size.width, 0f), stroke.width)
+                drawLine(c.hairline, Offset(0f, size.height / 2f), Offset(size.width, size.height), stroke.width)
+            }
+            GlassPopoverArrowEdge.Right -> {
+                drawLine(c.hairline, Offset(size.width, size.height / 2f), Offset(0f, 0f), stroke.width)
+                drawLine(c.hairline, Offset(size.width, size.height / 2f), Offset(0f, size.height), stroke.width)
+            }
+        }
     }
 }
 
@@ -492,12 +552,12 @@ fun GlassPopover(
     anchor: @Composable () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val c = IdjThemeColors
     val density = LocalDensity.current
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     Box(modifier.onGloballyPositioned { if (it.isAttached) anchorBounds = it.boundsInWindow().toIntRect() }) { anchor() }
     if (!expanded) return
-    val fill = overlayPanelFill()
+    // Popup windows have no FLAG_BLUR_BEHIND, so use the opaque (non-blurred) panel fill.
+    val fill = overlayPanelFill(windowBlurred = false)
     val shape = RoundedCornerShape(18.dp)
     val gapPx = with(density) { 4.dp.roundToPx() }
     val marginPx = with(density) { 12.dp.roundToPx() }
@@ -511,12 +571,13 @@ fun GlassPopover(
             focusable = true,
             dismissOnBackPress = true,
             dismissOnClickOutside = true,
+            clippingEnabled = false,
         ),
     ) {
         val body: @Composable () -> Unit = {
             Column(
                 Modifier.widthIn(min = 168.dp, max = 320.dp)
-                    .overlaySurface(shape)
+                    .overlaySurface(shape, windowBlurred = false)
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 content = content,
             )
@@ -558,7 +619,7 @@ fun GlassTip(
     var anchorBounds by remember { mutableStateOf(IntRect.Zero) }
     Box(modifier.onGloballyPositioned { if (it.isAttached) anchorBounds = it.boundsInWindow().toIntRect() }) { content() }
     if (!visible) return
-    val fill = overlayPanelFill()
+    val fill = overlayPanelFill(windowBlurred = false)
     val shape = RoundedCornerShape(16.dp)
     val gapPx = with(density) { 6.dp.roundToPx() }
     val marginPx = with(density) { 12.dp.roundToPx() }
@@ -571,11 +632,12 @@ fun GlassTip(
             focusable = false,
             dismissOnBackPress = false,
             dismissOnClickOutside = false,
+            clippingEnabled = false,
         ),
     ) {
         val bubble: @Composable () -> Unit = {
             Row(
-                Modifier.widthIn(max = 280.dp).overlaySurface(shape)
+                Modifier.widthIn(max = 280.dp).overlaySurface(shape, windowBlurred = false)
                     .padding(start = 14.dp, end = if (onDismiss != null) 4.dp else 14.dp, top = 11.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -593,10 +655,19 @@ fun GlassTip(
                 }
             }
         }
-        if (arrowEdge == GlassPopoverArrowEdge.Bottom) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { bubble(); PopoverArrow(arrowEdge, fill) }
-        } else {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { PopoverArrow(GlassPopoverArrowEdge.Top, fill); bubble() }
+        when (arrowEdge) {
+            GlassPopoverArrowEdge.Top -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                PopoverArrow(arrowEdge, fill); bubble()
+            }
+            GlassPopoverArrowEdge.Bottom -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                bubble(); PopoverArrow(arrowEdge, fill)
+            }
+            GlassPopoverArrowEdge.Left -> Row(verticalAlignment = Alignment.CenterVertically) {
+                PopoverArrow(arrowEdge, fill); bubble()
+            }
+            GlassPopoverArrowEdge.Right -> Row(verticalAlignment = Alignment.CenterVertically) {
+                bubble(); PopoverArrow(arrowEdge, fill)
+            }
         }
     }
 }
@@ -607,8 +678,24 @@ fun GlassTip(
 
 enum class GlassDatePickerMode { Compact, Graphical, Wheel }
 
+private val UTC: TimeZone = TimeZone.getTimeZone("UTC")
+
+/** Converts a local-time instant to UTC midnight of its local calendar date (Material3 DatePicker convention). */
+private fun localDateToUtcMillis(millis: Long): Long {
+    // Already a UTC-midnight value (multiple of one day) -> keep it so normalization is idempotent.
+    if (millis % 86_400_000L == 0L) return millis
+    val local = Calendar.getInstance().apply { timeInMillis = millis }
+    return Calendar.getInstance(UTC).apply {
+        clear()
+        set(local.get(Calendar.YEAR), local.get(Calendar.MONTH), local.get(Calendar.DAY_OF_MONTH), 0, 0, 0)
+    }.timeInMillis
+}
+
+private fun utcDateMillis(year: Int, month: Int, day: Int): Long =
+    Calendar.getInstance(UTC).apply { clear(); set(year, month - 1, day, 0, 0, 0) }.timeInMillis
+
 private fun formatDate(millis: Long): String =
-    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(millis))
+    SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).apply { timeZone = UTC }.format(Date(millis))
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -622,7 +709,11 @@ fun GlassDatePicker(
     maxDateMillis: Long? = null,
 ) {
     val c = IdjThemeColors
-    var dateMillis by remember { mutableStateOf(initialDateMillis) }
+    val normInitial = remember(initialDateMillis) { localDateToUtcMillis(initialDateMillis) }
+    val normMin = remember(minDateMillis) { minDateMillis?.let(::localDateToUtcMillis) }
+    val normMax = remember(maxDateMillis) { maxDateMillis?.let(::localDateToUtcMillis) }
+    var dateMillis by remember { mutableStateOf(normInitial) }
+    LaunchedEffect(normInitial) { if (normInitial != dateMillis) dateMillis = normInitial }
     val pickerColors = DatePickerDefaults.colors(
         containerColor = Color.Transparent,
         titleContentColor = c.text,
@@ -662,8 +753,8 @@ fun GlassDatePicker(
                         initialSelectedDateMillis = dateMillis,
                         selectableDates = object : androidx.compose.material3.SelectableDates {
                             override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                                if (minDateMillis != null && utcTimeMillis < minDateMillis) return false
-                                if (maxDateMillis != null && utcTimeMillis > maxDateMillis) return false
+                                if (normMin != null && utcTimeMillis < normMin) return false
+                                if (normMax != null && utcTimeMillis > normMax) return false
                                 return true
                             }
                         },
@@ -680,28 +771,32 @@ fun GlassDatePicker(
             }
         }
         GlassDatePickerMode.Graphical -> {
-            val state = rememberDatePickerState(
-                initialSelectedDateMillis = dateMillis,
-                selectableDates = object : androidx.compose.material3.SelectableDates {
-                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                        if (minDateMillis != null && utcTimeMillis < minDateMillis) return false
-                        if (maxDateMillis != null && utcTimeMillis > maxDateMillis) return false
-                        return true
-                    }
-                },
-            )
-            LaunchedEffect(state.selectedDateMillis) {
-                val sel = state.selectedDateMillis
-                if (sel != null && sel != dateMillis) { dateMillis = sel; onDateChanged(sel) }
-            }
-            Box(modifier.fillMaxWidth().glassPill(RoundedCornerShape(22.dp), dark = c.dark, accent = c.accent)) {
-                DatePicker(state = state, colors = pickerColors, title = null, headline = null, showModeToggle = false)
+            key(normInitial) {
+                val state = rememberDatePickerState(
+                    initialSelectedDateMillis = normInitial,
+                    selectableDates = object : androidx.compose.material3.SelectableDates {
+                        override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                            if (normMin != null && utcTimeMillis < normMin) return false
+                            if (normMax != null && utcTimeMillis > normMax) return false
+                            return true
+                        }
+                    },
+                )
+                LaunchedEffect(state.selectedDateMillis) {
+                    val sel = state.selectedDateMillis
+                    if (sel != null && sel != dateMillis) { dateMillis = sel; onDateChanged(sel) }
+                }
+                Box(modifier.fillMaxWidth().glassPill(RoundedCornerShape(22.dp), dark = c.dark, accent = c.accent)) {
+                    DatePicker(state = state, colors = pickerColors, title = null, headline = null, showModeToggle = false)
+                }
             }
         }
         GlassDatePickerMode.Wheel -> {
             WheelDatePicker(
                 initialDateMillis = dateMillis,
                 onDateChanged = { dateMillis = it; onDateChanged(it) },
+                minDateMillis = normMin,
+                maxDateMillis = normMax,
                 modifier = modifier,
             )
         }
@@ -712,30 +807,59 @@ fun GlassDatePicker(
 private fun WheelDatePicker(
     initialDateMillis: Long,
     onDateChanged: (Long) -> Unit,
+    minDateMillis: Long? = null,
+    maxDateMillis: Long? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = IdjThemeColors
-    val cal = remember { Calendar.getInstance().apply { timeInMillis = initialDateMillis } }
-    val years = remember { (1900..2100).toList() }
+    val minCal = remember(minDateMillis) { minDateMillis?.let { Calendar.getInstance(UTC).apply { timeInMillis = it } } }
+    val maxCal = remember(maxDateMillis) { maxDateMillis?.let { Calendar.getInstance(UTC).apply { timeInMillis = it } } }
+    val rawMinYear = minCal?.get(Calendar.YEAR) ?: 1900
+    val rawMaxYear = maxCal?.get(Calendar.YEAR) ?: 2100
+    val minYear = min(rawMinYear, rawMaxYear)
+    val maxYear = max(rawMinYear, rawMaxYear)
+    val loMillis = minDateMillis
+    val hiMillis = maxDateMillis
+    val invalidBounds = loMillis != null && hiMillis != null && loMillis > hiMillis
+    val startMillis = if (invalidBounds) initialDateMillis
+        else initialDateMillis.coerceIn(loMillis ?: Long.MIN_VALUE, hiMillis ?: Long.MAX_VALUE)
+    val cal = remember(startMillis) { Calendar.getInstance(UTC).apply { timeInMillis = startMillis } }
+    val years = remember(minYear, maxYear) { (minYear..maxYear).toList() }
     var year by remember { mutableIntStateOf(cal.get(Calendar.YEAR)) }
     var month by remember { mutableIntStateOf(cal.get(Calendar.MONTH) + 1) }
     var day by remember { mutableIntStateOf(cal.get(Calendar.DAY_OF_MONTH)) }
-    val maxDay = remember(year, month) {
-        Calendar.getInstance().run { set(year, month - 1, 1); getActualMaximum(Calendar.DAY_OF_MONTH) }
+    LaunchedEffect(startMillis) {
+        val c = Calendar.getInstance(UTC).apply { timeInMillis = startMillis }
+        val y = c.get(Calendar.YEAR); val m = c.get(Calendar.MONTH) + 1; val d = c.get(Calendar.DAY_OF_MONTH)
+        if (y != year) year = y
+        if (m != month) month = m
+        if (d != day) day = d
     }
+    val maxDay = remember(year, month) {
+        Calendar.getInstance(UTC).run { clear(); set(year, month - 1, 1, 0, 0, 0); getActualMaximum(Calendar.DAY_OF_MONTH) }
+    }
+    LaunchedEffect(maxDay) { if (day > maxDay) day = maxDay }
     val days = remember(maxDay) { (1..maxDay).toList() }
+    var first by remember { mutableStateOf(true) }
     LaunchedEffect(year, month, day) {
-        val out = Calendar.getInstance().apply { set(year, month - 1, day.coerceAtMost(maxDay), 12, 0, 0); set(Calendar.MILLISECOND, 0) }
-        onDateChanged(out.timeInMillis)
+        if (first) { first = false; return@LaunchedEffect }
+        val raw = utcDateMillis(year, month, day.coerceAtMost(maxDay))
+        val clamped = if (invalidBounds) raw
+            else raw.coerceIn(loMillis ?: Long.MIN_VALUE, hiMillis ?: Long.MAX_VALUE)
+        onDateChanged(clamped)
     }
     Row(
         modifier.fillMaxWidth().glassPill(RoundedCornerShape(22.dp), dark = c.dark, accent = c.accent).padding(horizontal = 8.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WheelColumn(years.map { "$it 年" }, years.indexOf(year).coerceAtLeast(0), Modifier.weight(1.3f)) { year = years.getOrElse(it) { year } }
+        key(minYear, maxYear) {
+            WheelColumn(years.map { "$it 年" }, years.indexOf(year).coerceAtLeast(0), Modifier.weight(1.3f)) { year = years.getOrElse(it) { year } }
+        }
         WheelColumn((1..12).map { "${it} 月" }, month - 1, Modifier.weight(1f)) { month = it + 1 }
-        WheelColumn(days.map { "$it 日" }, (day - 1).coerceIn(0, days.lastIndex), Modifier.weight(1f)) { day = (it + 1).coerceAtMost(maxDay) }
+        key(maxDay) {
+            WheelColumn(days.map { "$it 日" }, (day - 1).coerceIn(0, days.lastIndex), Modifier.weight(1f)) { day = (it + 1).coerceAtMost(maxDay) }
+        }
     }
 }
 
@@ -793,10 +917,11 @@ fun Modifier.glassTextMagnifier(enabled: Boolean = true, zoom: Float = 1.25f): M
     if (!enabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return@composed this
     val view = LocalView.current
     val density = LocalDensity.current
-    val magnifier = remember(view, zoom) {
+    val safeZoom = if (zoom.isFinite() && zoom > 0f) zoom.coerceIn(1f, 3f) else 1.25f
+    val magnifier = remember(view, safeZoom, density) {
         runCatching {
             val sizePx = with(density) { 112.dp.roundToPx() }
-            val builder = Magnifier.Builder(view).setInitialZoom(zoom).setSize(sizePx, sizePx)
+            val builder = Magnifier.Builder(view).setInitialZoom(safeZoom).setSize(sizePx, sizePx)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 builder.setCornerRadius(with(density) { 22.dp.toPx() })
                 builder.setElevation(with(density) { 8.dp.toPx() })
@@ -877,6 +1002,8 @@ fun GlassMorphSheet(
     LaunchedEffect(visible) {
         if (visible) {
             keep = true
+            detentIndex = detentList.indexOf(initialDetent).coerceAtLeast(0)
+            dragY = 0f
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = if (reduceMotion) tween(Motion.REDUCED_FADE) else spring(dampingRatio = 0.84f, stiffness = 420f),
@@ -911,19 +1038,29 @@ fun GlassMorphSheet(
             val startTop = if (a != null && a.height > 0) a.top - rootOrigin.y.roundToInt() else rootSize.height - 160
             val startW = if (a != null && a.width > 0) a.width else 80
             val startH = if (a != null && a.height > 0) a.height else 80
-            val p = progress.value.coerceIn(0f, 1f)
-            val left = lerpFloat(startLeft.toFloat(), 0f, p).roundToInt()
-            val top = lerpFloat(startTop.toFloat(), targetTop, p).roundToInt()
-            val w = lerpFloat(startW.toFloat(), rootSize.width.toFloat(), p).roundToInt().coerceAtLeast(1)
-            val h = lerpFloat(startH.toFloat(), rootSize.height - targetTop, p).roundToInt().coerceAtLeast(1)
-            val radiusDp = with(density) { (minOf(w, h) / 2f).toDp() }.coerceAtMost(28.dp)
-            val shape = RoundedCornerShape(radiusDp)
+            val startLeftF = startLeft.toFloat()
+            val startTopF = startTop.toFloat()
+            val startWF = startW.toFloat()
+            val startHF = startH.toFloat()
+            val targetTopF = targetTop
+            val targetWF = rootSize.width.toFloat()
+            val targetHF = (rootSize.height - targetTop).toFloat()
+            val shape = RoundedCornerShape(28.dp)
             Column(
                 Modifier
-                    .offset { IntOffset(left, (top + dragY).roundToInt()) }
-                    .size(with(density) { w.toDp() }, with(density) { h.toDp() })
-                    .graphicsLayer { alpha = p }
-                    .overlaySurface(shape),
+                    // Animate in layout/layer phase only: progress.value and dragY are NOT read in composition.
+                    .layout { measurable, _ ->
+                        val p = progress.value.coerceIn(0f, 1f)
+                        val left = lerpFloat(startLeftF, 0f, p).roundToInt()
+                        val top = lerpFloat(startTopF, targetTopF, p).roundToInt() + dragY.roundToInt()
+                        val w = lerpFloat(startWF, targetWF, p).roundToInt().coerceAtLeast(1)
+                        val h = lerpFloat(startHF, targetHF, p).roundToInt().coerceAtLeast(1)
+                        val placeable = measurable.measure(Constraints.fixed(w, h))
+                        layout(w, h) { placeable.place(left, top) }
+                    }
+                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) }
+                    .overlaySurface(shape)
+                    .navigationBarsPadding(),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(

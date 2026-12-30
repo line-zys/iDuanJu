@@ -596,16 +596,17 @@ internal class GlassSheet(
     private var optDispersion = 0.4f
     private var optEdgeLens = 1f
     private var optIorGain = 1f
-    private var optSaturation = 1.12f
-    private var optLightAngle = 90f
-    private var optRimShade = 0.35f
-    private var optRimLight = 0.85f
-    private var optMeniscus = 0.35f
-    private var optFrost = 0.30f
-    private var optFaceCurve = 0.75f
-    private var optParaxial = 0.65f
+    private var optSaturation = 1.0f
+    private var optLightX = 0f
+    private var optLightY = -1f
+    private var optRimShade = 0.0f
+    private var optRimLight = 0.0f
+    private var optMeniscus = 0.0f
+    private var optFrost = 0.0f
+    private var optFaceCurve = 1.0f
+    private var optParaxial = 0.0f
     private var optThickness = 1f
-    private var optAmbient = 0.15f
+    private var optAmbient = 0.0f
     private var optFresnel = 1f
 
     /** P0 optical material parameters (saturation, light direction, rim, meniscus, frost, face curve, paraxial lens). */
@@ -623,7 +624,9 @@ internal class GlassSheet(
         fresnel: Float,
     ) {
         optSaturation = saturation.coerceIn(0.6f, 2.4f)
-        optLightAngle = lightAngle.coerceIn(0f, 360f)
+        val rad = Math.toRadians(lightAngle.coerceIn(0f, 360f).toDouble())
+        optLightX = kotlin.math.cos(rad).toFloat()
+        optLightY = -kotlin.math.sin(rad).toFloat()
         optRimShade = rimShade.coerceIn(0f, 1.5f)
         optRimLight = rimLight.coerceIn(0f, 1.5f)
         optMeniscus = meniscus.coerceIn(0f, 1f)
@@ -750,7 +753,7 @@ internal class GlassSheet(
         shader.setFloatUniform("optEdgeLens", optEdgeLens)
         shader.setFloatUniform("optIorGain", optIorGain)
         shader.setFloatUniform("optSaturation", optSaturation)
-        shader.setFloatUniform("optLightAngle", Math.toRadians(optLightAngle.toDouble()).toFloat())
+        shader.setFloatUniform("optLightDir", optLightX, optLightY)
         shader.setFloatUniform("optRimShade", optRimShade)
         shader.setFloatUniform("optRimLight", optRimLight)
         shader.setFloatUniform("optMeniscus", optMeniscus)
@@ -1252,7 +1255,7 @@ internal class GlassSheet(
                 uniform float optEdgeLens;
                 uniform float optIorGain;
                 uniform float optSaturation;
-                uniform float optLightAngle;
+                uniform float2 optLightDir;
                 uniform float optRimShade;
                 uniform float optRimLight;
                 uniform float optMeniscus;
@@ -1299,7 +1302,7 @@ internal class GlassSheet(
 
                     $exactSdfBlock
                     float deep = -d * invDensity;
-                    float2 lightDir = float2(cos(optLightAngle), -sin(optLightAngle));
+                    float2 lightDir = optLightDir;
                     // edgeLens 滑块（0..2，1 = 默认）控制折射带厚度；thickness 进一步缩放光学倒角厚度。
                     float height = min(m * 0.25, 20.0) * density * optEdgeLens * optThickness;
                     float2 n = float2(0.0, -1.0);

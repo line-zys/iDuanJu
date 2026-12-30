@@ -46,11 +46,12 @@ private const val PROGRESSIVE_BLUR_SHADER = """
         float k = 1.0 - clamp(dist / max(regionLen, 0.001), 0.0, 1.0);
         if (k <= 0.001) return content.eval(p);
         float radius = maxRadius * k * k;
+        if (radius < 0.5) return content.eval(p);
         float2 axis = dir;
         float4 acc = float4(0.0);
         float wsum = 0.0;
-        for (int i = -6; i <= 6; i++) {
-            float t = float(i) / 6.0;
+        for (int i = -4; i <= 4; i++) {
+            float t = float(i) / 4.0;
             float w = 1.0 - abs(t) * 0.65;
             float2 sp = clamp(p + axis * t * radius, float2(0.5), size - float2(0.5));
             float4 s = float4(content.eval(sp));
@@ -84,16 +85,21 @@ private const val LENS_WARP_SHADER = """
         float2 n = gl > 0.0001 ? g / gl : float2(0.0);
         float profile = 1.0 - sqrt(max(1.0 - t * t, 0.0));
         float2 way = n * displacement * profile;
+        float2 maxP = size - float2(0.5);
+        float2 pR = clamp(p + way * (1.0 + aberration), float2(0.5), maxP);
+        float2 pG = clamp(p + way, float2(0.5), maxP);
+        float2 pB = clamp(p + way * (1.0 - aberration), float2(0.5), maxP);
         float3 col = float3(
-            content.eval(p + way * (1.0 + aberration)).r,
-            content.eval(p + way).g,
-            content.eval(p + way * (1.0 - aberration)).b
+            content.eval(pR).r,
+            content.eval(pG).g,
+            content.eval(pB).b
         );
         float cover = clamp(0.5 - d, 0.0, 1.0);
         return half4(half3(col * cover), half(cover));
     }
 """
 
+@SuppressLint("NewApi")
 @Composable
 private fun rememberShader(source: String, tag: String): RuntimeShader? {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || !GlassRenderSafety.canUseAgsl) return null
@@ -140,7 +146,7 @@ fun Modifier.glassProgressiveBlur(
     }
     this
         .onSizeChanged { size = it }
-        .graphicsLayer { if (effect != null) renderEffect = effect }
+        .graphicsLayer { renderEffect = effect }
 }
 
 @Composable
@@ -185,5 +191,5 @@ fun Modifier.glassLensWarp(
     }
     this
         .onSizeChanged { size = it }
-        .graphicsLayer { if (effect != null) renderEffect = effect }
+        .graphicsLayer { renderEffect = effect }
 }
