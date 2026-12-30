@@ -4,6 +4,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
@@ -731,8 +732,8 @@ private fun SwipeableGlassTabBar(
     val c = IdjThemeColors
     val haptic = LocalHapticFeedback.current
     val reduceMotion = LocalReduceMotion.current
-    val minimizeProgress by animateFloatAsState(
-        targetValue = if (minimized && !reduceMotion) 1f else 0f,
+    val dockHeight by animateDpAsState(
+        targetValue = if (minimized && !reduceMotion) 46.dp else 58.dp,
         animationSpec = if (reduceMotion) snap() else spring(dampingRatio = 0.82f, stiffness = 380f),
         label = "tabBarMinimize",
     )
@@ -799,13 +800,7 @@ private fun SwipeableGlassTabBar(
     }
 
     Box(
-        modifier.fillMaxWidth().graphicsLayer {
-            val m = minimizeProgress.coerceIn(0f, 1f)
-            scaleX = 1f - 0.10f * m
-            scaleY = 1f - 0.22f * m
-            translationY = 12f * m
-            alpha = 1f - 0.10f * m
-        },
+        modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center,
     ) {
         val density = LocalDensity.current
@@ -814,7 +809,7 @@ private fun SwipeableGlassTabBar(
                 .widthIn(max = 420.dp)
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp)
-                .height(58.dp),
+                .height(dockHeight),
             contentAlignment = Alignment.CenterStart,
         ) {
             val count = items.size.coerceAtLeast(1)
@@ -822,6 +817,7 @@ private fun SwipeableGlassTabBar(
             val slotWidth = innerWidth / count
             val slotWidthPx = with(density) { slotWidth.toPx() }.coerceAtLeast(1f)
             val padPx = with(density) { 5.dp.toPx() }
+            val innerHeight = (dockHeight - 10.dp).coerceAtLeast(1.dp)
             val maxIdx = (count - 1).toFloat()
 
             val currentSlotPos = run {
@@ -847,7 +843,7 @@ private fun SwipeableGlassTabBar(
                 Box(
                     Modifier
                         .width(slotWidth)
-                        .height(48.dp)
+                        .height(innerHeight)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin.Center
                             alpha = (1f - liftProgress * 1.15f).coerceIn(0f, 1f)
@@ -882,7 +878,7 @@ private fun SwipeableGlassTabBar(
                     Modifier
                         .offset { IntOffset(lensX.roundToInt(), 0) }
                         .width(slotWidth)
-                        .height(48.dp)
+                        .height(innerHeight)
                         .graphicsLayer {
                             transformOrigin = TransformOrigin.Center
                             scaleX = liftScaleX
@@ -975,7 +971,7 @@ private fun SwipeableGlassTabBar(
                     Box(
                         Modifier
                             .weight(1f)
-                            .height(48.dp)
+                            .height(innerHeight)
                             .focusable()
                             .semantics(mergeDescendants = true) {
                                 role = Role.Tab
@@ -991,31 +987,27 @@ private fun SwipeableGlassTabBar(
                             },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.then(
-                                if (on && !reduceMotion && prox > 0.01f) {
-                                    Modifier.glassLensWarp(
-                                        cornerRadius = 18.dp,
-                                        displacement = 3.dp * prox,
-                                        bevel = 8.dp,
-                                        aberration = 0.045f,
-                                    )
-                                } else Modifier,
-                            ),
-                        ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             icon(on)
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                label,
-                                color = if (on) c.accent else c.text.copy(alpha = 0.62f),
-                                fontSize = 10.sp,
-                                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 2.dp).graphicsLayer { alpha = (1f - minimizeProgress).coerceIn(0f, 1f) },
-                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = !minimized,
+                                enter = fadeIn(tween(120)) + androidx.compose.animation.expandVertically(tween(140)),
+                                exit = androidx.compose.animation.fadeOut(tween(90)) + androidx.compose.animation.shrinkVertically(tween(120)),
+                            ) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        label,
+                                        color = if (on) c.accent else c.text.copy(alpha = 0.62f),
+                                        fontSize = 10.sp,
+                                        fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 2.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

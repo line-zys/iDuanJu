@@ -89,13 +89,13 @@ private const val LENS_WARP_SHADER = """
         float2 pR = clamp(p + way * (1.0 + aberration), float2(0.5), maxP);
         float2 pG = clamp(p + way, float2(0.5), maxP);
         float2 pB = clamp(p + way * (1.0 - aberration), float2(0.5), maxP);
-        float3 col = float3(
-            content.eval(pR).r,
-            content.eval(pG).g,
-            content.eval(pB).b
-        );
+        float4 cR = float4(content.eval(pR));
+        float4 cG = float4(content.eval(pG));
+        float4 cB = float4(content.eval(pB));
+        float3 col = float3(cR.r, cG.g, cB.b);
         float cover = clamp(0.5 - d, 0.0, 1.0);
-        return half4(half3(col * cover), half(cover));
+        float alpha = cG.a;
+        return half4(half3(col * cover), half(alpha * cover));
     }
 """
 
