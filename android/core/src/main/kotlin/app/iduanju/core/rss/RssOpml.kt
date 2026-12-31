@@ -67,7 +67,7 @@ object RssOpml {
         }.distinctBy { it.url }.take(MAX_FEEDS)
         return buildString {
             append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-            append("<opml version=\"2.0\"><head><title>i短剧 RSS 订阅</title></head><body>\n")
+            append("<opml version=\"2.0\"><head><title>Liguang RSS 订阅</title></head><body>\n")
             appendFeeds(normalized, emptyList(), 1)
             append("</body></opml>\n")
         }

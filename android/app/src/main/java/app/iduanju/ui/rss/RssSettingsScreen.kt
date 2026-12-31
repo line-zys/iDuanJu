@@ -37,7 +37,7 @@ fun RssSettingsScreen(onBack: () -> Unit) {
     }
     SettingsPage("RSS 设置", onBack) {
         Group("数据") {
-            LinkRow("导出 OPML", ProfileIcons.backup, sub = "保留订阅名称和嵌套分组") { exporter.launch("i短剧-RSS.opml") }
+            LinkRow("导出 OPML", ProfileIcons.backup, sub = "保留订阅名称和嵌套分组") { exporter.launch("Liguang-RSS.opml") }
         }
         Group("后台") {
             SwitchRow("周期刷新", ProfileIcons.sync, "默认关闭；开启后由系统调度", refresh) {

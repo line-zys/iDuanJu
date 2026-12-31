@@ -138,7 +138,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ env.APP_VERSION_NAME }}
-          name: i短剧 ${{ env.APP_VERSION_NAME }}（Android）
+          name: Liguang ${{ env.APP_VERSION_NAME }}（Android）
           make_latest: true
           fail_on_unmatched_files: true
           body: |

@@ -74,7 +74,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
 import dev.chrisbanes.haze.hazeEffect
 
-// i短剧 redesign building blocks — Compose twin of iOS DesignKit.swift. Every size is the spec's pt value as dp.
+// Liguang redesign building blocks — Compose twin of iOS DesignKit.swift. Every size is the spec's pt value as dp.
 
 object DS {
     /** Selection (tabs / segments / chips) and panel springs; same feel as the iOS springs. */

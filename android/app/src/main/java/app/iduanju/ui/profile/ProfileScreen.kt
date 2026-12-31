@@ -235,7 +235,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             ) {
                 if (!backupBusy) {
                     val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                    exportBackupLauncher.launch("i短剧备份-$stamp.${AppBackup.FILE_EXTENSION}")
+                    exportBackupLauncher.launch("Liguang备份-$stamp.${AppBackup.FILE_EXTENSION}")
                 }
             }
             RowDivider()
@@ -318,7 +318,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val footerBlock: @Composable () -> Unit = {
         Text(
-            message ?: "所有数据由本机直连上游，观看记录和收藏只保存在本机。\ni短剧 $ver",
+            message ?: "所有数据由本机直连上游，观看记录和收藏只保存在本机。\nLiguang $ver",
             color = if (message != null) c.accent else c.secondary,
             fontSize = 12.sp,
             lineHeight = 18.sp,

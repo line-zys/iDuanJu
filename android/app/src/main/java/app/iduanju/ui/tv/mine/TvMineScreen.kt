@@ -287,7 +287,7 @@ private fun SettingsSyncTab(actions: MineActions, backup: MineBackupActions) {
         }
     }
     Text(
-        FOOTNOTE + " i短剧 " + BuildConfig.VERSION_NAME,
+        FOOTNOTE + " Liguang " + BuildConfig.VERSION_NAME,
         color = IdjThemeColors.secondary.copy(alpha = 0.72f),
         fontSize = TvDimens.textSmall,
         modifier = Modifier.padding(top = TvDimens.spaceXl),
