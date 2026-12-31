@@ -147,7 +147,12 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     }
     val metrics = LocalLayoutMetrics.current
     val library = IdjApp.instance.library
-    val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
+    // 常驻「继续观看」：跨片源展示，不跟当前源过滤；key 跟随历史变化，避免切页后拿到旧列表。
+    val historySize = library.history.size
+    val latestAt = library.history.maxOfOrNull { it.updatedAt } ?: 0L
+    val watching by remember(historySize, latestAt) {
+        derivedStateOf { library.continueWatching.take(10) }
+    }
     val scope = rememberCoroutineScope()
     var refreshing by remember(tab) { mutableStateOf(false) }
     GlassPullToRefresh(refreshing, {
@@ -159,7 +164,8 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
             if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
-            if (source == HomeSource.hongguo && watching.isNotEmpty()) item("watching", "watching") {
+            // 常驻：任何片源下都显示「继续观看」（以前只有红果/首个插件源才显示，换源就消失）。
+            if (watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
@@ -245,7 +251,12 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     LaunchedEffect(p.id, active.id, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
     val metrics = LocalLayoutMetrics.current
     val library = IdjApp.instance.library
-    val watching by remember { derivedStateOf { library.continueWatching.take(10) } }
+    // 常驻「继续观看」：跨片源展示，不跟当前源过滤；key 跟随历史变化，避免切页后拿到旧列表。
+    val historySize = library.history.size
+    val latestAt = library.history.maxOfOrNull { it.updatedAt } ?: 0L
+    val watching by remember(historySize, latestAt) {
+        derivedStateOf { library.continueWatching.take(10) }
+    }
     var refreshing by remember(p.id, active.id) { mutableStateOf(false) }
 
     GlassPullToRefresh(refreshing, {
@@ -257,7 +268,8 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
             if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
-            if (isPrimary && watching.isNotEmpty()) item("watching", "watching") {
+            // 常驻：换到任何插件源都保留「继续观看」，不再依赖 isPrimary。
+            if (watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
@@ -357,15 +369,19 @@ private suspend fun heroScrollTo(pager: PagerState, page: Int) = pager.animateSc
 /** 深蓝黑地色已弃用：容器改纯黑 + clipToBounds，图片铺满到边。 */
 
 
-/** Ambience layer: same cover blurred + darkened, oversized so the blur never exposes an edge (no grey ring). */
+/**
+ * 轮播底：封面模糊作为环境色，但**不再压 0.62 的黑**——
+ * 原来那层重遮罩让整块发灰发闷。现在只在底部保留一条渐隐，用来托住标题。
+ */
 @Composable
 private fun HeroBackdrop(picks: List<HGSeries>, pager: PagerState) {
     val cover by remember(picks, pager) { derivedStateOf { picks.getOrNull(pager.currentPage)?.cover } }
     Crossfade(cover, animationSpec = Motion.fade(Motion.LONG), label = "heroBg") { url ->
         BlurredCover(url, Modifier.fillMaxSize().scale(1.35f), 1f)
     }
-    // 模糊层压暗，让清晰主体跳出来（object-fit:cover + blur(28px) + brightness(.35) 的等价物）。
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(0.62f)))
+    // 轻压暗（0.62 → 0.16）：既保留通透感，又不至于让浅色海报把标题吃掉；
+    // 真正保护标题的是下方那段更长的底部渐变。
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(0.16f)))
 }
 
 /** Sharp subject page: face-biased crop (center 22%), bottom+left scrim, title bottom-left, dots bottom-right. */
@@ -384,34 +400,55 @@ private fun HeroPage(i: Int, s: HGSeries, board: String, count: Int, pager: Page
         // 清晰主体层：人脸在上 1/3（object-position: center 22% 等价——垂直偏上裁切）。
         AsyncImage(s.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop,
             alignment = BiasAlignment(0f, -0.28f))
-        // 底部 + 左侧双遮罩，标题区可读。
+        // 底部渐隐托字：过渡更长更柔，且最后 18% 加深到 0.82，
+        // 保证浅色 / 高亮海报上的白色标题也满足 4.5:1 对比。
         Box(Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Transparent, 0.55f to Color.Transparent, 1f to Color.Black.copy(0.78f))))
-        Box(Modifier.fillMaxSize().background(
-            Brush.horizontalGradient(0f to Color.Black.copy(0.34f), 0.4f to Color.Transparent)))
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 96.dp, bottom = 16.dp)) {
-            Text(s.title, Modifier.padding(top = 6.dp).testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Brush.verticalGradient(
+                0.22f to Color.Transparent,
+                0.50f to Color.Black.copy(0.06f),
+                0.72f to Color.Black.copy(0.38f),
+                0.88f to Color.Black.copy(0.66f),
+                1f to Color.Black.copy(0.84f),
+            )))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 20.dp, end = 20.dp, bottom = 18.dp)) {
+            Text(s.title, Modifier.testTag("home.hero.title.$i"), color = Color.White, style = HeroTitle, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val meta = heroMeta(s).firstOrNull().orEmpty()
             if (meta.isNotEmpty()) Text(meta, Modifier.padding(top = 5.dp).testTag("home.hero.meta.$i.0"),
-                color = Color.White.copy(0.82f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                color = Color.White.copy(0.86f), style = HeroMeta, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         // 指示器在右下角安全区，不压人物。
-        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 18.dp))
+        // 指示器放在右下角、与标题基线对齐，不再和标题抢同一行。
+        HeroDots(pager, count, Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 22.dp))
     }
 }
 
-/** Dots indicator bottom-right: translucent dark base pill (visible on bright covers), active = white capsule. */
+/**
+ * 指示器：AVBox 风格——当前页是一根细长亮条，其余是小圆点，不再套深色胶囊底。
+ * 用投影而不是底色来保证亮封面上也能看见。
+ */
 @Composable
 private fun HeroDots(pager: PagerState, count: Int, modifier: Modifier = Modifier) {
     if (count <= 1) return
     val current = pager.currentPage
-    Row(modifier
-        .clip(CircleShape).background(Color.Black.copy(0.35f)).padding(horizontal = 8.dp, vertical = 5.dp)
-        .testTag("home.hero.dots").semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
-        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        modifier
+            .testTag("home.hero.dots")
+            .semantics { contentDescription = "第 ${current + 1} 部，共 $count 部" },
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         repeat(count) { n ->
-            val w by animateDpAsState(if (n == current) 18.dp else 6.dp, DS.select(), label = "dot")
-            Box(Modifier.size(w, 6.dp).clip(CircleShape).background(if (n == current) Color.White else Color.White.copy(0.55f)))
+            val on = n == current
+            val w by animateDpAsState(if (on) 20.dp else 6.dp, DS.select(), label = "dot")
+            Box(
+                Modifier
+                    .size(w, 6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(if (on) 0.28f else 0.18f))
+                    .padding(0.8.dp)
+                    .clip(CircleShape)
+                    .background(if (on) Color.White else Color.White.copy(0.55f)),
+            )
         }
     }
 }

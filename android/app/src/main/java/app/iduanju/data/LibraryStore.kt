@@ -283,7 +283,26 @@ class LibraryStore(ctx: Context) {
             .apply()
     }
 
-    val continueWatching: List<WatchProgress> get() = history.sortedByDescending { it.updatedAt }
+    /**
+     * 「继续观看」按 updatedAt 倒序。
+     *
+     * 以前是裸 `history.sortedByDescending{}`，每读一次就整表排序；
+     * 现在「继续观看」在**每个片源页都常驻**，读频率高很多，所以按历史表快照缓存，
+     * 只有表内容真的变了才重新排序。
+     */
+    private var recentKey: Int = -1
+    private var recentCache: List<WatchProgress> = emptyList()
+
+    val continueWatching: List<WatchProgress>
+        get() {
+            val snapshot = history.toList()
+            val key = snapshot.hashCode()
+            if (key != recentKey) {
+                recentKey = key
+                recentCache = snapshot.sortedByDescending { it.updatedAt }
+            }
+            return recentCache
+        }
     fun progress(sid: String): WatchProgress? = history.firstOrNull { it.seriesId == sid }
 
     /** 后台补全（HistoryMetaEnricher）回写：标题/封面采用非占位值，持久化并刷新 UI。 */

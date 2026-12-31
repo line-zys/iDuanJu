@@ -55,7 +55,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -89,6 +88,7 @@ import androidx.compose.ui.window.DialogProperties
 import app.iduanju.IdjApp
 import app.iduanju.ui.LocalNavigate
 import app.iduanju.ui.components.LocalLayoutMetrics
+import app.iduanju.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -148,8 +148,8 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 item("intro") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MusicCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text("100% 单软件无服务端 · 纯净本机架构", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = YMColors.fg)
                             Text("App 保持纯净，不内置第三方在线音乐平台。支持通过外部音乐插件（.idjplugin）、MusicFree 插件（.js / 订阅）、洛雪自定义音源（.js）以及个人 NAS（Navidrome / Emby / 飞牛音乐）自由扩展，所有凭证与歌单仅保存于本机。", fontSize = 12.sp, color = YMColors.secondary, lineHeight = 17.sp)
                         }
@@ -158,19 +158,13 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
 
                 // 1. Installed External Music Plugins & Universal Account Login
                 item("login_hdr") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Column {
-                            Text("外部音乐插件与账号", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YMColors.secondary)
-                            Text("通过插件管理导入 .idjplugin 音乐源", fontSize = 11.sp, color = YMColors.tertiary)
-                        }
-                        Text("插件管理 ›", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YMColors.accent, modifier = Modifier.clickable { go("plugins") })
-                    }
+                    MusicSectionHeader("外部音乐插件与账号", note = "通过插件管理导入 .idjplugin 音乐源", action = "插件管理", onAction = { go("plugins") })
                 }
                 if (musicPlugins.isEmpty()) {
                     val hasLX = lxStore.sources.any { it.enabled }
                     item("music_plugins_empty") {
-                        YMDashedCard(Modifier.fillMaxWidth().clickable { go("plugins") }) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MusicCard(onClick = { go("plugins") }) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(Icons.Filled.Code, null, tint = YMColors.accent)
                                 Column(Modifier.weight(1f)) {
                                     Text(if (hasLX) "还需安装音乐曲库插件" else "暂未安装音乐插件", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
@@ -192,15 +186,15 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                         val manifest = pluginsStore.manifest(rec.id)
                         val allowsLogin = manifest?.login == true
                         val isSyncing = rec.id in accounts.syncing
-                        YMDashedCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MusicCard() {
+                            Column(Modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                     if (!prof?.avatarUrl.isNullOrBlank()) {
                                         YMCoverImage(prof!!.avatarUrl, Modifier.size(40.dp), isCircle = true)
                                     } else {
                                         Box(
                                             Modifier.size(40.dp).clip(CircleShape)
-                                                .background(if (prof != null) YMColors.Lime.copy(alpha = 0.2f) else YMColors.fill),
+                                                .background(if (prof != null) IdjThemeColors.accent.copy(alpha = 0.16f) else YMColors.fill),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(Icons.Filled.Person, null, tint = if (prof != null) YMColors.accent else YMColors.secondary, modifier = Modifier.size(20.dp))
@@ -209,7 +203,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(rec.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
-                                            if (prof != null) YMQualityPill("已登录", isLossless = true)
+                                            if (prof != null) MusicTag("已登录", emphasized = true)
                                         }
                                         val loginHint = when (MusicSourceKind.fromPluginId(rec.id)) {
                                             MusicSourceKind.NETEASE -> "手机号 / 邮箱 / 扫码 / 桌面网页 / Cookie"
@@ -226,11 +220,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }
-                                    Switch(
-                                        checked = rec.enabled,
-                                        onCheckedChange = { pluginsStore.setEnabled(rec.id, it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                    )
+                                    MusicSwitch(rec.enabled, { pluginsStore.setEnabled(rec.id, it) })
                                 }
                                 if (allowsLogin && rec.enabled) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -269,13 +259,13 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 }
 
                 // 1.4 Yimeng 10-Band Equalizer & Live Audio Route
-                item("fx_hdr") { Text("译梦音效与 10 段均衡器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YMColors.secondary) }
+                item("fx_hdr") { MusicSectionHeader("音效与均衡器", note = "10 段图形均衡 · 11 种预设 · 峰值限制器") }
                 item("fx_card") {
                     val fx = player.fxStore.settings
                     val routeInfo = player.audioRoute.info
-                    YMDashedCard(Modifier.fillMaxWidth().clickable { showEffects = true }) {
+                    MusicCard(onClick = { showEffects = true }) {
                         Row(
-                            Modifier.padding(14.dp),
+                            Modifier,
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
@@ -289,23 +279,23 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                 Text("11 种预设曲线 · 低音增强 · 人声清晰 · 峰值限制器", fontSize = 11.5.sp, color = YMColors.secondary)
                                 Text("当前输出：${routeInfo.deviceName} · ${routeInfo.capabilityNote}", fontSize = 11.sp, color = YMColors.tertiary)
                             }
-                            Text(if (fx.on) "已开启 ▸" else "设置 ▸", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = YMColors.accent)
+                            MusicTextLink(if (fx.on) "已开启" else "设置", { showEffects = true })
                         }
                     }
                 }
 
                 // 1.5 Preferred Audio Quality
-                item("quality_hdr") { Text("全局首选播放音质（各平台按真实支持档位匹配）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YMColors.secondary) }
+                item("quality_hdr") { MusicSectionHeader("播放音质", note = "全局首选档位，各平台按真实支持匹配") }
                 item("quality_card") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MusicCard() {
+                        Column(Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MusicAudioQuality.entries.forEach { q ->
                                 val on = store.settings.preferredQuality == q
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (on) YMColors.Lime.copy(alpha = 0.14f) else Color.Transparent)
+                                        .then(musicSelectedBackground(on))
                                         .clickable {
                                             IdjApp.instance.musicPlayer.switchQuality(q)
                                             notify("默认音质已设为 ${q.label}")
@@ -317,7 +307,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(q.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = if (on) YMColors.accent else YMColors.fg)
                                             if (q == MusicAudioQuality.HIRES || q == MusicAudioQuality.LOSSLESS) {
-                                                YMQualityPill(if (q == MusicAudioQuality.HIRES) "HR" else "SQ", isLossless = true)
+                                                MusicTag(if (q == MusicAudioQuality.HIRES) "HR" else "SQ", emphasized = true)
                                             }
                                         }
                                         Text(q.detail, fontSize = 11.5.sp, color = YMColors.secondary, lineHeight = 16.sp)
@@ -331,17 +321,13 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
 
                 // 2. Auto-Fallback toggle (cross-plugin & personal NAS)
                 item("autofallback_card") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MusicCard() {
+                        Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("失败自动换源", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
                                 Text("优先匹配个人 NAS 原声，再在已安装的音乐插件间自动补全", fontSize = 11.5.sp, color = YMColors.secondary)
                             }
-                            Switch(
-                                checked = store.settings.autoFallback,
-                                onCheckedChange = { enabled -> store.updateSettings { it.copy(autoFallback = enabled) } },
-                                colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                            )
+                            MusicSwitch(store.settings.autoFallback, { enabled -> store.updateSettings { it.copy(autoFallback = enabled) } })
                         }
                     }
                 }
@@ -358,7 +344,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 }
                 if (mfStore.subscriptions.isNotEmpty()) {
                     itemsIndexed(mfStore.subscriptions, key = { _, sub -> "mfsub-${sub.id}" }) { _, sub ->
-                        YMDashedCard(Modifier.fillMaxWidth()) {
+                        MusicCard() {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Column(Modifier.weight(1f)) {
                                     Text("订阅 · ${sub.name}", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -382,8 +368,8 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 }
                 if (mfStore.plugins.isEmpty()) {
                     item("mf_empty") {
-                        YMDashedCard(Modifier.fillMaxWidth().clickable { showImportMF = true }) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MusicCard(onClick = { showImportMF = true }) {
+                            Row(Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(Icons.Filled.Code, null, tint = YMColors.accent)
                                 Column(Modifier.weight(1f)) {
                                     Text("导入 MusicFree 插件或订阅链接", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
@@ -395,13 +381,13 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                     }
                 } else {
                     itemsIndexed(mfStore.plugins, key = { _, cfg -> "mf-${cfg.id}" }) { idx, cfg ->
-                        YMDashedCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MusicCard() {
+                            Column(Modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(cfg.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            YMQualityPill("v${cfg.version}", isLossless = true)
+                                            MusicTag("v${cfg.version}", emphasized = true)
                                         }
                                         Text(cfg.author.ifBlank { "MusicFree 社区插件" }, fontSize = 11.5.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
@@ -421,11 +407,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                             Icon(Icons.Filled.Refresh, "更新", tint = YMColors.secondary, modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    Switch(
-                                        checked = cfg.enabled,
-                                        onCheckedChange = { mfStore.setEnabled(cfg.id, it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                    )
+                                    MusicSwitch(cfg.enabled, { mfStore.setEnabled(cfg.id, it) })
                                     IconButton(onClick = { mfStore.remove(cfg.id); notify("已移除 ${cfg.name}") }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Filled.DeleteOutline, "删除", tint = YMColors.tertiary, modifier = Modifier.size(18.dp))
                                     }
@@ -456,8 +438,8 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 }
                 if (lxStore.sources.isEmpty()) {
                     item("lx_empty") {
-                        YMDashedCard(Modifier.fillMaxWidth().clickable { showImportLX = true }) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        MusicCard(onClick = { showImportLX = true }) {
+                            Row(Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                                 Icon(Icons.Filled.Code, null, tint = YMColors.accent)
                                 Column(Modifier.weight(1f)) {
                                     Text("导入洛雪音乐自定义音源脚本（.js）", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
@@ -469,28 +451,24 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                     }
                 } else {
                     item("lx_prefer") {
-                        YMDashedCard(Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        MusicCard() {
+                            Row(Modifier, verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("优先使用洛雪音源解析", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
                                     Text("关闭时仅在官方直连失败或仅返试听片段时自动启用洛雪源", fontSize = 11.5.sp, color = YMColors.secondary)
                                 }
-                                Switch(
-                                    checked = lxStore.preferLXSource,
-                                    onCheckedChange = { lxStore.setPrefer(it) },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                )
+                                MusicSwitch(lxStore.preferLXSource, { lxStore.setPrefer(it) })
                             }
                         }
                     }
                     itemsIndexed(lxStore.sources, key = { _, cfg -> "lx-${cfg.id}" }) { idx, cfg ->
-                        YMDashedCard(Modifier.fillMaxWidth()) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MusicCard() {
+                            Column(Modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Column(Modifier.weight(1f)) {
                                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                             Text(cfg.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = YMColors.fg, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            YMQualityPill("v${cfg.version}", isLossless = true)
+                                            MusicTag("v${cfg.version}", emphasized = true)
                                         }
                                         val metaLine = listOfNotNull(cfg.author.takeIf { it.isNotBlank() }, cfg.qualitySummary).joinToString(" · ")
                                         Text(metaLine, fontSize = 11.5.sp, color = YMColors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -511,11 +489,7 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                                             Icon(Icons.Filled.Refresh, "更新", tint = YMColors.secondary, modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    Switch(
-                                        checked = cfg.enabled,
-                                        onCheckedChange = { lxStore.setEnabled(cfg.id, it) },
-                                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                    )
+                                    MusicSwitch(cfg.enabled, { lxStore.setEnabled(cfg.id, it) })
                                     IconButton(onClick = { lxStore.remove(cfg.id); notify("已移除 ${cfg.name}") }, modifier = Modifier.size(30.dp)) {
                                         Icon(Icons.Filled.DeleteOutline, "删除", tint = YMColors.tertiary, modifier = Modifier.size(18.dp))
                                     }
@@ -537,15 +511,15 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 // 3. Resume Policy
                 item("resume_hdr") { Text("看视频 / 听书打断后的续播策略", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = YMColors.secondary) }
                 item("resume_card") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MusicCard() {
+                        Column(Modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             MusicResumePolicy.entries.forEach { policy ->
                                 val on = AppAudioArbiter.resumePolicy == policy
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (on) YMColors.Lime.copy(alpha = 0.14f) else Color.Transparent)
+                                        .then(musicSelectedBackground(on))
                                         .clickable { AppAudioArbiter.updatePolicy(policy) }
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -569,8 +543,8 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 itemsIndexed(store.nasConfigs, key = { _, n -> n.id }) { _, cfg ->
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MusicCard() {
+                        Row(Modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             Icon(Icons.Filled.Storage, null, tint = YMColors.accent)
                             Column(Modifier.weight(1f)) {
                                 Text("${cfg.name} · ${cfg.kind.label}", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
@@ -593,29 +567,21 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
 
                 // 5. Fallback + LRCLIB + Cache
                 item("cache_card") {
-                    YMDashedCard(Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MusicCard() {
+                        Column(Modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("失败自动换源", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
                                     Text("优先 NAS 无损，再跨源补全完整音轨", fontSize = 11.5.sp, color = YMColors.secondary)
                                 }
-                                Switch(
-                                    checked = store.settings.autoFallback,
-                                    onCheckedChange = { v -> store.updateSettings { it.copy(autoFallback = v) } },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                )
+                                MusicSwitch(store.settings.autoFallback, { v -> store.updateSettings { it.copy(autoFallback = v) } })
                             }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) {
                                     Text("LRCLIB 社区逐行歌词补全", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = YMColors.fg)
                                     Text("外语 / 独立歌曲缺词时直连补齐", fontSize = 11.5.sp, color = YMColors.secondary)
                                 }
-                                Switch(
-                                    checked = store.settings.lrclibEnabled,
-                                    onCheckedChange = { v -> store.updateSettings { it.copy(lrclibEnabled = v) } },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = YMColors.Lime),
-                                )
+                                MusicSwitch(store.settings.lrclibEnabled, { v -> store.updateSettings { it.copy(lrclibEnabled = v) } })
                             }
                             HorizontalDivider(color = YMColors.border)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -639,13 +605,13 @@ fun MusicSettingsScreen(onBack: () -> Unit) {
                 msg,
                 fontSize = 12.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (YMColors.dark) Color.Black else Color.White,
+                color = IdjThemeColors.onAccent,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
                     .padding(top = 56.dp)
                     .clip(CircleShape)
-                    .background(if (YMColors.dark) YMColors.Lime else Color.Black)
+                    .background(IdjThemeColors.accent)
                     .padding(horizontal = 14.dp, vertical = 8.dp),
             )
         }

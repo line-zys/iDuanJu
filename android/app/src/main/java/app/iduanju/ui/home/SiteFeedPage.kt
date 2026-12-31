@@ -149,8 +149,13 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     val heroVisible by remember(items, showHero, safeSel) { derivedStateOf { showHero && safeSel == 0 && items.size >= 5 } }
     val heroItems by remember(items, heroVisible) { derivedStateOf { if (heroVisible) items.take(5) else emptyList() } }
     val gridItems by remember(items, heroVisible) { derivedStateOf { if (heroVisible) items.drop(5) else items.toList() } }
-    val watching by remember(isPrimary, safeSel) {
-        derivedStateOf { if (isPrimary && safeSel == 0) IdjApp.instance.library.continueWatching.take(10) else emptyList() }
+    // 常驻「继续观看」：不再要求 isPrimary / 首页子榜，任何片源页都会显示。
+    // 常驻「继续观看」：跨片源展示；key 跟随历史变化，避免切页后拿到旧列表。
+    val lib = IdjApp.instance.library
+    val historySize = lib.history.size
+    val latestAt = lib.history.maxOfOrNull { it.updatedAt } ?: 0L
+    val watching by remember(historySize, latestAt) {
+        derivedStateOf { lib.continueWatching.take(10) }
     }
     Box(Modifier.fillMaxSize()) {
         GlassPullToRefresh(

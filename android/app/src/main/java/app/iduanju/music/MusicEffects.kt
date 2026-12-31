@@ -30,6 +30,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import app.iduanju.ui.components.GlassSwitch
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -528,11 +529,7 @@ fun MusicEffectsDialog(
                         fontSize = 11.5.sp,
                     )
                 }
-                Switch(
-                    checked = s.on,
-                    onCheckedChange = { fxStore.update(s.copy(on = it)) },
-                    colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = accLime),
-                )
+                GlassSwitch(s.on, { fxStore.update(s.copy(on = it)) }, label = "启用均衡器")
             }
         },
         text = {
@@ -613,22 +610,14 @@ fun MusicEffectsDialog(
                         Text("自动预留余量（防削波）", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         Text(String.format("实际前级 %+.1f dB", s.effectivePreamp), color = accLime, fontSize = 11.sp)
                     }
-                    Switch(
-                        checked = s.autoHeadroom,
-                        onCheckedChange = { fxStore.update(s.copy(autoHeadroom = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = accLime),
-                    )
+                    GlassSwitch(s.autoHeadroom, { fxStore.update(s.copy(autoHeadroom = it)) }, label = "自动预留余量")
                 }
                 FxSliderRow("前级增益", s.preamp, -12f..6f, "%+.1f dB") {
                     fxStore.update(s.copy(preamp = it))
                 }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("峰值限制器 (-0.3 dBFS)", color = Color.White, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                    Switch(
-                        checked = s.limiter,
-                        onCheckedChange = { fxStore.update(s.copy(limiter = it)) },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.Black, checkedTrackColor = accLime),
-                    )
+                    GlassSwitch(s.limiter, { fxStore.update(s.copy(limiter = it)) }, label = "峰值限制器")
                 }
 
                 // Live output device capability note

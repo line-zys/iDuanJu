@@ -83,17 +83,36 @@ internal data class BucketStyle(val key: String, val label: String, val icon: Im
 
 internal val BUCKET_ORDER = listOf("shortdrama", "novel", "rss", "tool", "comic", "music", "video", "live", "other")
 
+/** 在主题色上旋转色相并微调明度，派生出彼此可区分的分类色。 */
+private fun bucketTint(base: androidx.compose.ui.graphics.Color, hueShift: Float, dark: Boolean): androidx.compose.ui.graphics.Color {
+    val hsv = FloatArray(3)
+    android.graphics.Color.colorToHSV(
+        android.graphics.Color.rgb(
+            (base.red * 255).toInt().coerceIn(0, 255),
+            (base.green * 255).toInt().coerceIn(0, 255),
+            (base.blue * 255).toInt().coerceIn(0, 255),
+        ),
+        hsv,
+    )
+    var h = (hsv[0] + hueShift) % 360f
+    if (h < 0) h += 360f
+    val v = if (dark) 0.88f else 0.46f
+    return androidx.compose.ui.graphics.Color(android.graphics.Color.HSVToColor(floatArrayOf(h, hsv[1].coerceIn(0.35f, 0.8f), v)))
+}
+
 internal fun bucketKeyFor(type: String): String = when (type) {
     "shortdrama", "novel", "rss", "tool", "comic", "music", "video", "live" -> type
     else -> "other"
 }
 
 internal fun bucketStyle(c: IdjColors, key: String): BucketStyle = when (key) {
+    // 分类色全部从主题色派生，但按「色相旋转 + 明度」拉开差距，
+    // 避免用户选「森林」主题时 accent 与 ok 几乎同色。
     "shortdrama" -> BucketStyle(key, "短剧", Icons.Outlined.Bolt, c.accent)
-    "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB))
-    "rss" -> BucketStyle(key, "RSS 阅读", Icons.Outlined.RssFeed, if (c.dark) Color(0xFFF59E0B) else Color(0xFFD97706))
-    "tool" -> BucketStyle(key, "工具", Icons.Outlined.Build, if (c.dark) Color(0xFF34D399) else Color(0xFF059669))
-    "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED))
+    "novel" -> BucketStyle(key, "小说", Icons.AutoMirrored.Outlined.MenuBook, bucketTint(c.accent, 42f, c.dark))
+    "rss" -> BucketStyle(key, "RSS 阅读", Icons.Outlined.RssFeed, c.accentWarm)
+    "tool" -> BucketStyle(key, "工具", Icons.Outlined.Build, bucketTint(c.ok, -34f, c.dark))
+    "comic" -> BucketStyle(key, "漫画", Icons.Outlined.CollectionsBookmark, bucketTint(c.accent, -52f, c.dark))
     "music" -> BucketStyle(key, "音乐", Icons.Outlined.MusicNote, c.favorite)
     "video" -> BucketStyle(key, "长视频", Icons.Outlined.Movie, c.accentWarm)
     "live" -> BucketStyle(key, "直播", Icons.Outlined.LiveTv, c.danger)

@@ -370,8 +370,18 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
             if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                val hasCustomChannels = allManageable.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
-                val channelBtnLabel = if (hasCustomChannels) "频道 · ${allManageable.size}" else "频道"
+                // 统一按顶栏条目数判定（原来混用 allManageable.size，与显示的数字不一致）。
+                val hasCustomChannels = topEntries.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
+                // 计数口径与 hasCustomChannels 一致：都按「顶栏实际可见的条目」算，
+                // 避免出现「有 8 个源但收起成 4 个还显示频道 4」的矛盾。
+                val channelCount = topEntries.size
+                val channelBtnLabel = if (hasCustomChannels) "频道 $channelCount" else "频道"
+                val activeEntryToken = topEntries.firstOrNull { e ->
+                    when (e) {
+                        is HomeTopEntry.Source -> e.page.key == current.key
+                        is HomeTopEntry.Folder -> e.members.any { it.key == current.key }
+                    }
+                }?.token
                 val deviceAuth = rememberDeviceAuth(
                     onUnavailable = { homeToast = it },
                     onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
@@ -487,68 +497,103 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         )
                     }
                 } else {
+                    // 顶栏三段式（对标 AVBox）：左「片源切换」· 中「搜索」· 右「频道」。
+                    // 原来的「搜索 + 筛选」两行 + 下方 ChannelBar 合并成一行，频道选择收进左侧胶囊。
+                    val activeEntry = topEntries.firstOrNull { it.token == activeEntryToken }
+                    val currentTitle = when (val e = activeEntry) {
+                        is HomeTopEntry.Source -> e.page.label
+                        is HomeTopEntry.Folder -> e.folder.name
+                        null -> current.label
+                    }
+                    // 只构建一次分类表，选中下标走纯函数（之前 subLabelOf 内部又构建一遍）。
+                    val entrySubs = sourceTabs(current)
+                    val activeSubIdx = selectedSubIndex(current, entrySubs)
                     Row(
-                        Modifier.padding(horizontal = metrics.pagePadding).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = metrics.pagePadding)
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
+                        HomeSourceCapsule(
+                            title = currentTitle,
+                            subLabel = entrySubs.getOrNull(activeSubIdx)?.label,
+                            subs = entrySubs,
+                            selectedSub = activeSubIdx,
+                            onPickSub = { i -> pickSubLabel(current, entrySubs, i) },
+                            entries = topEntries,
+                            activeEntryToken = activeEntryToken,
+                            onSelectEntry = { e ->
+                                when (e) {
+                                    is HomeTopEntry.Source -> {
+                                        val idx = pages.indexOfFirst { it.key == e.page.key }
+                                        if (idx >= 0) jumpToPage(idx)
+                                    }
+                                    is HomeTopEntry.Folder -> selectFolderAction(e.folder, e.members)
+                                }
+                            },
+                            // 以下回调还原原 ChannelBar 长按菜单的全部能力
+                            onPinEntry = { e ->
+                                if (e is HomeTopEntry.Source) {
+                                    settings.pinTopBarToken(e.token, topEntries.map { it.token })
+                                    homeToast = "已置顶「${e.page.label}」"
+                                    bumpHomeAliasVersion()
+                                }
+                            },
+                            onRenameSource = { renamingPage = it },
+                            onHideSource = { p ->
+                                settings.setHomeHidden(p.key, true)
+                                homeToast = "已从顶栏收起「${p.label}」（搜索仍可用）"
+                                bumpHomeAliasVersion()
+                            },
+                            onEditFolder = { editingFolder = it },
+                            onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
+                            onManageChannels = { HomeChannelSheetOpen.value = true },
+                            onSearch = onSearch,
+                            modifier = Modifier.weight(1f),
+                        )
+                        // 中间搜索胶囊：图标 + 文件夹内搜索时才出现的范围徽标。
+                        // 之前只有图标，用户看不出搜索是全局还是当前文件夹（SearchFolderJump 的语义不可见）。
+                        val searchScope = activeFolderEntry
+                        Box(
                             Modifier
-                                .weight(1f)
-                                .height(42.dp)
-                                .continuitySharedBounds(
-                                    key = "search-bar-capsule",
-                                    durationMs = Motion.MENU_DRAWER,
-                                )
+                                .heightIn(min = 40.dp)
                                 .ymControlSurface(CircleShape, floating = true)
+                                .clip(CircleShape)
                                 .testTag("home.search")
-                                .pressClick(0.98f, label = "搜索") {
-                                    activeFolderEntry?.let { SearchFolderJump.folderId = it.folder.id }
+                                .semantics {
+                                    contentDescription = searchScope?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" } ?: "搜索"
+                                }
+                                .pressClick(
+                                    0.97f,
+                                    label = searchScope?.let { "在「${it.folder.name}」内搜索" } ?: "搜索",
+                                ) {
+                                    // 不在文件夹里就清掉残留范围，避免下次搜索仍被限制在旧文件夹。
+                                    SearchFolderJump.folderId = searchScope?.folder?.id
                                     onSearch()
                                 }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                                .padding(horizontal = if (searchScope != null) 10.dp else 12.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Icon(Icons.Filled.Search, null, tint = c.secondary, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                activeFolderEntry?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" } ?: "搜索你想看的作品",
-                                color = c.secondary,
-                                fontSize = 14.5.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Icon(Icons.Filled.Search, null, tint = if (searchScope != null) c.accent else c.text, modifier = Modifier.size(18.dp))
+                            if (searchScope != null) {
+                                Text(
+                                    "…",
+                                    color = c.accent,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 2.dp),
+                                )
+                            }
                         }
-                        Row(
-                            Modifier
-                                .height(42.dp)
-                                .ymControlSurface(CircleShape, floating = true)
-                                .testTag("home.filter")
-                                .pressClick(label = "筛选与全部频道") { HomeChannelSheetOpen.value = true }
-                                .padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Icon(Icons.Filled.FilterList, null, tint = if (hasCustomChannels) c.accent else c.secondary, modifier = Modifier.size(15.dp))
-                            Spacer(Modifier.width(5.dp))
-                            Text(channelBtnLabel, color = c.text, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        }
+                        HomeChannelsCapsule(
+                            label = if (hasCustomChannels) "频道 $channelCount" else "频道",
+                            highlighted = hasCustomChannels,
+                            hasFolders = settings.homeFolders.isNotEmpty(),
+                            onClick = { HomeChannelSheetOpen.value = true },
+                        )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    ChannelBar(
-                        entries = topEntries,
-                        activeKey = current.key,
-                        onSelectSource = { p ->
-                            val idx = pages.indexOfFirst { it.key == p.key }
-                            if (idx >= 0) jumpToPage(idx)
-                        },
-                        onSelectFolder = selectFolderAction,
-                        onEditFolder = { editingFolder = it },
-                        onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
-                        onRenameSource = { renamingPage = it },
-                        onSearchFolder = { fid -> SearchFolderJump.folderId = fid; onSearch() },
-                        onToggleFolderLock = toggleFolderLockAction,
-                        onToast = { homeToast = it },
-                    )
+                    Spacer(Modifier.height(6.dp))
                     activeFolderEntry?.let { fe ->
                         FolderMemberStrip(
                             folder = fe.folder,
@@ -573,6 +618,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                         onDismiss = { editingFolder = null },
                         onSave = { updated ->
                             settings.updateFolder(updated)
+                            bumpHomeAliasVersion()
                             editingFolder = null
                             homeToast = "已保存「${updated.name}」文件夹"
                         },
@@ -599,6 +645,7 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             )
                             showCreateFolder = false
                             createFolderSeedKey = null
+                            bumpHomeAliasVersion()
                             homeToast = "已新建「${nf.name}」文件夹"
                         },
                     )
