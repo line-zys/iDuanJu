@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.text.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -29,26 +30,51 @@ import app.iduanju.core.novel.*
 import app.iduanju.ui.components.*
 import app.iduanju.ui.theme.IdjColors
 import app.iduanju.ui.theme.IdjDarkColors
+import app.iduanju.ui.theme.IdjThemeColors
+import app.iduanju.ui.theme.contrastRatio
+import app.iduanju.ui.theme.relativeLuminance
+import app.iduanju.ui.theme.onAccentFor
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import kotlinx.coroutines.*
 
-private val Accent=Color(0xFF309714)
+private val Accent: Color @Composable get() = IdjThemeColors.accent
 private val Digits=TextStyle(fontFeatureSettings="tnum")
 
 /** The app palette on the reading theme's paper, so every shared control inside the reader follows it. */
 @Composable internal fun readerColors(theme:Int):IdjColors{
     val p=ReaderPalette.of(theme);val ink=Color(p.ink);val secondary=Color(p.secondary);val track=Color(p.track)
-    val darkBase=IdjDarkColors
-    return remember(theme,darkBase){
-        darkBase.copy(
+    // 只取主题色做强调色，并且按阅读纸张底色做 WCAG 兜底：
+    // 之前把 app 的亮/暗强调色直接搬到纸张上，浅色纸张上可能对比不足，且缓存 key 不含主题色（换肤不重算）。
+    val themeAccent=IdjThemeColors.accent
+    val accent=remember(theme,themeAccent){
+        val bg=Color(p.bg)
+        val readable=if(contrastRatio(themeAccent,bg)>=3f) themeAccent
+        else if(relativeLuminance(bg)>0.5f) ThemeAccentDarkAccent(themeAccent) else ThemeAccentLightAccent(themeAccent)
+        readable
+    }
+    val basePalette=IdjDarkColors
+    return remember(theme,ink,secondary,track,accent,basePalette){
+        basePalette.copy(
             dark=theme==3,bg=Color(p.bg),surface=Color(p.panel),elevated=track,text=ink,secondary=secondary,tertiary=secondary.copy(alpha=.65f),
-            accent=Accent,accentSoft=Accent.copy(alpha=.12f),accentLine=Accent.copy(alpha=.6f),onAccent=Color.White,
+            accent=accent,accentSoft=accent.copy(alpha=.12f),accentLine=accent.copy(alpha=.6f),onAccent=onAccentFor(accent),
             glass=track.copy(alpha=.75f),glassBorder=secondary.copy(alpha=.2f),hairline=secondary.copy(alpha=.15f),
             card=Color(p.bg).copy(alpha=.7f),cardBorder=secondary.copy(alpha=.12f),thumb=Color(p.thumb),sheet=Color(p.panel),
             danger=if(theme==3)Color(0xFFFF6B6B) else Color(0xFFB34747),
         )
     }
+}
+
+/** 深色纸张上把强调色提亮到可读。 */
+private fun ThemeAccentLightAccent(c:Color):Color{
+    val hsv=FloatArray(3);android.graphics.Color.colorToHSV(android.graphics.Color.rgb((c.red*255).toInt().coerceIn(0,255),(c.green*255).toInt().coerceIn(0,255),(c.blue*255).toInt().coerceIn(0,255)),hsv)
+    return Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0],hsv[1].coerceAtMost(.55f),.86f)))
+}
+
+/** 浅色纸张上把强调色压暗到可读。 */
+private fun ThemeAccentDarkAccent(c:Color):Color{
+    val hsv=FloatArray(3);android.graphics.Color.colorToHSV(android.graphics.Color.rgb((c.red*255).toInt().coerceIn(0,255),(c.green*255).toInt().coerceIn(0,255),(c.blue*255).toInt().coerceIn(0,255)),hsv)
+    return Color(android.graphics.Color.HSVToColor(floatArrayOf(hsv[0],hsv[1].coerceAtMost(.72f),.36f)))
 }
 
 @Composable internal fun ReaderTocPanel(chapters:List<NovelChapter>,current:Int,offset:Int,bodyLength:Int,pages:Int,s:ReaderSettings,onJump:(Int,Int)->Unit,onSearch:suspend(String)->List<NovelCache.SearchHit>){
@@ -88,7 +114,7 @@ private val Digits=TextStyle(fontFeatureSettings="tnum")
                     Text(chapters[i].title,color=ink,fontSize=16.sp,lineHeight=19.sp,fontWeight=if(i==current)FontWeight.Bold else FontWeight.Normal,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f))
                     Spacer(Modifier.width(12.dp));Text("${(i*1000/per).toInt()+1}",color=secondary,fontSize=13.sp,lineHeight=16.sp,style=Digits)
                 }
-                if(i==current)Row(Modifier.fillMaxWidth().padding(start=14.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Outlined.MenuBook,null,tint=Accent,modifier=Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("当前读到",color=Accent,fontSize=14.sp,lineHeight=17.sp);Spacer(Modifier.weight(1f));Text("${((i*1000+offset)/per).toInt()+1}",color=secondary,fontSize=13.sp,lineHeight=16.sp,style=Digits)}
+                if(i==current)Row(Modifier.fillMaxWidth().padding(start=14.dp,bottom=12.dp),verticalAlignment=Alignment.CenterVertically){Icon(Icons.AutoMirrored.Outlined.MenuBook,null,tint=Accent,modifier=Modifier.size(15.dp));Spacer(Modifier.width(6.dp));Text("当前读到",color=Accent,fontSize=14.sp,lineHeight=17.sp);Spacer(Modifier.weight(1f));Text("${((i*1000+offset)/per).toInt()+1}",color=secondary,fontSize=13.sp,lineHeight=16.sp,style=Digits)}
                 Hairline()
             }}
         }

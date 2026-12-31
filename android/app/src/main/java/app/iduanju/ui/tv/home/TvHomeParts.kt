@@ -113,7 +113,7 @@ internal fun HomeTopBar(context: TvHomeContext, state: TvHomeState, hasHero: Boo
             Box(
                 Modifier
                     .size(26.dp)
-                    .background(Brush.horizontalGradient(listOf(c.accent, Color(0xFFA8DF28))), RoundedCornerShape(8.dp)),
+                    .background(Brush.horizontalGradient(listOf(c.accent, c.accentWarm)), RoundedCornerShape(8.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text("i", color = c.onAccent, fontSize = TvDimens.textBody, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)

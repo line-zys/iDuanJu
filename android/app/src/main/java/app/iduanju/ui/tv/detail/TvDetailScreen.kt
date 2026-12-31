@@ -255,7 +255,7 @@ private fun DetailActions(d: HGSeriesDetail, progress: app.iduanju.data.WatchPro
 private fun PlayButton(label: String, fraction: Float, onClick: () -> Unit) {
     val focus = tvFocus(key = PLAY_KEY, onClick = onClick, shape = DetailActionShape, zone = ACTIONS_ZONE)
     val c = IdjThemeColors
-    val bg = Brush.horizontalGradient(listOf(c.accent, Color(0xFFA8DF28)))
+    val bg = Brush.horizontalGradient(listOf(c.accent, c.accentWarm))
     Row(focus.modifier.height(ActionSize).widthIn(min = PlayMinWidth).background(bg, DetailActionShape).padding(horizontal = 22.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceSm)) {
         app.iduanju.ui.tv.components.TvIconView(TvIcon.Play, tint = c.onAccent, size = 18.dp)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

@@ -286,7 +286,7 @@ private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
 }
 
 private val HeroShape = RoundedCornerShape(GLASS_CONTROL_RADIUS)
-private val HeroGold = Color(0xFFF2B55C)
+private val HeroGold: Color @Composable get() = IdjThemeColors.accentWarm
 private val NoFontPadding = PlatformTextStyle(includeFontPadding = false)
 private val HeroTitle = TextStyle(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold, platformStyle = NoFontPadding)
 private val HeroMeta = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, platformStyle = NoFontPadding)
@@ -426,7 +426,7 @@ private fun HeroSideStack(board: String, picks: List<HGSeries>, pager: PagerStat
     val others by remember(picks, pager) { derivedStateOf { picks.indices.filter { it != pager.currentPage }.take(3) } }
     Box(modifier
         .shadow(15.dp, HeroShape, ambientColor = Color.Black.copy(0.22f), spotColor = Color.Black.copy(0.22f))
-        .clip(HeroShape).background(Color(0xFF1E1A22))) {
+        .clip(HeroShape).background(if (IdjThemeColors.dark) IdjThemeColors.elevated else Color(0xFF1B1D24))) {
         Crossfade(picks.getOrNull(others.firstOrNull() ?: 0)?.cover, animationSpec = Motion.fade(Motion.LONG), label = "heroSideBg") { url ->
             BlurredCover(url, Modifier.fillMaxSize().scale(1.6f), 0.7f)
         }
@@ -623,7 +623,9 @@ private fun TabletContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPla
         Box(
             Modifier.fillMaxWidth().aspectRatio(16f / 9f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF232836), Color(0xFF141720))))
+                // 封面缺失时的兜底底：其上是白色播放图标与深色 scrim，所以必须保持深底，
+                // 不能让浅色主题的 elevated/surface（浅灰）透出来变成白字白底。
+                .background(Brush.linearGradient(listOf(Color(0xFF2A2D36), Color(0xFF15171C))))
                 .pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) },
         ) {
             if (p.cover.isNotBlank()) {

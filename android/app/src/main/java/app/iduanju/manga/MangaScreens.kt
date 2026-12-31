@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.Delete
@@ -175,7 +176,7 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
                     EmptyState(
                         "暂未安装漫画插件",
                         note = "App 保持纯净，不内置第三方漫画源。请前往「我的 → 插件」导入外部漫画插件（.idjplugin）或添加订阅。",
-                        icon = Icons.Filled.MenuBook,
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
                     )
                     GlassButton("前往插件管理") { go("plugins") }
                 }

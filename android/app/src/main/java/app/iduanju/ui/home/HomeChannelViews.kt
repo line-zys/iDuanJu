@@ -166,10 +166,10 @@ private fun homeBucketIcon(b: HomeChannelBucket): ImageVector = when (b) {
 
 private fun homeBucketTint(c: app.iduanju.ui.theme.IdjColors, b: HomeChannelBucket): Color = when (b) {
     HomeChannelBucket.SHORTDRAMA -> c.accent
-    HomeChannelBucket.VIDEO -> if (c.dark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    HomeChannelBucket.VIDEO -> c.accentWarm
     HomeChannelBucket.LIVE -> c.danger
     HomeChannelBucket.BUILTIN -> c.ok
-    HomeChannelBucket.OTHER -> if (c.dark) Color(0xFFA78BFA) else Color(0xFF7C3AED)
+    HomeChannelBucket.OTHER -> c.tertiary
 }
 
 /** Scheme B Channel-Folded Workbench for Home Tab Management: 3-card overview + collapsible type buckets + focused top-bar reorder. */

@@ -67,22 +67,23 @@ import kotlin.math.sin
  * monochrome white CTAs, dashed hand-drawn borders, scribble tabs, and 33⅓ rpm vinyl platter.
  */
 object YMColors {
-    val Lime = Color(0xFFC8F542)
-    val LimeLight = Color(0xFF3E6F00)
+    // 强调色跟随全局主题色（设置 → 主题色），不再固定为上游的酸性青柠。
+    val Lime: Color @Composable get() = IdjThemeColors.accent
+    val LimeLight: Color @Composable get() = IdjThemeColors.accent
     val Pink = Color(0xFFFF5FA8)
     val PaperBg = Color(0xFFF7F1E6)
     val PaperInk = Color(0xFF1A1916)
     val PaperMuted = Color(0xFF6B6559)
 
     val dark: Boolean @Composable get() = IdjThemeColors.dark
-    val base: Color @Composable get() = if (dark) Color(0xFF0A0A0C) else Color(0xFFF6F5F1)
-    val card: Color @Composable get() = if (dark) Color(0xFF141418) else Color(0xFFFFFFFF)
+    val base: Color @Composable get() = IdjThemeColors.bg
+    val card: Color @Composable get() = IdjThemeColors.surface
     val fill: Color @Composable get() = if (dark) Color(0x12FFFFFF) else Color(0x0D000000)
-    val fg: Color @Composable get() = if (dark) Color(0xFFFAFAFC) else Color(0xFF141417)
-    val secondary: Color @Composable get() = if (dark) Color(0xFF9E9EA8) else Color(0xFF63636D)
-    val tertiary: Color @Composable get() = if (dark) Color(0xFF63636E) else Color(0xFF93939E)
-    val border: Color @Composable get() = if (dark) Color(0x24FFFFFF) else Color(0x1E000000)
-    val accent: Color @Composable get() = if (dark) Lime else LimeLight
+    val fg: Color @Composable get() = IdjThemeColors.text
+    val secondary: Color @Composable get() = IdjThemeColors.secondary
+    val tertiary: Color @Composable get() = IdjThemeColors.tertiary
+    val border: Color @Composable get() = IdjThemeColors.glassBorder
+    val accent: Color @Composable get() = IdjThemeColors.accent
 }
 
 /** Yimeng signature dashed-border wobbly card. */
@@ -321,6 +322,7 @@ fun YMDreamField(
     dimForLyrics: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
+    val accLime = YMColors.Lime
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val loader = androidx.compose.runtime.remember(ctx) { DirectMusicCoil.get(ctx) }
     val dimAlpha by animateFloatAsState(
@@ -349,7 +351,7 @@ fun YMDreamField(
                     val limeCenter = Offset(w * 0.26f, h * 0.22f)
                     val pinkCenter = Offset(w * 0.76f, h * 0.72f)
                     val limeBrush = Brush.radialGradient(
-                        colors = listOf(YMColors.Lime.copy(alpha = 0.16f), Color.Transparent),
+                        colors = listOf(accLime.copy(alpha = 0.16f), Color.Transparent),
                         center = limeCenter,
                         radius = (w * 0.72f).coerceAtLeast(1f),
                     )
@@ -380,6 +382,7 @@ fun YMDreamField(
 /** Hand-drawn Doodle halo around Now Playing artwork (render-layer rotation, zero 60fps recomposition). */
 @Composable
 fun YMDoodleCoverHalo(coverURL: String, isPlaying: Boolean, size: Dp = 250.dp, coverModifier: Modifier = Modifier) {
+    val accLime = YMColors.Lime
     val spinState = if (isPlaying) {
         rememberInfiniteTransition(label = "halo").animateFloat(
             initialValue = 0f,
@@ -398,7 +401,7 @@ fun YMDoodleCoverHalo(coverURL: String, isPlaying: Boolean, size: Dp = 250.dp, c
         ) {
             val r = (size.toPx() / 2f) + 10.dp.toPx()
             drawCircle(
-                color = YMColors.Lime.copy(alpha = 0.35f),
+                color = accLime.copy(alpha = 0.35f),
                 radius = r,
                 style = Stroke(width = 1.6.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 12f))),
             )
@@ -421,6 +424,7 @@ fun YMDoodleCoverHalo(coverURL: String, isPlaying: Boolean, size: Dp = 250.dp, c
 /** 33⅓ rpm Vinyl Turntable for Android Tablet landscape Now Playing (render-layer rotation, zero 60fps recomposition). */
 @Composable
 fun YMVinylTurntable(coverURL: String, isPlaying: Boolean, size: Dp = 280.dp, coverModifier: Modifier = Modifier) {
+    val accLime = YMColors.Lime
     val angleState = if (isPlaying) {
         rememberInfiniteTransition(label = "vinyl").animateFloat(
             initialValue = 0f,
@@ -452,7 +456,7 @@ fun YMVinylTurntable(coverURL: String, isPlaying: Boolean, size: Dp = 280.dp, co
                 )
             }
             drawCircle(
-                color = YMColors.Lime.copy(alpha = 0.4f),
+                color = accLime.copy(alpha = 0.4f),
                 radius = r - 1.dp.toPx(),
                 style = Stroke(width = 1.4.dp.toPx()),
             )
@@ -477,7 +481,8 @@ fun YMVinylTurntable(coverURL: String, isPlaying: Boolean, size: Dp = 280.dp, co
 
 @Composable
 fun YMQualityPill(label: String, isLossless: Boolean = false) {
-    val bg = if (isLossless) YMColors.Lime.copy(alpha = 0.16f) else YMColors.fill
+    val accLime = YMColors.Lime
+    val bg = if (isLossless) accLime.copy(alpha = 0.16f) else YMColors.fill
     val fg = if (isLossless) YMColors.accent else YMColors.secondary
     Text(
         text = label,

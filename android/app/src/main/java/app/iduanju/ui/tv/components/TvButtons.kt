@@ -27,7 +27,6 @@ import app.iduanju.ui.tv.theme.TvDimens
 enum class TvButtonTone { Primary, Glass, Light, Danger }
 
 private val PillShape = RoundedCornerShape(50)
-private val AccentDeep = Color(0xFFA8DF28)
 
 private class TvButtonColors(val background: Brush, val content: Color)
 
@@ -65,7 +64,7 @@ fun TvButton(
 
 private fun buttonColors(tone: TvButtonTone, isFocused: Boolean, c: IdjColors): TvButtonColors = when (tone) {
         TvButtonTone.Primary -> if (isFocused) TvButtonColors(SolidColor(Color.White), c.bg)
-        else TvButtonColors(Brush.horizontalGradient(listOf(c.accent, AccentDeep)), c.onAccent)
+        else TvButtonColors(Brush.horizontalGradient(listOf(c.accent, c.accentWarm)), c.onAccent)
         TvButtonTone.Light -> TvButtonColors(SolidColor(c.text), c.bg)
         TvButtonTone.Danger -> if (isFocused) TvButtonColors(SolidColor(Color.White), c.danger)
         else TvButtonColors(SolidColor(c.danger), c.onAccent)

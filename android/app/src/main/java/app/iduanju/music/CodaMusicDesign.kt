@@ -144,44 +144,60 @@ object CodaConcentric {
 }
 
 object CodaTheme {
+    private val FixedHeartMix: List<Color> = listOf(0xFF5FA8L, 0xFF9AC7L, 0xB81D66L, 0xFF7EB6L).map(::rgb)
+    private val FixedOceanMix: List<Color> = listOf(0x00A8E8L, 0x5CE1E6L, 0x0A4B78L, 0x48CAE4L).map(::rgb)
+
+    private val PaletteNetease: List<Color> = listOf(0xFF2600L, 0xFF8A7AL, 0xD4142AL, 0xFFB3AEL).map(::rgb)
+    private val PaletteQq: List<Color> = listOf(0x12B86EL, 0xF5CC1BL, 0x0B8F72L, 0x8ED65AL).map(::rgb)
+    private val PaletteKugou: List<Color> = listOf(0x0062FFL, 0x5FB2FFL, 0x0040C2L, 0x8FB4FFL).map(::rgb)
+    private val PaletteQishui: List<Color> = listOf(0x18A83AL, 0x9AD03AL, 0x0B5A2CL, 0x22B3A0L).map(::rgb)
+    private val PaletteNas: List<Color> = listOf(0x5B5CE6L, 0x9E8CFFL, 0x312E91L, 0x7CC6FEL).map(::rgb)
+    private val PaletteBodian: List<Color> = listOf(0x05C995L, 0x3FD9B4L, 0x067A63L, 0x7FE3C6L).map(::rgb)
+
+
     val dark: Boolean @Composable get() = IdjThemeColors.dark
 
-    val accent: Color @Composable get() = if (dark) Color(0xFFC8F542) else Color(0xFF4F6B00)
-    val accentDeep: Color @Composable get() = if (dark) Color(0xFF73B81F) else Color(0xFF385200)
+    val accent: Color @Composable get() = IdjThemeColors.accent
+    val accentDeep: Color @Composable get() = IdjThemeColors.accentLine
     val heart: Color = Color(0xFFFF5FA8)
 
-    val onAccent: Color @Composable get() = if (dark) Color(0xFF0A0A0D) else Color.White
+    val onAccent: Color @Composable get() = IdjThemeColors.onAccent
 
     @Composable
     fun accentGradient(): Brush = Brush.linearGradient(
-        colors = if (dark) {
-            listOf(Color(0xFFC8F542), Color(0xFF61DB57))
-        } else {
-            listOf(Color(0xFF648A06), Color(0xFF4F6B00))
-        },
+        colors = listOf(IdjThemeColors.accent, IdjThemeColors.accentWarm),
     )
 
     val heartGradient: Brush = Brush.linearGradient(
         colors = listOf(Color(0xFFFF6BB3), Color(0xFFD6337A)),
     )
 
-    val limeMixPalette: List<Color> = listOf(0x82DE24L, 0xC8F542L, 0x246212L, 0x5CD65CL).map(::rgb)
-    val heartMixPalette: List<Color> = listOf(0xFF5FA8L, 0xFF9AC7L, 0xB81D66L, 0xFF7EB6L).map(::rgb)
-    val oceanMixPalette: List<Color> = listOf(0x00A8E8L, 0x5CE1E6L, 0x0A4B78L, 0x48CAE4L).map(::rgb)
+    /** 主题色板：跟随设置里的主题色，按种子色缓存，避免在列表 item 里每帧重复分配。 */
+    @Composable
+    fun limeMixPalette(): List<Color> {
+        val accent = IdjThemeColors.accent
+        val warm = IdjThemeColors.accentWarm
+        return remember(accent) {
+            listOf(accent.copy(alpha = 0.70f), accent, accent.copy(alpha = 0.55f), warm)
+        }
+    }
 
-    val canvas: Color @Composable get() = if (dark) Color(0xFF0A0A0C) else Color(0xFFF6F5F1)
-    val groupedCanvas: Color @Composable get() = if (dark) Color(0xFF0E0E11) else Color(0xFFF0EFEA)
-    val surface: Color @Composable get() = if (dark) Color(0xFF141418) else Color.White
-    val sidebarSurface: Color @Composable get() = if (dark) Color(0xFF141418) else Color(0xFFF2F1EC)
-    val selectionTint: Color @Composable get() = if (dark) Color(0x24C8F542) else Color(0x1A4F6B00)
-    val fg: Color @Composable get() = if (dark) Color(0xFFF4F4F6) else Color(0xFF141416)
+    val heartMixPalette: List<Color> = FixedHeartMix
+    val oceanMixPalette: List<Color> = FixedOceanMix
+
+    val canvas: Color @Composable get() = IdjThemeColors.bg
+    val groupedCanvas: Color @Composable get() = IdjThemeColors.bg
+    val surface: Color @Composable get() = IdjThemeColors.surface
+    val sidebarSurface: Color @Composable get() = IdjThemeColors.surface
+    val selectionTint: Color @Composable get() = IdjThemeColors.accentSoft
+    val fg: Color @Composable get() = IdjThemeColors.text
     val secondary: Color @Composable get() = if (dark) Color.White.copy(alpha = 0.60f) else Color.Black.copy(alpha = 0.52f)
     val tertiary: Color @Composable get() = if (dark) Color.White.copy(alpha = 0.38f) else Color.Black.copy(alpha = 0.34f)
     val fill: Color @Composable get() = if (dark) Color.White.copy(alpha = 0.085f) else Color.Black.copy(alpha = 0.055f)
     val subtleFill: Color @Composable get() = if (dark) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.032f)
     val divider: Color @Composable get() = if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.075f)
-    val primaryCTA: Color @Composable get() = if (dark) Color(0xFFC8F542) else Color(0xFF141416)
-    val onPrimaryCTA: Color @Composable get() = if (dark) Color(0xFF0A0A0D) else Color.White
+    val primaryCTA: Color @Composable get() = IdjThemeColors.accent
+    val onPrimaryCTA: Color @Composable get() = IdjThemeColors.onAccent
 
     object Radius {
         val rowArt: Dp = 10.dp
@@ -200,16 +216,18 @@ object CodaTheme {
         blue = (hex and 0xFF).toInt() / 255f,
     )
 
+    /** 固定源色板：命中时返回共享只读 List，不再每次重组重新分配。 */
+    @Composable
     fun palette(source: MusicSourceKind): List<Color> = when (source) {
-        MusicSourceKind.NETEASE -> listOf(0xFF2600L, 0xFF8A7AL, 0xD4142AL, 0xFFB3AEL).map(::rgb)
-        MusicSourceKind.QQ -> listOf(0x12B86EL, 0xF5CC1BL, 0x0B8F72L, 0x8ED65AL).map(::rgb)
-        MusicSourceKind.KUGOU -> listOf(0x0062FFL, 0x5FB2FFL, 0x0040C2L, 0x8FB4FFL).map(::rgb)
-        MusicSourceKind.QISHUI -> listOf(0x18A83AL, 0x9AD03AL, 0x0B5A2CL, 0x22B3A0L).map(::rgb)
-        MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS ->
-            listOf(0x5B5CE6L, 0x9E8CFFL, 0x312E91L, 0x7CC6FEL).map(::rgb)
-        MusicSourceKind.PLUGIN, MusicSourceKind.ITUNES -> limeMixPalette
+        MusicSourceKind.NETEASE -> PaletteNetease
+        MusicSourceKind.QQ -> PaletteQq
+        MusicSourceKind.KUGOU -> PaletteKugou
+        MusicSourceKind.QISHUI -> PaletteQishui
+        MusicSourceKind.NAVIDROME, MusicSourceKind.EMBY, MusicSourceKind.FNOS -> PaletteNas
+        MusicSourceKind.PLUGIN, MusicSourceKind.ITUNES -> limeMixPalette()
     }
 
+    @Composable
     fun paletteForName(name: String): List<Color> {
         val lower = name.lowercase(Locale.ROOT)
         return when {
@@ -217,10 +235,10 @@ object CodaTheme {
             lower.contains("qq") -> palette(MusicSourceKind.QQ)
             lower.contains("酷狗") || lower.contains("kugou") -> palette(MusicSourceKind.KUGOU)
             lower.contains("汽水") || lower.contains("qishui") || lower.contains("luna") -> palette(MusicSourceKind.QISHUI)
-            lower.contains("波点") || lower.contains("bodian") -> listOf(0x05C995L, 0x3FD9B4L, 0x067A63L, 0x7FE3C6L).map(::rgb)
+            lower.contains("波点") || lower.contains("bodian") -> PaletteBodian
             lower.contains("nas") || lower.contains("navidrome") || lower.contains("emby") || lower.contains("飞牛") ->
                 palette(MusicSourceKind.NAVIDROME)
-            else -> limeMixPalette
+            else -> limeMixPalette()
         }
     }
 

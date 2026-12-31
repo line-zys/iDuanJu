@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -206,7 +207,7 @@ fun RootScreen(initialRoute: String? = null) {
                     app.iduanju.data.BottomTabPrefs.KEY_MUSIC -> { on -> YMTabIcon(YMTabGlyph.MUSIC, size = 21.dp, active = on) }
                     app.iduanju.data.BottomTabPrefs.KEY_NOVEL -> { on ->
                         Icon(
-                            Icons.Filled.MenuBook,
+                            Icons.AutoMirrored.Filled.MenuBook,
                             contentDescription = null,
                             tint = if (on) IdjThemeColors.accent else IdjThemeColors.secondary,
                             modifier = Modifier.size(21.dp),

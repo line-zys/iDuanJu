@@ -51,7 +51,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.roundToInt
 
-private val ReaderAccent=Color(0xFF309714)
 private val ListenInk=Color(0xB8333333)
 private val themeNames=listOf("白色","米黄","护眼绿","夜间")
 private val turns=listOf("curl" to "仿真","slide" to "滑动","cover" to "覆盖","none" to "无动画","scroll" to "上下滚动")
@@ -366,7 +365,7 @@ internal fun NovelReaderScreen(
         }
         }
         CompositionLocalProvider(LocalIdjColors provides colors) {
-        if(busy)GlassSpinner(Modifier.align(Alignment.Center),size=24.dp,color=ReaderAccent,stroke=2.dp)
+        if(busy)GlassSpinner(Modifier.align(Alignment.Center),size=24.dp,color=colors.accent,stroke=2.dp)
         if(error!=null)Text(error,color=colors.danger,fontSize=13.sp,lineHeight=19.sp,modifier=Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top=56.dp).padding(horizontal=20.dp).widthIn(max=560.dp).clip(RoundedCornerShape(14.dp)).background(panel).padding(horizontal=14.dp,vertical=12.dp))
         AnimatedVisibility(menuState,Modifier.fillMaxSize(),enter=fadeIn(Motion.fade()),exit=fadeOut(Motion.fade())){Box(Modifier.fillMaxSize()){
             val glass=if(canGlass)backdrop else null
@@ -406,12 +405,12 @@ internal fun NovelReaderScreen(
                             "turn"->{
                                 header("翻页方式")
                                 turns.chunked(3).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
-                                    row.forEach{(id,name)->val on=settings.turn==id;val src=remember(id){MutableInteractionSource()};Box(Modifier.weight(1f).pressScale(src).clip(CircleShape).background(if(on)colors.accentSoft else colors.glass).then(if(on)Modifier.border(1.dp,ReaderAccent,CircleShape) else Modifier).selectable(on,src,null,true,Role.RadioButton){autoTurn=false;change(settings.copy(turn=id))}.heightIn(min=40.dp).padding(horizontal=12.dp,vertical=6.dp).testTag("novel.turn.$id"),contentAlignment=Alignment.Center){Text(name,color=if(on)ReaderAccent else ink,fontSize=13.sp,lineHeight=16.sp,fontWeight=if(on)FontWeight.SemiBold else FontWeight.Normal)}}
+                                    row.forEach{(id,name)->val on=settings.turn==id;val src=remember(id){MutableInteractionSource()};Box(Modifier.weight(1f).pressScale(src).clip(CircleShape).background(if(on)colors.accentSoft else colors.glass).then(if(on)Modifier.border(1.dp,colors.accent,CircleShape) else Modifier).selectable(on,src,null,true,Role.RadioButton){autoTurn=false;change(settings.copy(turn=id))}.heightIn(min=40.dp).padding(horizontal=12.dp,vertical=6.dp).testTag("novel.turn.$id"),contentAlignment=Alignment.Center){Text(name,color=if(on)colors.accent else ink,fontSize=13.sp,lineHeight=16.sp,fontWeight=if(on)FontWeight.SemiBold else FontWeight.Normal)}}
                                     repeat(3-row.size){Spacer(Modifier.weight(1f))}
                                 }}
                                 Text("仿真：像纸书一样卷页；滑动：两页并排滑过；覆盖：当前页盖在下一页上被拖走；上下滚动：整本书连续滚动。左右轻点也能翻页。",color=secondary,fontSize=11.sp,lineHeight=14.sp)
                             }
-                            "light"->{ReaderPillSlider(brightness,{brightness=it;activity?.window?.let{w->w.attributes=w.attributes.apply{screenBrightness=brightness.coerceAtLeast(.01f)}}},settings,"","☀","",Modifier.testTag("novel.brightness"),name="亮度");Text("颜色",fontSize=12.sp,color=secondary);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){(0..3).forEach{i->Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(ReaderPalette.of(i).bg)).border(if(i==settings.theme)1.5.dp else .5.dp,if(i==settings.theme)ReaderAccent else Color.Gray.copy(alpha=.2f),RoundedCornerShape(12.dp)).selectable(i==settings.theme,role=Role.RadioButton){change(settings.copy(theme=i))}.semantics{contentDescription=themeNames[i]}.testTag("novel.theme.$i"),contentAlignment=Alignment.Center){if(i==3)Icon(Icons.Outlined.NightsStay,null,tint=Color(0xFF4D7CFE))}}}}
+                            "light"->{ReaderPillSlider(brightness,{brightness=it;activity?.window?.let{w->w.attributes=w.attributes.apply{screenBrightness=brightness.coerceAtLeast(.01f)}}},settings,"","☀","",Modifier.testTag("novel.brightness"),name="亮度");Text("颜色",fontSize=12.sp,color=secondary);Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){(0..3).forEach{i->Box(Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color(ReaderPalette.of(i).bg)).border(if(i==settings.theme)1.5.dp else .5.dp,if(i==settings.theme)colors.accent else Color.Gray.copy(alpha=.2f),RoundedCornerShape(12.dp)).selectable(i==settings.theme,role=Role.RadioButton){change(settings.copy(theme=i))}.semantics{contentDescription=themeNames[i]}.testTag("novel.theme.$i"),contentAlignment=Alignment.Center){if(i==3)Icon(Icons.Outlined.NightsStay,null,tint=Color(0xFF4D7CFE))}}}}
                             "toc"->ReaderTocPanel(chapters,current,lastOffset,(texts[current]?:body).length,pages,settings,::jump,onSearch)
                             "info"->ReaderInfoPanel(bookTitle,author,cover,chapters.size,sourceName,addedAt,elapsedBefore+android.os.SystemClock.elapsedRealtime()-readStart,settings)
                             "progress"->{
@@ -449,9 +448,9 @@ internal fun NovelReaderScreen(
                                                 Text(name,color=ink,fontSize=17.sp)
                                                 Text(if(id in listOf("system","songti","kaiti","yuanti"))"系统字型 · 平台原生字体" else "SIL OFL 1.1 · 首次使用下载",fontSize=11.sp,color=secondary)
                                             }
-                                            if(fontBusy==id)GlassSpinner(size=18.dp,color=ReaderAccent,stroke=2.dp)
-                                            else if(settings.fontID==id)Icon(Icons.Outlined.Check,null,tint=ReaderAccent)
-                                            else if(id in listOf("wenkai","sourceserif","sourcesans") && id !in installed)Text("下载",color=ReaderAccent,fontSize=12.sp,fontWeight=FontWeight.Medium)
+                                            if(fontBusy==id)GlassSpinner(size=18.dp,color=colors.accent,stroke=2.dp)
+                                            else if(settings.fontID==id)Icon(Icons.Outlined.Check,null,tint=colors.accent)
+                                            else if(id in listOf("wenkai","sourceserif","sourcesans") && id !in installed)Text("下载",color=colors.accent,fontSize=12.sp,fontWeight=FontWeight.Medium)
                                         }
                                     }
                                 }
@@ -494,7 +493,7 @@ internal fun NovelReaderScreen(
                     }
                     Row(Modifier.fillMaxWidth().padding(horizontal=6.dp).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
                         listOf("toc" to Icons.Outlined.FormatListBulleted,"info" to Icons.Outlined.Explore,"progress" to null,"light" to Icons.Outlined.WbSunny,"font" to null).forEach{(id,icon)->
-                            val on=tab==id||(id=="font"&&tab in listOf("fonts","turn"));val color=if(on)ReaderAccent else ink;val src=remember(id){MutableInteractionSource()}
+                            val on=tab==id||(id=="font"&&tab in listOf("fonts","turn"));val color=if(on)colors.accent else ink;val src=remember(id){MutableInteractionSource()}
                             Box(Modifier.weight(1f).heightIn(min=48.dp).pressScale(src,.92f).selectable(on,src,null,true,Role.Tab){selectPanel(id)}.semantics{contentDescription=when(id){"toc"->"目录";"info"->"书籍";"progress"->"进度";"light"->"亮度";else->"字体"}}.testTag("novel.menu.$id"),contentAlignment=Alignment.Center){
                                 if(id=="font")Text("A",fontSize=23.sp,fontWeight=FontWeight.Light,color=color)
                                 else if(icon==null)Canvas(Modifier.size(26.dp)){drawCircle(color,size.minDimension*.32f,style=androidx.compose.ui.graphics.drawscope.Stroke(width=1.2.dp.toPx()));drawLine(color,androidx.compose.ui.geometry.Offset(0f,size.height/2),androidx.compose.ui.geometry.Offset(size.width,size.height/2),strokeWidth=1.2.dp.toPx())}

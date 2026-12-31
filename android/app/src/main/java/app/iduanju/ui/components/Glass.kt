@@ -148,6 +148,7 @@ object GlassStylePref {
     private const val KEY_AMBIENT = "ui.glass.ambient"
     private const val KEY_FRESNEL = "ui.glass.fresnel"
     private const val KEY_OPTICS_VERSION = "ui.glass.opticsVersion"
+    private const val KEY_ADVANCED = "ui.glass.advancedExpanded"
     private val prefs by lazy {
         runCatching { app.iduanju.IdjApp.instance.getSharedPreferences(PREFS, android.content.Context.MODE_PRIVATE) }.getOrNull()
     }
@@ -242,6 +243,16 @@ object GlassStylePref {
     var reduceTransparency: Boolean by mutableStateOf(prefs?.getBoolean(KEY_REDUCE_TRANSPARENCY, false) ?: false)
         private set
 
+    /** 设置页「高级」区块是否展开（持久化，避免每次进设置都要重新点开）。 */
+    var advancedExpanded: Boolean by mutableStateOf(prefs?.getBoolean(KEY_ADVANCED, false) ?: false)
+        private set
+
+    fun updateAdvancedExpanded(on: Boolean) {
+        if (advancedExpanded == on) return
+        advancedExpanded = on
+        prefs?.edit()?.putBoolean(KEY_ADVANCED, on)?.apply()
+    }
+
     fun updateReduceTransparency(on: Boolean) {
         if (reduceTransparency == on) return
         reduceTransparency = on
@@ -258,6 +269,7 @@ object GlassStylePref {
     }
 
     fun updateBlurMode(mode: GlassBlurMode) {
+        // 幂等：重复写同一个值不落盘、不触发重组（设置页 SegmentedTabs 的去重在 UI 层，这里兜底）。
         blurMode = mode
         prefs?.edit()?.putString(KEY_BLUR_MODE, mode.name)?.apply()
     }
@@ -531,7 +543,7 @@ fun Modifier.glassSurface(
     shape: CornerBasedShape,
     backdrop: GlassBackdropState? = null,
     dark: Boolean = IdjThemeColors.dark,
-    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else Color(0xFF15171C),
+    base: Color = if (dark == IdjThemeColors.dark) IdjThemeColors.surface else Color(0xFF16161C),
     shadowRadius: Dp = 18.dp,
     activeOverlay: Color = Color.Transparent,
     fallbackAlpha: Float = 0.90f,
@@ -594,10 +606,10 @@ fun Modifier.glassPill(
     // 降低透明度：胶囊也改为不透明实色（保留选中态区分，只去掉透明与高光）。
     if (GlassStylePref.reduceTransparency) {
         val fill = when {
-            selected && neutralSelected -> if (dark) Color(0xFF3A3D45) else Color.White
+            selected && neutralSelected -> if (dark) Color(0xFF33353E) else Color.White
             // 选中态用不透明实色（按主题把 accent 压到实底上），不能留 alpha，否则仍会透出后方内容。
-            selected -> if (dark) blendOpaque(accent, Color(0xFF1C1E24), 0.42f) else blendOpaque(accent, Color.White, 0.18f)
-            else -> if (dark) Color(0xFF262932) else Color(0xFFF1F1F3)
+            selected -> if (dark) blendOpaque(accent, Color(0xFF24252D), 0.42f) else blendOpaque(accent, Color.White, 0.18f)
+            else -> if (dark) Color(0xFF24252D) else Color(0xFFF1F2F4)
         }
         val line = when {
             selected && !neutralSelected -> accent.copy(alpha = 0.60f)
@@ -620,7 +632,7 @@ fun Modifier.glassPill(
             .border(0.8.dp, liquidRimBrush(dark, if (selected && !neutralSelected) accent else null), shape)
     } else {
         val fill = when {
-            selected && neutralSelected -> if (dark) Color(0xFF3A3D45).copy(alpha = 0.94f) else Color.White
+            selected && neutralSelected -> if (dark) Color(0xFF33353E).copy(alpha = 0.94f) else Color.White
             selected -> accent.copy(alpha = if (dark) 0.22f else 0.14f)
             else -> if (dark) Color.White.copy(alpha = 0.09f) else Color.Black.copy(alpha = 0.05f)
         }

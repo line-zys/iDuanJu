@@ -253,9 +253,11 @@ fun Modifier.glassGroupedSurface(
     val c = IdjThemeColors
     return when (style) {
         GlassSurfaceStyle.Solid ->
-            this.clip(shape).background(if (c.dark) Color(0xFF221913) else Color.White)
+            this.clip(shape).background(if (c.dark) c.surface else Color.White)
                 .border(0.6.dp, c.hairline, shape)
-        GlassSurfaceStyle.Glass -> this.glassPill(shape, dark = c.dark, accent = c.accent)
+        GlassSurfaceStyle.Glass ->
+            if (currentGlassMaterial() == GlassMaterial.FROSTED) this.frostedSurface(shape)
+            else this.glassPill(shape, dark = c.dark, accent = c.accent)
     }
 }
 

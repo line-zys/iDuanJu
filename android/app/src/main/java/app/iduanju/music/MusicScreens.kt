@@ -1085,7 +1085,7 @@ private fun CodaYueqianDialog(
     val cal = remember { Calendar.getInstance() }
     val month = cal.get(Calendar.MONTH) + 1
     val day = String.format(Locale.US, "%02d", cal.get(Calendar.DAY_OF_MONTH))
-    val palette = remember(track.source) { CodaTheme.palette(track.source) }
+    val palette = run { CodaTheme.palette(track.source) }
     val cardRadius = CodaConcentric.outer(inner = 16.dp, inset = 18.dp) // 34dp
     val cardShape = RoundedCornerShape(cardRadius)
 

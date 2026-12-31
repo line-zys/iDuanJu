@@ -72,7 +72,7 @@ import kotlinx.coroutines.launch
 
 private const val CONTINUE_LIMIT = 10
 private const val FAVORITES_LIMIT = 6
-private val ObsidianCardBg = Color(0xFF14151B)
+private val ObsidianCardBg: Color @Composable get() = IdjThemeColors.surface
 private val ObsidianCardBorder = Color.White.copy(alpha = 0.09f)
 
 /**
@@ -132,7 +132,7 @@ private fun MineWorkbenchHeader(subTab: Int, pluginCount: Int, onSelect: (Int) -
         Box(
             Modifier
                 .size(28.dp)
-                .background(Brush.horizontalGradient(listOf(c.accent, Color(0xFFA8DF28))), RoundedCornerShape(8.dp)),
+                .background(Brush.horizontalGradient(listOf(c.accent, c.accentWarm)), RoundedCornerShape(8.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Text("i", color = c.onAccent, fontSize = TvDimens.textBody, fontWeight = FontWeight.Black, fontStyle = FontStyle.Italic)

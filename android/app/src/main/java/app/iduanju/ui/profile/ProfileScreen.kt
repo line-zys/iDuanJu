@@ -22,7 +22,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -31,7 +30,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
-import app.iduanju.core.theme.AppAppearanceMode
 import app.iduanju.data.WatchProgress
 import app.iduanju.data.displayCover
 import app.iduanju.data.displayTitle
@@ -171,26 +169,26 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
 
     val libraryGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("观看历史", ProfileIcons.history, iconTint = Color(0xFF5A8DEE)) { go("library/history") }
+            LinkRow("观看历史", ProfileIcons.history, iconTint = c.accent) { go("library/history") }
             RowDivider()
-            LinkRow("剧星榜", ProfileIcons.star, iconTint = Color(0xFFF2B55C)) { go("actorRank") }
+            LinkRow("剧星榜", ProfileIcons.star, iconTint = c.accentWarm) { go("actorRank") }
             RowDivider()
-            LinkRow("我的收藏", ProfileIcons.heart, iconTint = Color(0xFFE75C94), trailing = "${lib.favorites.size}") { go("library/favorites") }
+            LinkRow("我的收藏", ProfileIcons.heart, iconTint = c.favorite, trailing = "${lib.favorites.size}") { go("library/favorites") }
         }
     }
 
     val contentGroupBlock: @Composable () -> Unit = {
         GroupItem {
-            LinkRow("Telegram 频道", ProfileIcons.telegram, iconTint = Color(0xFF3BA3ED), trailing = "${ia.tg.visible(ia.settings.showAdultChannels).size} 个") { go("home/channels") }
+            LinkRow("Telegram 频道", ProfileIcons.telegram, iconTint = c.accent, trailing = "${ia.tg.visible(ia.settings.showAdultChannels).size} 个") { go("home/channels") }
             RowDivider()
-            LinkRow("漫画", ProfileIcons.manga, iconTint = Color(0xFF9A7BF0), trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
+            LinkRow("漫画", ProfileIcons.manga, iconTint = c.accent, trailing = ia.manga.favorites.size.takeIf { it > 0 }?.let { "收藏 $it" }) { go("home/manga") }
             RowDivider()
-            LinkRow("小说", ProfileIcons.manga, iconTint = Color(0xFF5FBB68), sub = "TXT、阅读书源、搜索与发现") { go("novel") }
+            LinkRow("小说", ProfileIcons.manga, iconTint = c.ok, sub = "TXT、阅读书源、搜索与发现") { go("novel") }
             RowDivider()
             LinkRow(
                 "RSS 阅读",
                 Icons.Outlined.RssFeed,
-                iconTint = Color(0xFFF2823C),
+                iconTint = c.accentWarm,
                 sub = "RSS、Atom、OPML 与阅读插件",
                 trailing = ia.rssRepository.feeds.size.takeIf { it > 0 }?.let { "$it 个订阅" },
             ) { go("rss") }
@@ -198,7 +196,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "工具",
                 Icons.Outlined.Build,
-                iconTint = Color(0xFF4FA3A8),
+                iconTint = c.accent,
                 sub = "接口配方、原生小程序与受控网页工具",
                 trailing = ia.plugins.plugins.count { it.type == "tool" }.takeIf { it > 0 }?.let { "$it 个插件" },
             ) { go("tools") }
@@ -208,12 +206,12 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "音乐与音源设置",
                 Icons.Filled.MusicNote,
-                iconTint = Color(0xFFE8613C),
+                iconTint = c.accentWarm,
                 sub = "账号登录、音源优先级、个人 NAS 与缓存",
                 trailing = if (loggedMusic > 0) "已登 $loggedMusic · $totalMusicSrc 源" else "$totalMusicSrc 源",
             ) { go("music/settings") }
             RowDivider()
-            LinkRow("下载管理", ProfileIcons.download, iconTint = Color(0xFF3FBF7F), trailing = "离线缓存") { go("downloads") }
+            LinkRow("下载管理", ProfileIcons.download, iconTint = c.ok, trailing = "离线缓存") { go("downloads") }
         }
     }
 
@@ -230,7 +228,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 if (backupBusy) "正在处理备份…" else "导出完整备份（.idjbackup）",
                 ProfileIcons.backup,
-                iconTint = Color(0xFF3BA3ED),
+                iconTint = c.accent,
                 sub = "无损打包插件、进度、收藏与书源",
             ) {
                 if (!backupBusy) {
@@ -242,7 +240,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "从备份文件恢复",
                 ProfileIcons.restore,
-                iconTint = Color(0xFFE8A23C),
+                iconTint = c.accentWarm,
                 sub = "智能合并导入，不覆盖本机更新的观看进度",
             ) {
                 if (!backupBusy) importBackupLauncher.launch(arrayOf("*/*"))
@@ -256,12 +254,12 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             val n = ia.plugins.plugins.count { !it.adult || adult }
             LinkRow("片源管理", ProfileIcons.sources, iconTint = Color(0xFF6366F1), trailing = if (n > 0) "$n 个片源" else "插件驱动") { go("sources") }
             RowDivider()
-            LinkRow("插件", ProfileIcons.plugin, iconTint = Color(0xFF3FBF7F), trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
+            LinkRow("插件", ProfileIcons.plugin, iconTint = c.ok, trailing = n.takeIf { it > 0 }?.let { "$it 个" }) { go("plugins") }
             RowDivider()
             LinkRow(
                 "内容过滤词表",
                 ProfileIcons.contentFilter,
-                iconTint = Color(0xFFE8613C),
+                iconTint = c.accentWarm,
                 sub = "自维护未成年人与非自愿题材词表，保存后立即生效",
                 trailing = if (ia.contentFilter.isDefault) "默认" else "已自定义",
             ) { go("content-filter") }
@@ -269,14 +267,14 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow("开源许可", ProfileIcons.license, iconTint = Color(0xFF8A8F98)) { go("licenses") }
             RowDivider()
             val up = ia.updater
-            LinkRow("检查更新", ProfileIcons.update, iconTint = Color(0xFFE8A23C), trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
+            LinkRow("检查更新", ProfileIcons.update, iconTint = c.accentWarm, trailing = if (up.checking) "检查中…" else up.currentVersion.joinToString(".")) {
                 scope.launch { up.manualCheck()?.let(notify) }
             }
             RowDivider()
             LinkRow(
                 "版本列表与回退",
                 ProfileIcons.update,
-                iconTint = Color(0xFFE8A23C),
+                iconTint = c.accentWarm,
                 sub = "查看所有 Android 历史版本，更新异常时可下载旧版回退",
             ) { showReleaseList = true }
             RowDivider()
@@ -285,7 +283,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
                 ProfileIcons.update,
                 "启动时自动检查 GitHub 新版本，关闭后仍可手动检查",
                 up.autoCheckEnabled,
-                iconTint = Color(0xFFE8A23C),
+                iconTint = c.accentWarm,
             ) { enabled ->
                 up.updateAutoCheckEnabled(enabled)
                 notify(if (enabled) "已开启启动自动检测更新" else "已关闭自动检测更新")
@@ -294,7 +292,7 @@ fun ProfileScreen(onOpenDetail: (String) -> Unit = {}) {
             LinkRow(
                 "更新加速镜像",
                 ProfileIcons.update,
-                iconTint = Color(0xFFE8A23C),
+                iconTint = c.accentWarm,
                 sub = "国内更新可配置 GitHub 镜像前缀，下载强制校验 SHA-256",
                 trailing = up.mirrorLabel,
             ) { editUpdateMirror = true }
@@ -623,11 +621,7 @@ private fun AppearanceRows() {
     val c = IdjThemeColors
     Column(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            // U18 外观三档（对标 iOS ProfileAppearanceSection 的 SegmentedTabs）。
-            Text("主题", color = c.text, fontSize = 16.sp)
-            SegmentedTabs(AppAppearanceMode.entries, IdjApp.instance.settings.appearance, { it.title }, { IdjApp.instance.settings.appearance = it }, Modifier.testTag("profile.theme.appearance"))
-            Text("玻璃质感", color = c.text, fontSize = 16.sp)
-            SegmentedTabs(GlassStyle.entries, GlassStylePref.style, { it.label }, { GlassStylePref.update(it) })
+            // 明暗 / 玻璃质感 / 主题色统一收进 GlassThemePanel（iOS 27 清透玻璃风格）。
             GlassThemePanel()
         }
     }
@@ -637,4 +631,4 @@ private fun AppearanceRows() {
 @Composable
 private fun ActRow(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, scope: kotlinx.coroutines.CoroutineScope,
     onDone: (String) -> Unit, work: suspend () -> String) =
-LinkRow(title, icon, iconTint = Color(0xFF5A8DEE)) { scope.launch { onDone(runCatching { work() }.getOrElse { it.message ?: "失败" }) } }
+LinkRow(title, icon, iconTint = IdjThemeColors.accent) { scope.launch { onDone(runCatching { work() }.getOrElse { it.message ?: "失败" }) } }

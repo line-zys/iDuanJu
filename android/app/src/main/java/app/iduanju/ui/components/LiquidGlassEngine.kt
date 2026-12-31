@@ -723,6 +723,9 @@ internal class GlassSheet(
             val pressed = pressAmount > 0f
             val panelVariant = hasPanel || aSide > 64f || (hasB && bSide > 64f)
             val dualMode = if (!hasB) 0 else if (blendPx > 0f) 2 else 1
+            // 缓存键只包含「决定 shader 源码结构」的开关；颜色 / 光学参数一律走 uniform 每帧推送。
+            // 这里显式声明这个不变量：任何新增的「着色常量」都必须继续用 uniform，
+            // 否则换主题色后会拿到旧材质（颜色不在 key 里）。
             val key = (if (night) 24 else 0) + dualMode * 8 + (if (panelVariant) 4 else 0) +
                 (if (hasLayers) 2 else 0) + (if (pressed) 1 else 0)
             val shader = shaders[key] ?: RuntimeShader(

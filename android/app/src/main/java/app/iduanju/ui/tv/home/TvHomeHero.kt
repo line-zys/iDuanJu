@@ -73,7 +73,7 @@ private const val HERO_ZONE = "hero"
 private const val HERO_AUTOPLAY_MS = 6_000L
 private const val HERO_MOTION_MS = 260
 private val HeroTravel = 18.dp
-private val ObsidianBg = Color(0xFF0A0A0C)
+private val ObsidianBg: Color @Composable get() = IdjThemeColors.bg
 
 /** Hero 切换方向：自动轮播只做淡入淡出，手动切上一部 / 下一部带短距离滑入。 */
 internal enum class HeroMotion(val direction: Int) { Previous(-1), Next(1), Auto(0) }
@@ -290,8 +290,8 @@ private fun HeroAmbientBackdrop(show: HGSeries) {
     Box(
         Modifier.fillMaxSize().background(
             Brush.verticalGradient(
-                0.0f to Color(0xFF151912),
-                0.55f to Color(0xFF0D0E12),
+                0.0f to c.surface,
+                0.55f to c.bg,
                 1.0f to ObsidianBg,
             ),
         ),
@@ -406,7 +406,7 @@ private fun HeroActions(
         nav = mapOf(TvKey.Direction.Up to navUpKey),
         focusScale = 1.04f,
     )
-    val accent = Brush.horizontalGradient(listOf(IdjThemeColors.accent, Color(0xFFA8DF28)))
+    val accent = Brush.horizontalGradient(listOf(IdjThemeColors.accent, IdjThemeColors.accentWarm))
     Row(horizontalArrangement = Arrangement.spacedBy(TvDimens.spaceMd), verticalAlignment = Alignment.CenterVertically) {
         Row(
             focus.modifier

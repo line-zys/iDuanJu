@@ -9,8 +9,12 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import app.iduanju.ui.RootScreen
+import app.iduanju.ui.components.GlassSplash
 import app.iduanju.ui.theme.IdjTheme
 import app.iduanju.ui.theme.IdjThemeColors
 import androidx.lifecycle.lifecycleScope
@@ -51,9 +55,24 @@ class MainActivity : ComponentActivity() {
             // U18：外观三档（跟随系统 / 浅色 / 深色）；读 settings.appearance 是 Compose 状态，
             // 切换后整棵树重组换色。播放器 / TV 端各自包了 IdjTheme(dark = true)，不受这里影响。
             val settings = app.iduanju.IdjApp.instance.settings
-            IdjTheme(dark = settings.isDarkTheme(isSystemInDarkTheme())) {
+            val dark = settings.isDarkTheme(isSystemInDarkTheme())
+            IdjTheme(dark = dark) {
                 Surface(Modifier.fillMaxSize(), color = IdjThemeColors.bg) {
                     RootScreen(initialRoute = intent?.getStringExtra("route"))
+                    // 冷启动开屏动画（方案 A）。只在本进程第一次显示时播放，从后台返回不重放。
+                    // 只有从桌面点开（无自定义 route、无 PIP）时展示，通知/深链直达则跳过。
+                    var showSplash by remember {
+                        mutableStateOf(
+                            savedInstanceState == null &&
+                                app.iduanju.ui.components.SplashGate.shouldPlay() &&
+                                !PipHost.isInPip.value &&
+                                intent?.getStringExtra("route").isNullOrEmpty()
+                        )
+                    }
+                    if (showSplash) {
+                        app.iduanju.ui.components.SplashGate.markShown()
+                        GlassSplash(onFinish = { showSplash = false })
+                    }
                 }
             }
         }

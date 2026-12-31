@@ -174,7 +174,7 @@ fun TvContinueCard(progress: WatchProgress, key: String, onClick: () -> Unit, mo
             TvProgressBar(ratio, Modifier.padding(top = 3.dp))
         }
         if (focus.focused) {
-            Box(Modifier.align(Alignment.TopEnd).padding(TvDimens.spaceMd).size(28.dp).background(Brush.horizontalGradient(listOf(c.accent, Color(0xFFA8DF28))), CircleShape), contentAlignment = Alignment.Center) {
+            Box(Modifier.align(Alignment.TopEnd).padding(TvDimens.spaceMd).size(28.dp).background(Brush.horizontalGradient(listOf(c.accent, c.accentWarm)), CircleShape), contentAlignment = Alignment.Center) {
                 TvIconView(TvIcon.Play, tint = c.onAccent, size = 18.dp)
             }
         }

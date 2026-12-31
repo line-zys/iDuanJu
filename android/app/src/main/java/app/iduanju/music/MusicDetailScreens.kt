@@ -847,7 +847,7 @@ fun MusicDailyRecScreen(onBack: () -> Unit) {
                             .shadow(12.dp, heroShape, ambientColor = CodaTheme.accentDeep.copy(alpha = 0.25f), spotColor = CodaTheme.accentDeep.copy(alpha = 0.25f))
                             .clip(heroShape),
                     ) {
-                        CodaFlowingGradient(palette = CodaTheme.limeMixPalette, variant = 0, modifier = Modifier.matchParentSize())
+                        CodaFlowingGradient(palette = CodaTheme.limeMixPalette(), variant = 0, modifier = Modifier.matchParentSize())
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(heroInset),
                             verticalAlignment = Alignment.CenterVertically,

@@ -359,7 +359,7 @@ private fun ContinueHeroBanner(
             Column(Modifier.weight(1f)) {
                 Text(
                     if (pct != null) "最近在读 · $pct" else if (entry.isLocal) "本地书籍 · 离线可读" else "继续阅读",
-                    color = Color(0xFFF2B55C),
+                    color = IdjThemeColors.accentWarm,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -393,7 +393,7 @@ private fun ContinueHeroBanner(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Box(Modifier.weight(1f).height(3.dp).clip(CircleShape).background(Color.White.copy(0.20f))) {
-                            Box(Modifier.fillMaxHeight().fillMaxWidth(frac ?: 0f).clip(CircleShape).background(Color(0xFF8AB4FF)))
+                            Box(Modifier.fillMaxHeight().fillMaxWidth(frac ?: 0f).clip(CircleShape).background(IdjThemeColors.accent))
                         }
                         val tail = when {
                             frac != null && entry.remaining > 0 -> "余 ${entry.remaining} 章"
@@ -535,7 +535,7 @@ internal fun NovelPoster(
         modifier
             .shadow(if (c.dark) 8.dp else 6.dp, shape, ambientColor = Color.Black.copy(0.28f), spotColor = Color.Black.copy(0.32f))
             .clip(shape)
-            .background(Color(0xFF1C2331)),
+            .background(IdjThemeColors.elevated),
         contentAlignment = Alignment.Center,
     ) {
         if (book.cover.isNotBlank()) {
@@ -564,7 +564,7 @@ internal fun NovelPoster(
                 .border(0.6.dp, Color.White.copy(0.18f), shape),
         )
         if (rank != null) {
-            val medal = when (rank) { 1 -> Color(0xFFFFC740); 2 -> Color(0xFFAEBBD6); 3 -> Color(0xFFDB8C52); else -> Color.Black }
+            val medal = when (rank) { 1 -> IdjThemeColors.gold; 2 -> IdjThemeColors.silver; 3 -> IdjThemeColors.bronze; else -> Color.Transparent }
             val off = with(LocalDensity.current) { 2.dp.toPx() }
             Text(
                 "$rank",
@@ -596,7 +596,7 @@ internal fun NovelPoster(
         }
         if (progress != null) {
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(0.36f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0.02f, 1f)).background(Color(0xFF8AB4FF)))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(progress.coerceIn(0.02f, 1f)).background(IdjThemeColors.accent))
             }
         }
     }

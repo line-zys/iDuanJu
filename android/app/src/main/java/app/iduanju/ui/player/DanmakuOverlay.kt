@@ -57,6 +57,8 @@ import app.iduanju.core.hongguo.*
 import app.iduanju.core.plugin.PluginVideo
 import app.iduanju.ui.components.DS
 import app.iduanju.ui.components.GlassStyle
+import app.iduanju.ui.components.GlassMaterial
+import app.iduanju.ui.components.currentGlassMaterial
 import app.iduanju.ui.components.GlassBlurMode
 import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.glassPill
@@ -1048,7 +1050,7 @@ fun DanmakuSettingsSheet(
 ) {
     val haptic = LocalHapticFeedback.current
     val keyboard = LocalSoftwareKeyboardController.current
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
+    val liquid = currentGlassMaterial() == GlassMaterial.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
 
     val areaLevel = DanmakuPrefs.areaLevel
     val opacity = DanmakuPrefs.opacity
@@ -1359,7 +1361,7 @@ private fun DanmakuStepBar(
     pc: IdjColors,
     onSelect: (Int) -> Unit,
 ) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
+    val liquid = currentGlassMaterial() == GlassMaterial.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
     val rows = remember(labels) {
         if (labels.size <= 5) listOf(labels.indices.toList())
         else {
@@ -1470,7 +1472,7 @@ private fun DanmakuContinuousSlider(
 
 @Composable
 private fun DanmakuFilterChip(label: String, selected: Boolean, pc: IdjColors, onClick: () -> Unit) {
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
+    val liquid = currentGlassMaterial() == GlassMaterial.LIQUID && GlassStylePref.blurMode != GlassBlurMode.OFF
     Row(
         Modifier
             .then(

@@ -22,6 +22,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1690,7 +1691,7 @@ private fun NovelImportSheet(
         }
         Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             ImportLabel("书籍")
-            ImportGroup { ImportRow(Icons.Rounded.MenuBook, "导入本地书籍", "TXT / EPUB · UTF-8 / GB18030 / UTF-16", onFile) }
+            ImportGroup { ImportRow(Icons.AutoMirrored.Rounded.MenuBook, "导入本地书籍", "TXT / EPUB · UTF-8 / GB18030 / UTF-16", onFile) }
             ImportLabel("书源")
             GlassTextField(
                 text.value, { text.value = it }, placeholder = "粘贴书源网址或 JSON", singleLine = false, maxLines = 3, minHeight = 48.dp,

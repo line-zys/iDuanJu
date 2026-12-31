@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Home
@@ -121,7 +122,7 @@ fun SourcesScreen(onBack: () -> Unit) {
                 ia.settings.updateShowMangaTab(it)
             }
             RowDivider()
-            SwitchRow("底部小说入口", Icons.Filled.MenuBook, "在底部导航栏（平板侧栏）显示独立「小说」标签，与音乐平级", ia.settings.showNovelTab) {
+            SwitchRow("底部小说入口", Icons.AutoMirrored.Filled.MenuBook, "在底部导航栏（平板侧栏）显示独立「小说」标签，与音乐平级", ia.settings.showNovelTab) {
                 ia.settings.updateShowNovelTab(it)
             }
             RowDivider()
@@ -147,7 +148,7 @@ fun SourcesScreen(onBack: () -> Unit) {
                     BottomTabPrefs.KEY_HOME -> Icons.Filled.Home
                     BottomTabPrefs.KEY_DISCOVER -> Icons.Filled.GridView
                     BottomTabPrefs.KEY_MUSIC -> Icons.Filled.MusicNote
-                    BottomTabPrefs.KEY_NOVEL -> Icons.Filled.MenuBook
+                    BottomTabPrefs.KEY_NOVEL -> Icons.AutoMirrored.Filled.MenuBook
                     BottomTabPrefs.KEY_RSS -> Icons.Filled.RssFeed
                     BottomTabPrefs.KEY_TOOLS -> Icons.Filled.Build
                     else -> Icons.Filled.Person

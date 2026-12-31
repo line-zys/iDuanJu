@@ -109,7 +109,7 @@ internal fun overlayPanelFill(windowBlurred: Boolean = true): Color {
     val p = GlassStylePref
     val windowBlur = rememberWindowBlur()
     val blur = windowBlurred && windowBlur
-    val liquid = p.style == GlassStyle.LIQUID && p.blurMode != GlassBlurMode.OFF
+    val liquid = currentGlassMaterial() == GlassMaterial.LIQUID && p.blurMode != GlassBlurMode.OFF
     return c.sheet.copy(alpha = when {
         !blur -> (0.72f + 0.28f * p.bubbleAlpha).coerceAtMost(0.985f)
         liquid -> (0.98f - 0.18f * p.strength).coerceIn(0.55f, 0.985f) * (0.55f + 0.45f * p.bubbleAlpha) + 0.08f * (1f - p.bubbleAlpha)
@@ -121,6 +121,10 @@ internal fun overlayPanelFill(windowBlurred: Boolean = true): Color {
 fun Modifier.overlaySurface(shape: Shape, windowBlurred: Boolean = true): Modifier {
     val c = IdjThemeColors
     val fill = overlayPanelFill(windowBlurred)
+    if (currentGlassMaterial() == GlassMaterial.FROSTED) return this.frostedSurface(shape, alphaScale = 0.9f)
+    if (currentGlassMaterial() == GlassMaterial.SOLID) {
+        return this.clip(shape).background(solidSurfaceColor()).border(0.8.dp, if (c.dark) Color.White.copy(0.14f) else Color.Black.copy(0.10f), shape)
+    }
     val rim = if (c.dark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)
     return this.clip(shape).background(fill)
         .border(0.6.dp, rim, shape)

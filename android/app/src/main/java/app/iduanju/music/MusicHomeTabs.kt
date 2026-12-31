@@ -512,9 +512,9 @@ internal fun DiscoverTab(
                                     caption = if (dailyIsPersonalized) "根据你的口味每天更新" else "今日多源精选混排",
                                     detail = dailyDesc.ifBlank { "30 首为你挑选的今日曲目" },
                                     style = if (dailyCover.isBlank()) {
-                                        CodaFeaturedStyle.Mix(CodaTheme.limeMixPalette, variant = 0)
+                                        CodaFeaturedStyle.Mix(CodaTheme.limeMixPalette(), variant = 0)
                                     } else {
-                                        CodaFeaturedStyle.Cover(dailyCover, CodaTheme.limeMixPalette)
+                                        CodaFeaturedStyle.Cover(dailyCover, CodaTheme.limeMixPalette())
                                     },
                                     width = cardW,
                                     height = cardH,

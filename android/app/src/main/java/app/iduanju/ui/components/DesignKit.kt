@@ -101,12 +101,46 @@ object DS {
     }
 }
 
+// ── 全局材质判定的唯一真相来源 ────────────────────────────────────────────────
+// 之前散在 dsCard / overlaySurface / liquidGlass / DanmakuOverlay 里各写一套条件，
+// 同一状态下会出现「卡片毛砂、弹窗液态」的错位。所有表面统一从这里取。
+
+/** 当前实际生效的材质：无障碍优先，其次毛砂，最后液态。 */
+enum class GlassMaterial { SOLID, FROSTED, LIQUID }
+
+@Composable
+fun currentGlassMaterial(): GlassMaterial = when {
+    GlassStylePref.reduceTransparency -> GlassMaterial.SOLID
+    GlassStylePref.style == GlassStyle.FROSTED || GlassStylePref.blurMode == GlassBlurMode.FROSTED -> GlassMaterial.FROSTED
+    else -> GlassMaterial.LIQUID
+}
+
+/** 是否要关闭所有模糊/折射路径（材质为实色或毛砂时不跑 Haze / AGSL）。 */
+@Composable
+fun glassBlurAllowed(): Boolean =
+    currentGlassMaterial() == GlassMaterial.LIQUID && GlassStylePref.blurMode == GlassBlurMode.ON &&
+        !GlassRenderSafety.hardwareBlurDisabled
+
+/** 「降低透明度」下的不透明实色：与 [blendOpaque] 同一口径，绝不保留半透明。 */
+@Composable
+fun solidSurfaceColor(dark: Boolean = IdjThemeColors.dark): Color =
+    if (dark) Color(0xFF17181D) else Color(0xFFF7F8FA)
+
 // MARK: surfaces
 
 /** `.card`: duanjuzhijia-skin clean glass card — solid hairline rim, warm surface (was Yimeng dashed sketch rim). */
 @Composable
 fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
     val c = IdjThemeColors; val s = RoundedCornerShape(radius)
+    // 无障碍「降低透明度」：不透明实色卡片，与液态/毛砂无关（之前只在毛砂分支里处理，液态下开关失效）。
+    if (currentGlassMaterial() == GlassMaterial.SOLID) {
+        return this.clip(s).background(solidSurfaceColor()).border(1.dp, c.cardBorder, s)
+    }
+    if (currentGlassMaterial() == GlassMaterial.FROSTED) {
+        return this
+            .then(if (!c.dark) Modifier.shadow(12.dp, s, ambientColor = c.shadowSoft, spotColor = Color.Black.copy(0.08f)) else Modifier)
+            .frostedSurface(s)
+    }
     return this
         .then(if (!c.dark) Modifier.shadow(12.dp, s, ambientColor = c.shadowSoft, spotColor = Color.Black.copy(0.08f)) else Modifier)
         .clip(s).background(c.card)
@@ -125,6 +159,44 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
                 ),
             )
         }
+}
+
+// ── 全局玻璃质感：毛砂模式下所有「自绘实心/模糊表面」统一走这里 ─────────────────────────
+// 液态玻璃：实时 AGSL 折射（glassSurface / liquidGlass）。
+// 毛砂玻璃：柔和磨砂填充 + 云雾噪声 + 细内高光，没有折射也没有镜面边，低配机更省电。
+
+/** 毛砂填充色：把主题表面色往背景压一点并按浓度调 alpha。 */
+@Composable
+fun frostedFill(alphaScale: Float = 1f): Color {
+    val c = IdjThemeColors
+    val a = (if (c.dark) 0.62f else 0.70f) * alphaScale * (1.05f - GlassStylePref.strength * 0.4f)
+    return c.surface.copy(alpha = a.coerceIn(0.25f, 0.96f))
+}
+
+/** 毛砂细边：亮面用暗线，暗面用亮线，避免出现镜面高光的「液态」感。 */
+@Composable
+fun frostedRim(alpha: Float = 1f): Color =
+    if (IdjThemeColors.dark) Color.White.copy(alpha = 0.12f * alpha) else Color.Black.copy(alpha = 0.09f * alpha)
+
+/**
+ * 毛砂材质：填充 + 顶→底云雾渐变 + 1px 细边。接受任意 [Shape]（圆角矩形 / 胶囊 / 圆形）。
+ * 非毛砂模式下返回「无效果」，调用方各自绘制原本的填充。
+ */
+@Composable
+fun Modifier.frostedSurface(shape: Shape, alphaScale: Float = 1f): Modifier {
+    if (currentGlassMaterial() != GlassMaterial.FROSTED) return this
+    val c = IdjThemeColors
+    return this
+        .clip(shape)
+        .background(frostedFill(alphaScale))
+        .background(
+            Brush.verticalGradient(
+                0f to Color.White.copy(alpha = if (c.dark) 0.06f else 0.30f),
+                0.42f to Color.Transparent,
+                1f to Color.Black.copy(alpha = if (c.dark) 0.10f else 0.03f),
+            ),
+        )
+        .border(0.8.dp, frostedRim(), shape)
 }
 
 /** Draws a pill outline (duanjuzhijia-skin: solid hairline rim, was Yimeng dashed sketch rim). */
@@ -334,7 +406,7 @@ fun Modifier.ymDockSurface(
 ): Modifier {
     val c = IdjThemeColors
     val effectiveBackdrop = backdrop ?: LocalGlassBackdrop.current
-    val useLiveGlass = !GlassStylePref.reduceTransparency &&
+    val useLiveGlass = currentGlassMaterial() == GlassMaterial.LIQUID &&
         effectiveBackdrop != null &&
         shape is androidx.compose.foundation.shape.CornerBasedShape &&
         GlassRenderSafety.canUseBackdropBlur
@@ -349,9 +421,14 @@ fun Modifier.ymDockSurface(
             veil = 0f,
         )
     }
+    // 毛砂：磨砂填充；实色：不透明。两条都由统一材质判定给出。
+    if (currentGlassMaterial() == GlassMaterial.FROSTED) {
+        return this
+            .shadow(shadowElevation, shape, ambientColor = Color.Black.copy(alpha = if (c.dark) 0.30f else 0.10f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.30f else 0.10f))
+            .frostedSurface(shape)
+    }
     val fill = when {
-        GlassStylePref.reduceTransparency && c.dark -> Color(0xFF16181D)
-        GlassStylePref.reduceTransparency -> Color(0xFFF7F7F8)
+        currentGlassMaterial() == GlassMaterial.SOLID -> solidSurfaceColor()
         c.dark -> Color(0xE60E0E12)
         else -> Color(0xF2FAF9F6)
     }
@@ -394,10 +471,15 @@ fun Modifier.ymControlSurface(
 ): Modifier {
     val c = IdjThemeColors
     val isDark = onMedia || c.dark
+    if (currentGlassMaterial() == GlassMaterial.FROSTED) {
+        return this
+            .then(if (floating) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f), spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f)) else Modifier)
+            .frostedSurface(shape, alphaScale = if (onMedia) 0.55f else 1f)
+    }
     val fill = when {
         // 降低透明度：浮层控件也改成不透明实色，避免图标压在透明底上看不清。
         GlassStylePref.reduceTransparency && onMedia -> Color(0xFF0B0B0F)
-        GlassStylePref.reduceTransparency -> if (isDark) Color(0xFF16181D) else Color(0xFFF7F7F8)
+        GlassStylePref.reduceTransparency -> if (isDark) Color(0xFF191A20) else Color(0xFFF7F8FA)
         onMedia -> Color(0x990B0B0F)
         floating -> if (isDark) Color(0xD9121216) else Color(0xEBFCFBF8)
         else -> c.card
@@ -451,7 +533,17 @@ fun Modifier.ymDashedRim(
 @Composable
 fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
     val c = IdjThemeColors; val s = RoundedCornerShape(radius)
-    val blur = haze != null && GlassRenderSafety.canUseHazeBlur
+    if (currentGlassMaterial() == GlassMaterial.SOLID) {
+        return this
+            .shadow(20.dp, s, ambientColor = c.barShadow, spotColor = c.barShadow)
+            .clip(s).background(solidSurfaceColor()).border(1.dp, c.glassBorder, s)
+    }
+    if (currentGlassMaterial() == GlassMaterial.FROSTED) {
+        return this
+            .shadow(20.dp, s, ambientColor = c.barShadow, spotColor = c.barShadow)
+            .frostedSurface(s)
+    }
+    val blur = haze != null && glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur
     return this
         .shadow(20.dp, s, ambientColor = c.barShadow, spotColor = c.barShadow)
         .clip(s)
@@ -465,7 +557,22 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
 fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
     val c = IdjThemeColors
     val a by animateFloatAsState(if (on) 1f else 0f, label = "pin")
-    val blur = haze != null && GlassRenderSafety.canUseHazeBlur && on
+    val material = currentGlassMaterial()
+    // SOLID / FROSTED：不跑 Haze（之前毛砂下仍注册了 HazeSource，白跑一遍 GPU 模糊采样）。
+    if (material != GlassMaterial.LIQUID) {
+        val bg = if (material == GlassMaterial.SOLID) {
+            Modifier.background(solidSurfaceColor().copy(alpha = a))
+        } else {
+            Modifier.frostedSurface(RoundedCornerShape(0.dp)).graphicsLayer { alpha = a }
+        }
+        return this
+            .then(bg)
+            .drawWithContent {
+                drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
+                drawContent()
+            }
+    }
+    val blur = haze != null && glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur && on
     return this
         .then(if (blur) Modifier.hazeEffect(haze!!, HazeStyle(c.pin, emptyList(), 20.dp, noiseFactor = 0f)) else Modifier)
         .drawWithContent {
@@ -593,7 +700,7 @@ private fun scaledHeight(base: Dp): Dp = base * LocalDensity.current.fontScale.c
 @Composable
 fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
     val c = IdjThemeColors
-    val liquid = GlassStylePref.style == GlassStyle.LIQUID
+    val liquid = currentGlassMaterial() != GlassMaterial.FROSTED
     val idx = items.indexOf(selected).coerceAtLeast(0)
     val trackShape = CircleShape
     val thumbShape = CircleShape
@@ -615,7 +722,10 @@ fun <T> SegmentedTabs(items: List<T>, selected: T, label: (T) -> String, onSelec
                 val on = i == idx
                 val activeInk = if (liquid) c.text else c.bg
                 val col by animateColorAsState(if (on) activeInk else c.secondary, label = "segc")
-                Box(Modifier.weight(1f).fillMaxHeight().selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) { onSelect(it) }
+                Box(Modifier.weight(1f).fillMaxHeight().selectable(on, remember { MutableInteractionSource() }, null, role = Role.Tab) {
+                    // 幂等：重复点已选中的项不再回调（之前会重复弹提示 / 重复写盘）。
+                    if (!on) onSelect(it)
+                }
                     .semantics { contentDescription = "seg.${label(it)}" }, contentAlignment = Alignment.Center) {
                     Text(label(it), color = col, fontSize = 13.5.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium, maxLines = 1)
                 }

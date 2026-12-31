@@ -721,23 +721,24 @@ fun Modifier.liquidGlass(
     val pref = GlassStylePref
     val effectiveStrength = (strength ?: pref.strength).coerceIn(0f, 1f)
     // 玻璃模式 OFF (or safe mode) → skip every blur path and fall through to the translucent fill.
+    val material = currentGlassMaterial()
     val blurKilled = pref.blurMode == GlassBlurMode.OFF || GlassRenderSafety.hardwareBlurDisabled
-    val isLiquid = pref.style == GlassStyle.LIQUID && pref.blurMode == GlassBlurMode.ON
-    val isFrosted = pref.style == GlassStyle.FROSTED || pref.blurMode == GlassBlurMode.FROSTED
+    val isLiquid = material == GlassMaterial.LIQUID && pref.blurMode == GlassBlurMode.ON
+    val isFrosted = material == GlassMaterial.FROSTED
     val density = LocalDensity.current.density
     val baseColor = when {
         fallbackBase != Color.Unspecified -> fallbackBase
         isDark == c.dark -> c.surface
-        else -> Color(0xFF15171C)
+        else -> Color(0xFF16161C)
     }
 
     // 无障碍「降低透明度」：完全不走 AGSL / 硬件模糊 / 半透明填充，直接不透明实色 + 细边。
     // 这是规范的 static fallback，也是低端机与投屏场景最稳的一档。
-    if (pref.reduceTransparency) {
+    if (material == GlassMaterial.SOLID) {
         val solid = when {
-            fallbackBase != Color.Unspecified -> blendOpaque(fallbackBase, if (isDark) Color(0xFF14161A) else Color.White, 0.88f)
-            isDark -> Color(0xFF1C1E24)
-            else -> Color(0xFFF7F7F8)
+            fallbackBase != Color.Unspecified -> blendOpaque(fallbackBase, if (isDark) Color(0xFF191A20) else Color.White, 0.88f)
+            isDark -> Color(0xFF24252D)
+            else -> Color(0xFFF7F8FA)
         }
         val rim = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
         return@composed this
@@ -904,8 +905,8 @@ fun Modifier.liquidGlass(
         val frostPos = remember { floatArrayOf(0f, 0f) }
         var frostPosTick by remember { mutableIntStateOf(0) }
         val shadowColor = Color.Black.copy(alpha = if (isDark) 0.22f else 0.10f)
-        val frostBlurTint = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
-        val frostOpaqueFallback = if (isDark) Color(0xFF1C1E24).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
+        val frostBlurTint = if (isDark) Color(0xFF24252D).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.68f)
+        val frostOpaqueFallback = if (isDark) Color(0xFF24252D).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.94f)
         val frostBorder = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.07f)
         val rimTop = Color.White.copy(alpha = if (isDark) 0.12f else 0.45f)
         val rimBottom = Color.White.copy(alpha = if (isDark) 0.03f else 0.12f)
@@ -1030,7 +1031,7 @@ fun Modifier.glassSelectionLens(
 ): Modifier = composed {
     val c = IdjThemeColors
     val isDark = dark ?: c.dark
-    val isLiquid = GlassStylePref.style == GlassStyle.LIQUID
+    val isLiquid = currentGlassMaterial() == GlassMaterial.LIQUID
     val density = LocalDensity.current.density
     // 降低透明度时不画透镜高光，改走不透明胶囊（见下方 else 分支的 glassPill）。
     val useLens = isLiquid && !GlassStylePref.reduceTransparency && backdrop != null && GlassRenderSafety.canUseAgsl
