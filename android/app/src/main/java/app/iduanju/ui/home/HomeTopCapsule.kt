@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import app.iduanju.IdjApp
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.components.pressClick
-import app.iduanju.ui.components.ymControlSurface
+import app.iduanju.ui.components.ymDockSurface
 import app.iduanju.ui.components.GlassMenu
 import app.iduanju.ui.components.GlassMenuDivider
 import app.iduanju.ui.components.GlassMenuItem
@@ -72,7 +72,6 @@ internal fun HomePickerCapsule(
     onOpenList: () -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
-    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     Row(
@@ -80,7 +79,9 @@ internal fun HomePickerCapsule(
             .heightIn(min = 40.dp)
             // 榜单页用它做换源入口：插件名很长时不能无限撑宽，否则会把「榜单 / 筛选找片」挤窄。
             .widthIn(max = 220.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
+            // 与底栏完全同一个材质函数：液态玻璃档走 real liquidGlass（采样同一 backdrop），
+            // 毛玻璃档走磨砂，实色档走实色。不再是 ymControlSurface 那种黑底。
+            .ymDockSurface(CircleShape, shadowElevation = 8.dp)
             .clip(CircleShape)
             .pressClick(0.97f, label = "切换：$title", onClick = onClick)
             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -106,12 +107,15 @@ internal fun HomePickerCapsule(
 }
 
 @Composable
+/**
+ * 首页片源胶囊。
+ *
+ * **只做片源切换**：菜单里只列片源，不再列「全部榜单 / 真人剧 / 漫剧…」这类子分类。
+ * 子分类（榜单类型）由页面内容区顶部的标签芯片负责，以前两边都有同一份筛选，
+ * 用户既要在弹层里切、又在芯片上切，重复且容易不一致。
+ */
 internal fun HomeSourceCapsule(
     title: String,
-    subLabel: String?,
-    subs: List<TabLabel>,
-    selectedSub: Int,
-    onPickSub: (Int) -> Unit,
     entries: List<HomeTopEntry>,
     activeEntryToken: String?,
     onSelectEntry: (HomeTopEntry) -> Unit,
@@ -122,11 +126,9 @@ internal fun HomeSourceCapsule(
     onNewFolderWithSource: (String) -> Unit,
     onManageChannels: () -> Unit,
     modifier: Modifier = Modifier,
-    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     var open by remember { mutableStateOf(false) }
-    var mode by remember { mutableStateOf(MenuMode.SUB) }
     // 源列表的二级操作（加入文件夹 / 更多）
     var actionEntry by remember { mutableStateOf<HomeTopEntry?>(null) }
     // 源列表折叠：超过 8 个源时先显示前 8 个，避免一次性构建几十个菜单项。
@@ -136,43 +138,30 @@ internal fun HomeSourceCapsule(
         Row(
             Modifier
                 .heightIn(min = 40.dp)
-                // 宽度由外层 `weight(1f)` 均分决定；这里只给一个**下限**：
-                // 固定开销（24dp 图标 + 8dp 间距 + 4dp + 26dp 箭头 + 20dp 内边距）约 62dp，
-                // 不设下限时在 360dp 屏幕上标题只剩 ~28dp，会被压成「红…」。
-                .widthIn(min = 96.dp)
-                .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
+                // 宽度由外层 weight 分配（左胶囊收窄，把宽度让给搜索框），只留一个防塌缩下限。
+                .widthIn(min = 72.dp)
+                // 与底栏完全同一个材质函数：液态玻璃档走 real liquidGlass（采样同一 backdrop），
+            // 毛玻璃档走磨砂，实色档走实色。不再是 ymControlSurface 那种黑底。
+            .ymDockSurface(CircleShape, shadowElevation = 8.dp)
                 .clip(CircleShape)
-                .pressClick(0.97f, label = "切换片源：$title", onClick = {
-                    mode = if (subs.size > 1) MenuMode.SUB else MenuMode.SOURCES
-                    open = true
-                })
+                .pressClick(0.97f, label = "切换片源：$title") { open = true }
                 .semantics { contentDescription = "home.source" }
                 .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             AppIconGlyph(Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
-            Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                Text(
-                    title,
-                    color = c.text,
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (!subLabel.isNullOrBlank() && subs.size > 1) {
-                    Text(
-                        subLabel,
-                        color = c.secondary,
-                        fontSize = 10.5.sp,
-                        lineHeight = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            // 只显示片源名（单行，垂直居中），不再显示「全部榜单」这类子分类副标题。
+            Text(
+                title,
+                color = c.text,
+                fontSize = 15.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
             Spacer(Modifier.width(4.dp))
             Icon(
                 Icons.Rounded.ExpandMore,
@@ -181,42 +170,15 @@ internal fun HomeSourceCapsule(
                 modifier = Modifier
                     .size(26.dp)
                     .clip(CircleShape)
-                    .pressClick(0.92f, label = "选择片源", onClick = {
-                        mode = MenuMode.SOURCES
-                        open = true
-                    })
+                    .pressClick(0.92f, label = "选择片源") { open = true }
                     .padding(4.dp),
             )
         }
 
-        // ── 一级菜单：子分类 ──
-        // 统一用 GlassMenu（与榜单页换源、设置页菜单同一套材质与展开动效）。
-        // 原来用 Material DropdownMenu：没有玻璃、没有动画，条目还被默认 minHeight 撑得很松。
-        GlassMenu(
-            expanded = open && mode == MenuMode.SUB,
-            onDismissRequest = { open = false },
-            origin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
-        ) {
-            subs.forEachIndexed { i, sub ->
-                GlassMenuItem(
-                    text = sub.label,
-                    selected = i == selectedSub,
-                    staggerIndex = i,
-                    onClick = { open = false; onPickSub(i) },
-                )
-            }
-            GlassMenuDivider()
-            GlassMenuItem(
-                text = "选择其他片源…",
-                icon = Icons.Rounded.ExpandMore,
-                staggerIndex = subs.size,
-                onClick = { mode = MenuMode.SOURCES },
-            )
-        }
-
         // ── 一级菜单：源列表 ──
+        // 片源切换菜单：只有片源条目 + 「管理片源与文件夹」。
         GlassMenu(
-            expanded = open && mode == MenuMode.SOURCES,
+            expanded = open,
             onDismissRequest = { open = false; showAllSources = false },
             origin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
             scroll = true,
@@ -350,37 +312,6 @@ internal fun HomeSourceCapsule(
     }
 }
 
-@Composable
-private fun EntryLabel(entry: HomeTopEntry, on: Boolean, accent: Color) {
-    val c = IdjThemeColors
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            when (entry) {
-                is HomeTopEntry.Source -> entry.page.label
-                is HomeTopEntry.Folder -> entry.folder.name
-            },
-            color = if (on) accent else c.text,
-            fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-        )
-        if (entry is HomeTopEntry.Folder) {
-            Spacer(Modifier.width(6.dp))
-            Icon(Icons.Outlined.Folder, null, tint = c.secondary, modifier = Modifier.size(14.dp))
-            if (entry.folder.locked) {
-                Icon(Icons.Rounded.Lock, null, tint = c.secondary, modifier = Modifier.size(13.dp))
-            }
-            Text(" ${entry.members.size}", color = c.secondary, fontSize = 11.sp)
-        }
-    }
-}
-
-private enum class MenuMode { SUB, SOURCES }
-
-/** 分类项的最小抽象：顶栏胶囊只需要 label，不需要知道是插件分类还是红果榜单。 */
-internal data class TabLabel(val label: String)
-
 /**
  * 片源胶囊左侧的应用图标（与桌面图标同源，视觉统一）。
  * 直接复用 mipmap 里的自适应前景层，避免再画一套近似图形。
@@ -398,15 +329,6 @@ internal fun AppIconGlyph(modifier: Modifier = Modifier) {
         SourceGlyph(IdjThemeColors.accent, on = true, modifier = modifier)
     }
 }
-
-/**
- * 应用图标的位图，**进程级单例**。
- *
- * 之前是 `remember(ctx)`：每个用到图标的地方（顶部胶囊、榜单页 capsule…）各缓存一份，
- * 而且栅格化尺寸硬编码 72px（24dp@3x）——高密度屏上被放大发糊，低密度屏上白占内存。
- * 现在按设备密度一次算出目标像素尺寸，全进程只栅格化一次。
- */
-private val appIconPainter = java.util.concurrent.ConcurrentHashMap<Int, androidx.compose.ui.graphics.painter.Painter?>()
 
 @Composable
 private fun rememberAppIconPainter(): androidx.compose.ui.graphics.painter.Painter? {
@@ -460,6 +382,8 @@ internal fun SourceGlyph(color: Color, on: Boolean, modifier: Modifier = Modifie
     }
 }
 
+private val appIconPainter = java.util.concurrent.ConcurrentHashMap<Int, androidx.compose.ui.graphics.painter.Painter?>()
+
 /** 顶栏右侧的「频道」胶囊。 */
 @Composable
 internal fun HomeChannelsCapsule(
@@ -468,15 +392,16 @@ internal fun HomeChannelsCapsule(
     hasFolders: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     Row(
         modifier
             .heightIn(min = 40.dp)
-            // 与另外两个胶囊等宽，但保证「频道」+ 图标 + 计数不被压没。
-            .widthIn(min = 88.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
+            // 只留防塌缩下限，宽度由外层 weight 决定。
+            .widthIn(min = 72.dp)
+            // 与底栏完全同一个材质函数：液态玻璃档走 real liquidGlass（采样同一 backdrop），
+            // 毛玻璃档走磨砂，实色档走实色。不再是 ymControlSurface 那种黑底。
+            .ymDockSurface(CircleShape, shadowElevation = 8.dp)
             .clip(CircleShape)
             .pressClick(0.97f, label = "频道与文件夹", onClick = onClick)
             .semantics { contentDescription = "home.channels" }
@@ -504,63 +429,5 @@ internal fun HomeChannelsCapsule(
             Spacer(Modifier.width(5.dp))
             Box(Modifier.size(6.dp).clip(CircleShape).background(c.accent))
         }
-    }
-}
-
-// ── 子分类辅助 ────────────────────────────────────────────────────────────────
-// 之前 subLabelOf() 内部又调一次 sourceTabs()，等于每次重组把插件分类表构建两遍。
-// 现在只保留一个 sourceTabs()，选中下标由一个纯函数直接算，不再重复构建。
-
-/** 当前页面对应的子分类列表（插件分类 / 红果子榜 / 空）。 */
-@Composable
-internal fun sourceTabs(page: HomePageRef): List<TabLabel> = when (val t = page.target) {
-    is PluginStore.Installed -> {
-        // 榜单页与首页共用同一个分类仓库，避免「榜单能切到新分类、首页顶栏还是旧的」。
-        val cats = app.iduanju.ui.category.PluginCategoryRepository.peek(t.id)
-        // key 里带上分类与显示别名版本，别名改动能立刻反映到顶栏
-        val aliasVersion = IdjAppAliasVersion
-        remember(t.id, cats, aliasVersion) { buildPluginSubTabs(t, cats).map { TabLabel(it.label) } }
-    }
-    // AiPage 的顶栏胶囊只暴露实际存在的子分类：红果 AI剧 永远在该页面的第 0 个 tab，
-    // 黄果 AI 站是页面内第二段。以前这里列出了 2 项却直接写 HomeSubSel，会造成越界选中。
-    HomeSource.ai -> remember(t) { (t as HomeSource).subs().map { TabLabel(it.subLabel) } }
-    HomeSource.hongguo -> remember(t) { (t as HomeSource).subs().map { TabLabel(it.subLabel) } }
-    else -> emptyList()
-}
-
-/** 设置里改名后调用一次，让顶栏胶囊立刻刷新标题与分类表。 */
-internal fun bumpHomeAliasVersion() { IdjAppAliasVersion.intValue++ }
-
-/** 别名/置顶等设置变化时递增，作为 remember 的 key 让顶栏跟着刷新。 */
-internal val IdjAppAliasVersion = androidx.compose.runtime.mutableIntStateOf(0)
-
-/** 子分类的当前选中下标（纯函数，不重复构建分类表）。 */
-internal fun selectedSubIndex(page: HomePageRef, tabs: List<TabLabel>): Int {
-    if (tabs.isEmpty()) return 0
-    val idx = when (val t = page.target) {
-        is PluginStore.Installed -> PluginEditorialCache.selectedTab[t.id] ?: 0
-        HomeSource.hongguo -> HomeSubSel.map[page.label] ?: 0
-        // AI 页读的是自己的内部 tab 状态，顶栏只反映「红果 AI剧」这一项。
-        HomeSource.ai -> 0
-        else -> 0
-    }
-    return idx.coerceIn(0, tabs.lastIndex)
-}
-
-/**
- * 点击胶囊里的子分类 = 写回各自缓存。
- * 越界下标一律忽略（之前 coerceAtLeast(0) 会把 -1 变成 0，标签重名或列表变化时
- * 会「悄悄跳到第一个分类」而不是保持原样）。
- */
-internal fun pickSubLabel(page: HomePageRef, tabs: List<TabLabel>, index: Int) {
-    if (tabs.isEmpty() || index !in tabs.indices) return
-    val idx = index
-    when (val t = page.target) {
-        is PluginStore.Installed -> PluginEditorialCache.selectedTab[t.id] = idx
-        HomeSource.hongguo -> HomeSubSel.map[page.label] = idx
-        // AI 页的顶栏只有「红果 AI剧」一项，而 AiPage 内部有 2 段：这里只允许选第 0 段，
-        // 否则会把页面的内部 tab 下标写歪。
-        HomeSource.ai -> if (idx == 0) HomeSubSel.map[page.label] = 0
-        else -> Unit
     }
 }

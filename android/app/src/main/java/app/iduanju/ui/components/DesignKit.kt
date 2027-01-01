@@ -497,12 +497,6 @@ fun Modifier.ymControlSurface(
     shape: Shape = CircleShape,
     onMedia: Boolean = false,
     floating: Boolean = true,
-    /**
-     * 顶栏胶囊专用：滚到吸顶态后底下的 `dsPinned` 会铺一层与胶囊几乎同色的深底，
-     * 需要比普通浮层控件再亮一档才能在吸顶背景上看出轮廓。
-     * 只给首页顶栏用，避免像之前那样把全局 17 处浮层控件的对比度一起改掉。
-     */
-    onPinnedBar: Boolean = false,
     /** 毛砂模式下的模糊源。传了才能在毛玻璃下真正磨砂下方内容。 */
     haze: HazeState? = null,
 ): Modifier {
@@ -528,8 +522,6 @@ fun Modifier.ymControlSurface(
         // 它的场景就是压在花花绿绿的海报/背景图上，底一染色文字对比度立刻掉下来；
         // 这里回到原来的不透明度和中性底色，只把透明度稍微提一点保证可读。
         onMedia -> Color(0xE60B0B0F)
-        // 顶栏胶囊：透明玻璃，只留一点点底和一圈极细描边，内容直接透上来。
-        onPinnedBar -> tinted.copy(alpha = if (isDark) 0.58f else 0.72f)
         floating -> tinted.copy(alpha = if (isDark) 0.86f else 0.92f)
         else -> c.card
     }
@@ -537,7 +529,6 @@ fun Modifier.ymControlSurface(
     val rimAccent = lerp(c.accent, Color.White, if (isDark) 0.35f else 0f)
     val rim = when {
         onMedia -> Color.White.copy(alpha = 0.18f)
-        onPinnedBar -> rimAccent.copy(alpha = if (isDark) 0.30f else 0.20f)
         isDark -> rimAccent.copy(alpha = if (floating) 0.20f else 0.15f)
         else -> Color.Black.copy(alpha = if (floating) 0.10f else 0.11f)
     }

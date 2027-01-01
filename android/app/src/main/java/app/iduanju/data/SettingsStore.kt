@@ -313,9 +313,6 @@ class SettingsStore(ctx: Context) {
         if (next == homeHidden) return
         homeHidden = next
         writeStringList(KEY_HOME_HIDDEN, next.sorted())
-        // 顶栏标题 / 子分类表的 remember key 依赖这个版本号：
-        // 以前只有首页胶囊自己的回调会 bump，从频道 sheet 收起/展开的源不会立刻刷新。
-        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun setHomeHiddenBatch(keys: Collection<String>, hidden: Boolean) {
@@ -325,7 +322,6 @@ class SettingsStore(ctx: Context) {
         if (next == homeHidden) return
         homeHidden = next
         writeStringList(KEY_HOME_HIDDEN, next.sorted())
-        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun clearHomeHidden() {
@@ -401,7 +397,6 @@ class SettingsStore(ctx: Context) {
         if (clean.isEmpty()) next.remove(key) else next[key] = clean
         homeAliases = next
         writeStringMap(KEY_HOME_ALIASES, next)
-        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun setHomeAliasesBulk(incoming: Map<String, String>) {

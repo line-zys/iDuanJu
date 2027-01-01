@@ -491,22 +491,15 @@ fun HomeScreen(
                         is HomeTopEntry.Folder -> e.folder.name
                         null -> current.label
                     }
-                    // 只构建一次分类表，选中下标走纯函数（之前 subLabelOf 内部又构建一遍）。
-                    val entrySubs = sourceTabs(current)
-                    val activeSubIdx = selectedSubIndex(current, entrySubs)
                     Row(
                         Modifier.fillMaxWidth()
                             .padding(horizontal = metrics.pagePadding)
                             .padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         HomeSourceCapsule(
                             title = currentTitle,
-                            subLabel = entrySubs.getOrNull(activeSubIdx)?.label,
-                            subs = entrySubs,
-                            selectedSub = activeSubIdx,
-                            onPickSub = { i -> pickSubLabel(current, entrySubs, i) },
                             entries = topEntries,
                             activeEntryToken = activeEntryToken,
                             onSelectEntry = { e ->
@@ -523,23 +516,21 @@ fun HomeScreen(
                                 if (e is HomeTopEntry.Source) {
                                     settings.pinTopBarToken(e.token, topEntries.map { it.token })
                                     homeToast = "已置顶「${e.page.label}」"
-                                    bumpHomeAliasVersion()
                                 }
                             },
                             onRenameSource = { renamingPage = it },
                             onHideSource = { p ->
                                 settings.setHomeHidden(p.key, true)
                                 homeToast = "已从顶栏收起「${p.label}」（搜索仍可用）"
-                                bumpHomeAliasVersion()
                             },
                             onEditFolder = { editingFolder = it },
                             onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                             onManageChannels = { HomeChannelSheetOpen.value = true },
-                            modifier = Modifier.weight(1f),
-                            haze = headerHaze,
+                            // 左（片源）收窄：1.1 份，把宽度让给搜索框。
+                            modifier = Modifier.weight(1.1f),
                         )
                         val searchScope = activeFolderEntry
-                        // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词，点词直接搜索。
+                        // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词（仅作提示），点它只进搜索页。
                         HomeSearchBar(
                             scopeLabel = searchScope?.folder?.name,
                             // 热搜跟随当前片源：插件页取该插件，内置页取当前主页面对应的插件。
@@ -549,8 +540,8 @@ fun HomeScreen(
                                 SearchFolderJump.folderId = searchScope?.folder?.id
                                 onSearch()
                             },
-                            modifier = Modifier.weight(1f),
-                            haze = headerHaze,
+                            // 中间搜索框拉长：1.7 份（左 1.1 / 中 1.7 / 右 1.0）。
+                            modifier = Modifier.weight(1.7f),
                         )
                         HomeChannelsCapsule(
                             label = if (hasCustomChannels) "频道 $channelCount" else "频道",
@@ -558,7 +549,6 @@ fun HomeScreen(
                             hasFolders = settings.homeFolders.isNotEmpty(),
                             onClick = { HomeChannelSheetOpen.value = true },
                             modifier = Modifier.weight(1f),
-                            haze = headerHaze,
                         )
                     }
                     Spacer(Modifier.height(6.dp))
@@ -585,7 +575,6 @@ fun HomeScreen(
                             onDismiss = { editingFolder = null },
                             onSave = { updated ->
                                 settings.updateFolder(updated)
-                                bumpHomeAliasVersion()
                                 editingFolder = null
                                 homeToast = "已保存「${updated.name}」文件夹"
                             },
@@ -612,7 +601,6 @@ fun HomeScreen(
                                 )
                                 showCreateFolder = false
                                 createFolderSeedKey = null
-                                bumpHomeAliasVersion()
                                 homeToast = "已新建「${nf.name}」文件夹"
                             },
                         )

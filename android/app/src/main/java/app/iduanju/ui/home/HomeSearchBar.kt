@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.pressClick
-import app.iduanju.ui.components.ymControlSurface
+import app.iduanju.ui.components.ymDockSurface
 import app.iduanju.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
 
@@ -67,7 +67,6 @@ internal fun HomeSearchBar(
     preferredPluginId: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
@@ -85,9 +84,11 @@ internal fun HomeSearchBar(
     Row(
         modifier
             .heightIn(min = 44.dp)
-            // 与另两个胶囊等宽，但至少留出一个热搜词的部分可见宽度。
-            .widthIn(min = 104.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
+            // 搜索框要拉长，这里只留一个防塌缩下限。
+            .widthIn(min = 96.dp)
+            // 与底栏完全同一个材质函数：液态玻璃档走 real liquidGlass（采样同一 backdrop），
+            // 毛玻璃档走磨砂，实色档走实色。不再是 ymControlSurface 那种黑底。
+            .ymDockSurface(CircleShape, shadowElevation = 8.dp)
             .clip(CircleShape)
             .semantics {
                 contentDescription = scopeLabel?.let { "在「$it」内搜索，正在热播：${current.orEmpty()}" }

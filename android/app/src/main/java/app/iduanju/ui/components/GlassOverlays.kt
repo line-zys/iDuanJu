@@ -352,11 +352,16 @@ fun GlassMenu(
             )
         }
     }
+    // 背景与底栏用**同一套材质函数**（ymDockSurface → liquidGlass 采样同一块 rootBackdrop）：
+    // 之前这里用 DropdownMenu 的 containerColor = c.sheet@98.5%，几乎是不透明纯黑，
+    // 和底栏那种透光、带边缘高光的液态玻璃完全不是一回事。
+    // containerColor 置透明，底交给外层的 ymDockSurface，这样阴影也不会被 Surface 裁掉。
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         modifier = modifier
-            .widthIn(min = 168.dp, max = 320.dp)
+            .widthIn(min = 176.dp, max = 320.dp)
+            .ymDockSurface(shape = MenuShape, shadowElevation = 16.dp)
             .graphicsLayer {
                 if (reduceMotion) {
                     alpha = reducedAlpha
@@ -370,26 +375,27 @@ fun GlassMenu(
                     scaleY = s * (1f + 0.09f * stretch)
                     alpha = p.coerceIn(0f, 1f)
                 }
-            }
-            .padding(horizontal = 6.dp),
+            },
         offset = offset,
         shape = MenuShape,
-        containerColor = c.sheet.copy(alpha = 0.985f),
+        containerColor = Color.Transparent,
         tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
-        border = androidx.compose.foundation.BorderStroke(0.8.dp, Brush.verticalGradient(
-            if (c.dark) listOf(Color.White.copy(0.20f), Color.White.copy(0.06f)) else listOf(Color.White, Color.Black.copy(0.08f)))),
+        shadowElevation = 0.dp,
+        border = null,
     ) {
         CompositionLocalProvider(LocalMenuStaggerActive provides expanded) {
+            // 内容留 6dp 边距：外层玻璃框是 18dp 圆角，条目圆角是 12dp，
+            // 留 6dp 正好让圆角同心，条目不会贴到玻璃边。
             if (scroll) {
                 Column(
                     Modifier
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                 ) { content() }
             } else {
-                content()
+                Column(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp)) { content() }
             }
         }
     }
