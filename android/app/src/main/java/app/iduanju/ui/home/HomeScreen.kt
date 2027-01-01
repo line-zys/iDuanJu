@@ -382,14 +382,27 @@ fun HomeScreen(
         showOnboarding = false
     }
 
-    // 顶栏毛玻璃的模糊源：内容区铺 hazeSource，顶栏用 hazeEffect 采样它。
     val headerHaze = remember { dev.chrisbanes.haze.HazeState() }
-    // 内容区统一深底（OLED 模式时是纯黑），不再铺动态取色暖光晕——消除轮播下方的棕色断层。
-    // 同时把模糊源暴露给页面内的卡片/胶囊，毛玻璃模式下它们才会真正磨砂。
+    // 轮播动态取色：按页面 key 缓存目标底色；当前页底色用同一 Animation 平滑过渡，
+    // 共享给页面根背景与轮播底部渐变，两者读同一色值，过渡中也绝不会出现分界线。
+    val heroGroundHolder = remember { HeroGroundHolder(c.bg) }
+    var heroGroundTargets by remember { mutableStateOf<Map<String, Color>>(emptyMap()) }
+    val heroColorSink = remember { { key: String, col: Color? ->
+        heroGroundTargets = if (col == null) heroGroundTargets - key else heroGroundTargets + (key to col)
+    } }
+    val activeHomePageKey = pages.getOrNull(pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))?.key
+    val targetGround = (if (activeHomePageKey != null) heroGroundTargets[activeHomePageKey] else null) ?: c.bg
+    val animatedGround by androidx.compose.animation.animateColorAsState(
+        targetGround,
+        animationSpec = androidx.compose.animation.core.tween(480),
+        label = "homeHeroGround",
+    )
+    androidx.compose.runtime.SideEffect { heroGroundHolder.color = animatedGround }
+    // 模糊源暴露给页面内的卡片/胶囊；首页根背景不铺 statusBarsPadding，让沉浸轮播顶到状态栏下方。
     androidx.compose.runtime.CompositionLocalProvider(
         app.iduanju.ui.components.LocalHazeState provides headerHaze,
     ) {
-        Box(Modifier.fillMaxSize().background(c.bg).then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(heroGroundHolder.color) }) {
             val metrics = LocalLayoutMetrics.current
             // 顶栏专属 backdrop：只录制 pager 内容，顶栏胶囊作为 sibling 叠加在其上，
             // 这样液态玻璃采样的是「下方滚动的内容」，绝不会采到自己（之前采到自己 → 退回黑块）。
@@ -402,6 +415,7 @@ fun HomeScreen(
                 if (!immersive) Column(
                     Modifier
                         .align(Alignment.TopStart)
+                        .statusBarsPadding()
                         .fillMaxWidth()
                         .zIndex(2f)
                         .onSizeChanged { headerInset = with(density) { it.height.toDp() } }
@@ -670,7 +684,11 @@ fun HomeScreen(
                         )
                     }
                 }
-                CompositionLocalProvider(LocalHomeHeaderInset provides headerInset) {
+                CompositionLocalProvider(
+                    LocalHomeHeaderInset provides headerInset,
+                    LocalHeroGroundHolder provides heroGroundHolder,
+                    LocalHomeHeroColorSink provides heroColorSink,
+                ) {
                 HorizontalPager(
                     pager,
                     Modifier.fillMaxSize()
@@ -700,7 +718,7 @@ fun HomeScreen(
                     DisposableEffect(page.key) {
                         onDispose { if (page.key != current.key) scrolled[page.key] = false }
                     }
-                    CompositionLocalProvider(LocalFeedScrolled provides report) {
+                    CompositionLocalProvider(LocalFeedScrolled provides report, LocalHomePageKey provides page.key) {
                         when (val target = page.target) {
                             "empty-plugins" -> HomePluginsEmptyPage()
                             is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)

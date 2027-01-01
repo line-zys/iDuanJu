@@ -162,9 +162,13 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 16.dp)) {
-            if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
-            item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
+            // 沉浸式轮播直接顶到屏幕顶部，分类芯片作为悬浮玻璃胶囊叠在图上。
+            item("hero", "hero") {
+                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen) {
+                    if (subs.size > 1) subTabs(Modifier)
+                }
+            }
             // 常驻：任何片源下都显示「继续观看」（以前只有红果/首个插件源才显示，换源就消失）。
             if (watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
@@ -267,9 +271,12 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             try { feed.refreshAll(p, boards) } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 16.dp)) {
-            if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
-            item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
+            item("hero", "hero") {
+                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen) {
+                    if (tabs.size > 1) subTabs(Modifier)
+                }
+            }
             // 常驻：换到任何插件源都保留「继续观看」，不再依赖 isPrimary。
             if (watching.isNotEmpty()) item("watching", "watching") {
                 Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
@@ -280,24 +287,6 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
 }
 
 private const val HERO_PICKS = 5
-
-/** Hero of the first board: its top picks, a skeleton while they load, or a retry block. */
-@Composable
-private fun FeedHero(board: BoardSpec?, onOpen: (String) -> Unit) {
-    val items = board?.let { BoardCache.items[it.id] }
-    // 每日推荐轮换：dateKey 变化（跨 0 点 / 回前台）会触发 BoardCache 重建 → items 变 → 这里重洗。
-    val picks = remember(items, DailyHero.dateKey) { items?.let { DailyHero.pick(it) }.orEmpty() }
-    val failed = board?.let { BoardCache.failed[it.id] }
-    when {
-        picks.isNotEmpty() -> PosterHero(board!!.title, picks, onOpen)
-        items == null && failed != null -> ErrorState("加载失败", note = failed) { BoardCache.load(board, force = true) }
-        // 骨架高度必须与真 Hero 一致（Hero ≈ 宽 × 0.56），否则加载完会跳一下。
-        items == null -> SkeletonBlock(
-            Modifier.fillMaxWidth().padding(horizontal = LocalLayoutMetrics.current.pagePadding).aspectRatio(1f / 0.56f),
-            GLASS_CONTROL_RADIUS,
-        )
-    }
-}
 
 private val HeroShape = RoundedCornerShape(GLASS_CONTROL_RADIUS)
 private val HeroGold: Color @Composable get() = IdjThemeColors.accentWarm
