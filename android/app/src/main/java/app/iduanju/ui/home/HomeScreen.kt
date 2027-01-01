@@ -544,6 +544,7 @@ fun HomeScreen(
                         onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                         onManageChannels = { HomeChannelSheetOpen.value = true },
                         modifier = Modifier.weight(0.95f),
+                        haze = headerHaze,
                     )
                     val searchScope = activeFolderEntry
                     // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词，点词直接搜索。
@@ -562,12 +563,14 @@ fun HomeScreen(
                         },
                         // 搜索框拿剩余空间，但设置下限避免窄屏被压成窄条
                         modifier = Modifier.weight(1f).widthIn(min = 148.dp),
+                        haze = headerHaze,
                     )
                     HomeChannelsCapsule(
                         label = if (hasCustomChannels) "频道 $channelCount" else "频道",
                         highlighted = hasCustomChannels,
                         hasFolders = settings.homeFolders.isNotEmpty(),
                         onClick = { HomeChannelSheetOpen.value = true },
+                        haze = headerHaze,
                     )
                 }
                 Spacer(Modifier.height(6.dp))

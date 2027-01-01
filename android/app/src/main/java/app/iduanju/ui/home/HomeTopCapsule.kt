@@ -69,13 +69,14 @@ internal fun HomePickerCapsule(
     onOpenList: () -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
+    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     Row(
         modifier
             .heightIn(min = 40.dp)
             .widthIn(max = 260.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
+            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .pressClick(0.97f, label = "切换：$title", onClick = onClick)
             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -117,6 +118,7 @@ internal fun HomeSourceCapsule(
     onNewFolderWithSource: (String) -> Unit,
     onManageChannels: () -> Unit,
     modifier: Modifier = Modifier,
+    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     var open by remember { mutableStateOf(false) }
@@ -131,7 +133,7 @@ internal fun HomeSourceCapsule(
             Modifier
                 .heightIn(min = 40.dp)
                 .widthIn(max = 240.dp)
-                .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
+                .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
                 .clip(CircleShape)
                 .pressClick(0.97f, label = "切换片源：$title", onClick = {
                     mode = if (subs.size > 1) MenuMode.SUB else MenuMode.SOURCES
@@ -438,12 +440,13 @@ internal fun HomeChannelsCapsule(
     hasFolders: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     Row(
         modifier
             .heightIn(min = 40.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
+            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .pressClick(0.97f, label = "频道与文件夹", onClick = onClick)
             .semantics { contentDescription = "home.channels" }

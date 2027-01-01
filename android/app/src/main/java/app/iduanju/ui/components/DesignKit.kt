@@ -166,12 +166,21 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
 // 液态玻璃：实时 AGSL 折射（glassSurface / liquidGlass）。
 // 毛砂玻璃：柔和磨砂填充 + 云雾噪声 + 细内高光，没有折射也没有镜面边，低配机更省电。
 
-/** 毛砂填充色：把主题表面色往背景压一点并按浓度调 alpha。 */
+/**
+ * 毛砂填充色。
+ *
+ * 之前直接用 `surface` 铺 alpha：暗色下 surface(#16161C) 和 bg(#0B0B0F) 只差 7 个色阶，
+ * OLED 下更是 #0A0A0A 贴着 #000000 —— 叠完 alpha 后和背景几乎同色，
+ * 用户看到的「毛玻璃」就变成了一片透明。这里在 surface 上叠一层抬升色，
+ * 保证任何配色下都有可辨认的层次。
+ */
 @Composable
 fun frostedFill(alphaScale: Float = 1f): Color {
     val c = IdjThemeColors
     val a = (if (c.dark) 0.62f else 0.70f) * alphaScale * (1.05f - GlassStylePref.strength * 0.4f)
-    return c.surface.copy(alpha = a.coerceIn(0.25f, 0.96f))
+    // 暗色抬 7.5% 白、亮色压 4% 黑：只改明度不改色相，保持毛砂的「灰面」观感。
+    val base = if (c.dark) lerp(c.surface, Color.White, 0.075f) else lerp(c.surface, Color.Black, 0.04f)
+    return base.copy(alpha = a.coerceIn(0.34f, 0.96f))
 }
 
 /** 毛砂细边：亮面用暗线，暗面用亮线，避免出现镜面高光的「液态」感。 */
@@ -184,19 +193,36 @@ fun frostedRim(alpha: Float = 1f): Color =
  * 非毛砂模式下返回「无效果」，调用方各自绘制原本的填充。
  */
 @Composable
-fun Modifier.frostedSurface(shape: Shape, alphaScale: Float = 1f): Modifier {
+fun Modifier.frostedSurface(shape: Shape, alphaScale: Float = 1f, haze: HazeState? = null): Modifier {
     if (currentGlassMaterial() != GlassMaterial.FROSTED) return this
     val c = IdjThemeColors
+    // 有模糊源就真磨砂下方内容；没有模糊源时退回纯填充（低端机 / 关闭模糊）。
+    val blur = haze != null && GlassRenderSafety.canUseHazeBlur
+    val fill = frostedFill(alphaScale)
+    val sheen = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = if (c.dark) 0.06f else 0.30f),
+        0.42f to Color.Transparent,
+        1f to Color.Black.copy(alpha = if (c.dark) 0.10f else 0.03f),
+    )
     return this
         .clip(shape)
-        .background(frostedFill(alphaScale))
-        .background(
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = if (c.dark) 0.06f else 0.30f),
-                0.42f to Color.Transparent,
-                1f to Color.Black.copy(alpha = if (c.dark) 0.10f else 0.03f),
-            ),
+        // 顺序很重要：先铺底色 → 再上模糊 → 最后叠云雾高光。
+        // 之前 log 顺序是 blur 之后又 .background()，等于把磨砂结果整条盖掉，
+        // 用户切到「毛玻璃」只看到一层半透明色块，看起来像透明/失效。
+        .background(fill)
+        .then(
+            if (blur) Modifier.hazeEffect(
+                haze!!,
+                HazeStyle(
+                    if (c.dark) Color(0xFF16161C) else Color(0xFFF4F5F7),
+                    emptyList(),
+                    18.dp,
+                    // 毛砂的颗粒感：给一点点噪声，和液态玻璃的清透区分开。
+                    noiseFactor = 0.06f,
+                ),
+            ) else Modifier
         )
+        .background(sheen)
         .border(0.8.dp, frostedRim(), shape)
 }
 
@@ -475,13 +501,15 @@ fun Modifier.ymControlSurface(
      * 只给首页顶栏用，避免像之前那样把全局 17 处浮层控件的对比度一起改掉。
      */
     onPinnedBar: Boolean = false,
+    /** 毛砂模式下的模糊源。传了才能在毛玻璃下真正磨砂下方内容。 */
+    haze: HazeState? = null,
 ): Modifier {
     val c = IdjThemeColors
     val isDark = onMedia || c.dark
     if (currentGlassMaterial() == GlassMaterial.FROSTED) {
         return this
             .then(if (floating) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f), spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f)) else Modifier)
-            .frostedSurface(shape, alphaScale = if (onMedia) 0.55f else 1f)
+            .frostedSurface(shape, alphaScale = if (onMedia) 0.55f else 1f, haze = haze)
     }
     val fill = when {
         // 降低透明度：浮层控件也改成不透明实色，避免图标压在透明底上看不清。
@@ -574,11 +602,13 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
  */
 @Composable
 private fun pinnedGradient(c: app.iduanju.ui.theme.IdjColors): Brush {
-    // 顶部几乎不透明（盖住状态栏与内容交接），底部渐隐到接近透明。
-    val top = lerp(c.bg, Color.White, if (c.dark) 0.075f else 0f).copy(alpha = if (c.dark) 0.97f else 0.96f)
-    val mid = c.bg.copy(alpha = 0.72f)
-    val bottom = c.bg.copy(alpha = 0.10f)
-    return Brush.verticalGradient(0f to top, 0.55f to mid, 1f to bottom)
+    // 顶部浓（压住状态栏与内容交界），中间缓冲，底部渐隐到完全透明。
+    // 暗色下顶部抬到比 bg 亮一档，才能和纯黑内容区分开；亮色下用 bg 本身。
+    val top = (if (c.dark) lerp(c.bg, Color.White, 0.10f) else c.bg).copy(alpha = 0.985f)
+    val mid = c.bg.copy(alpha = 0.80f)
+    val lower = c.bg.copy(alpha = 0.38f)
+    val bottom = Color.Transparent
+    return Brush.verticalGradient(0f to top, 0.42f to mid, 0.78f to lower, 1f to bottom)
 }
 
 /** Pinned header: frosted bar that darkens towards the top and fades out at the bottom. */
@@ -588,9 +618,10 @@ fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
     val a by animateFloatAsState(if (on) 1f else 0f, label = "pin")
     val material = currentGlassMaterial()
     val fill = pinnedGradient(c)
-    // 液态玻璃且允许模糊：真正磨砂下方内容（调用方需在内容区铺 hazeSource）。
-    val blur = haze != null && material == GlassMaterial.LIQUID &&
-        glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur && on
+    // 有模糊源就真磨砂下方内容。之前限定 LIQUID，导致用户切到「毛玻璃」后
+    // 模糊直接关掉、只剩一层几乎透明的填充 —— 看起来像坏了。
+    val blur = haze != null && material != GlassMaterial.SOLID &&
+        GlassRenderSafety.canUseHazeBlur && on
     return this
         .then(
             if (blur) {

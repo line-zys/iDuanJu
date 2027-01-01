@@ -67,6 +67,7 @@ internal fun HomeSearchBar(
     onClick: () -> Unit,
     onPickHotWord: (String) -> Unit,
     modifier: Modifier = Modifier,
+    haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
@@ -84,7 +85,7 @@ internal fun HomeSearchBar(
     Row(
         modifier
             .heightIn(min = 44.dp)
-            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
+            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .semantics {
                 contentDescription = scopeLabel?.let { "在「$it」内搜索，热搜：${current.orEmpty()}" }
