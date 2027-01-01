@@ -261,6 +261,8 @@ private fun AppBackup.resetHomeCaches() {
     BoardCache.clearAll()
     PluginEditorialCache.categories.clear()
     PluginEditorialCache.selectedTab.clear()
+    // 分类仓库是榜单页的唯一来源，恢复备份后必须一起清，否则还会用旧数据的分类。
+    app.iduanju.ui.category.PluginCategoryRepository.invalidateAll()
     clearSearchHotCache()
     invalidateActorRanking()
     HomeCacheRevision.bump()

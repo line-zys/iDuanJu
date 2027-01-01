@@ -118,7 +118,17 @@ private object AndroidPinyinMatcher {
 }
 
 private object HotCache { var hot: List<HGSeries> = emptyList() }
-internal fun clearSearchHotCache() { HotCache.hot = emptyList() }
+internal fun clearSearchHotCache() {
+    HotCache.hot = emptyList()
+    // 同时重置首页侧的预取状态：只清列表会让 HotKeywords 认为「已经加载过」，
+    // 之后它不再请求，首页会一直轮播一个已卸载插件的剧名。
+    app.iduanju.ui.home.HotKeywords.invalidate()
+}
+
+/** 把热搜剧名同步给首页搜索框的水印轮换（同一份数据，不额外请求）。 */
+private fun publishHotWords(items: List<HGSeries>) {
+    app.iduanju.ui.home.HotCacheRef.words = items.map { it.title }.filter { it.isNotBlank() }.distinct().take(20)
+}
 
 /** Kept with the page: opening a drama and coming back shows the same query, source, results and scroll position. */
 class SearchState : ViewModel() {
@@ -248,6 +258,7 @@ fun SearchScreen(
         if (firstPlugin == null) {
             hot = emptyList()
             HotCache.hot = emptyList()
+            publishHotWords(emptyList())
             return
         }
         try {
@@ -273,6 +284,7 @@ fun SearchScreen(
                 }
             }
             HotCache.hot = hot
+            publishHotWords(hot)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

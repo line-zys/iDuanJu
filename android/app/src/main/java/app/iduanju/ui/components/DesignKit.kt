@@ -468,6 +468,12 @@ fun Modifier.ymControlSurface(
     shape: Shape = CircleShape,
     onMedia: Boolean = false,
     floating: Boolean = true,
+    /**
+     * 顶栏胶囊专用：滚到吸顶态后底下的 `dsPinned` 会铺一层与胶囊几乎同色的深底，
+     * 需要比普通浮层控件再亮一档才能在吸顶背景上看出轮廓。
+     * 只给首页顶栏用，避免像之前那样把全局 17 处浮层控件的对比度一起改掉。
+     */
+    onPinnedBar: Boolean = false,
 ): Modifier {
     val c = IdjThemeColors
     val isDark = onMedia || c.dark
@@ -481,11 +487,13 @@ fun Modifier.ymControlSurface(
         GlassStylePref.reduceTransparency && onMedia -> Color(0xFF0B0B0F)
         GlassStylePref.reduceTransparency -> if (isDark) Color(0xFF191A20) else Color(0xFFF7F8FA)
         onMedia -> Color(0x990B0B0F)
+        onPinnedBar && isDark -> Color(0xF21E2026)
         floating -> if (isDark) Color(0xD9121216) else Color(0xEBFCFBF8)
         else -> c.card
     }
     val rim = when {
         onMedia -> Color.White.copy(alpha = 0.22f)
+        onPinnedBar && isDark -> Color.White.copy(alpha = 0.18f)
         isDark -> Color.White.copy(alpha = if (floating) 0.13f else 0.15f)
         else -> Color.Black.copy(alpha = if (floating) 0.10f else 0.11f)
     }

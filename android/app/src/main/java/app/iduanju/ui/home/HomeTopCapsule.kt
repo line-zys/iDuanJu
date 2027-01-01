@@ -36,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +60,46 @@ import app.iduanju.ui.theme.IdjThemeColors
  *
  * 它只是 [ChannelBar] 的另一种入口：不改数据层，所有跳转仍复用 `jumpToPage`。
  */
+/** 换源/换插件统一的入口胶囊：榜单页、筛选页与首页顶栏共用同一外观与交互。 */
+@Composable
+internal fun HomePickerCapsule(
+    title: String,
+    subLabel: String?,
+    onClick: () -> Unit,
+    onOpenList: () -> Unit,
+    modifier: Modifier = Modifier,
+    leading: (@Composable () -> Unit)? = null,
+) {
+    val c = IdjThemeColors
+    Row(
+        modifier
+            .heightIn(min = 40.dp)
+            .widthIn(max = 260.dp)
+            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
+            .clip(CircleShape)
+            .pressClick(0.97f, label = "切换：$title", onClick = onClick)
+            .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) { leading(); Spacer(Modifier.width(8.dp)) } else {
+            AppIconGlyph(Modifier.size(24.dp)); Spacer(Modifier.width(8.dp))
+        }
+        Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, color = c.text, fontSize = 15.sp, lineHeight = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!subLabel.isNullOrBlank()) {
+                Text(subLabel, color = c.secondary, fontSize = 10.5.sp, lineHeight = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            Icons.Rounded.ExpandMore, contentDescription = "选择片源", tint = c.secondary,
+            modifier = Modifier.size(26.dp).clip(CircleShape)
+                .pressClick(0.92f, label = "选择片源", onClick = onOpenList)
+                .padding(4.dp),
+        )
+    }
+}
+
 @Composable
 internal fun HomeSourceCapsule(
     title: String,
@@ -75,7 +116,6 @@ internal fun HomeSourceCapsule(
     onEditFolder: (app.iduanju.data.HomeFolder) -> Unit,
     onNewFolderWithSource: (String) -> Unit,
     onManageChannels: () -> Unit,
-    onSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = IdjThemeColors
@@ -91,7 +131,7 @@ internal fun HomeSourceCapsule(
             Modifier
                 .heightIn(min = 40.dp)
                 .widthIn(max = 240.dp)
-                .ymControlSurface(CircleShape, floating = true)
+                .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
                 .clip(CircleShape)
                 .pressClick(0.97f, label = "切换片源：$title", onClick = {
                     mode = if (subs.size > 1) MenuMode.SUB else MenuMode.SOURCES
@@ -101,7 +141,7 @@ internal fun HomeSourceCapsule(
                 .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            SourceGlyph(c.accent, on = true, modifier = Modifier.size(18.dp))
+            AppIconGlyph(Modifier.size(24.dp))
             Spacer(Modifier.width(8.dp))
             Column(Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(
@@ -144,7 +184,7 @@ internal fun HomeSourceCapsule(
         DropdownMenu(
             expanded = open && mode == MenuMode.SUB,
             onDismissRequest = { open = false },
-            modifier = Modifier.widthIn(min = 220.dp, max = 300.dp),
+            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
         ) {
             subs.forEachIndexed { i, sub ->
                 DropdownMenuItem(
@@ -152,7 +192,8 @@ internal fun HomeSourceCapsule(
                         Text(
                             sub.label,
                             color = if (i == selectedSub) c.accent else c.text,
-                            fontWeight = if (i == selectedSub) FontWeight.Bold else FontWeight.Normal,
+                            fontWeight = if (i == selectedSub) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 15.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -172,7 +213,7 @@ internal fun HomeSourceCapsule(
         DropdownMenu(
             expanded = open && mode == MenuMode.SOURCES,
             onDismissRequest = { open = false; showAllSources = false },
-            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
+            modifier = Modifier.widthIn(min = 260.dp, max = 340.dp),
         ) {
             // 源很多时一次性铺开会卡顿：默认只显示前 8 个 + 「更多」，展开后再全量。
             val shown = if (showAllSources || entries.size <= 8) entries else entries.take(8)
@@ -208,16 +249,12 @@ internal fun HomeSourceCapsule(
                     onClick = { showAllSources = true },
                 )
             }
+            // 只做片源切换：筛选 / 频道管理已由右侧「频道」胶囊承担，这里不再重复入口。
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text("管理频道与文件夹", fontSize = 13.sp) },
+                text = { Text("管理片源与文件夹", fontSize = 13.sp) },
                 leadingIcon = { Icon(Icons.Rounded.Create, null, modifier = Modifier.size(16.dp)) },
                 onClick = { open = false; onManageChannels() },
-            )
-            DropdownMenuItem(
-                text = { Text("搜索", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, modifier = Modifier.size(16.dp)) },
-                onClick = { open = false; onSearch() },
             )
         }
 
@@ -226,7 +263,7 @@ internal fun HomeSourceCapsule(
         DropdownMenu(
             expanded = target != null && open,
             onDismissRequest = { actionEntry = null },
-            modifier = Modifier.widthIn(min = 220.dp, max = 300.dp),
+            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
         ) {
             if (target != null) {
                 when (target) {
@@ -314,7 +351,62 @@ private enum class MenuMode { SUB, SOURCES }
 /** 分类项的最小抽象：顶栏胶囊只需要 label，不需要知道是插件分类还是红果榜单。 */
 internal data class TabLabel(val label: String)
 
-/** 音频波形图标（与 AVBox 左侧那枚一致），配色跟随主题色。 */
+/**
+ * 片源胶囊左侧的应用图标（与桌面图标同源，视觉统一）。
+ * 直接复用 mipmap 里的自适应前景层，避免再画一套近似图形。
+ */
+@Composable
+internal fun AppIconGlyph(modifier: Modifier = Modifier) {
+    val painter = rememberAppIconPainter()
+    if (painter != null) {
+        androidx.compose.foundation.Image(
+            painter = painter,
+            contentDescription = null,
+            modifier = modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(7.dp)),
+        )
+    } else {
+        SourceGlyph(IdjThemeColors.accent, on = true, modifier = modifier)
+    }
+}
+
+/**
+ * 应用图标的位图，**进程级单例**。
+ *
+ * 之前是 `remember(ctx)`：每个用到图标的地方（顶部胶囊、榜单页 capsule…）各缓存一份，
+ * 而且栅格化尺寸硬编码 72px（24dp@3x）——高密度屏上被放大发糊，低密度屏上白占内存。
+ * 现在按设备密度一次算出目标像素尺寸，全进程只栅格化一次。
+ */
+private val appIconPainter = java.util.concurrent.ConcurrentHashMap<Int, androidx.compose.ui.graphics.painter.Painter?>()
+
+@Composable
+private fun rememberAppIconPainter(): androidx.compose.ui.graphics.painter.Painter? {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // 显示尺寸 24dp；按密度换算成像素，避免高密度屏上放大失真。
+    val px = with(density) { 24.dp.roundToPx() }.coerceAtLeast(24)
+    return remember(ctx, px) {
+        synchronized(appIconPainter) {
+            if (appIconPainter.containsKey(px)) return@remember appIconPainter[px]
+            val created = runCatching {
+                val d = androidx.core.content.ContextCompat.getDrawable(ctx, app.iduanju.R.mipmap.ic_launcher)
+                    ?: error("ic_launcher 缺失")
+                if (d is android.graphics.drawable.BitmapDrawable && d.bitmap != null) {
+                    androidx.compose.ui.graphics.painter.BitmapPainter(d.bitmap!!.asImageBitmap())
+                } else {
+                    val bmp = android.graphics.Bitmap.createBitmap(px, px, android.graphics.Bitmap.Config.ARGB_8888)
+                    val canvas = android.graphics.Canvas(bmp)
+                    d.setBounds(0, 0, px, px)
+                    d.draw(canvas)
+                    androidx.compose.ui.graphics.painter.BitmapPainter(bmp.asImageBitmap())
+                }
+            }.onFailure { android.util.Log.w("IDJ", "app icon glyph failed: $it") }.getOrNull()
+            appIconPainter[px] = created
+            created
+        }
+    }
+}
+
+/** 旧的波形图标：保留作为图标加载失败时的兜底。 */
 @Composable
 internal fun SourceGlyph(color: Color, on: Boolean, modifier: Modifier = Modifier) {
     androidx.compose.foundation.Canvas(modifier) {
@@ -351,7 +443,7 @@ internal fun HomeChannelsCapsule(
     Row(
         modifier
             .heightIn(min = 40.dp)
-            .ymControlSurface(CircleShape, floating = true)
+            .ymControlSurface(CircleShape, floating = true, onPinnedBar = true)
             .clip(CircleShape)
             .pressClick(0.97f, label = "频道与文件夹", onClick = onClick)
             .semantics { contentDescription = "home.channels" }
@@ -388,12 +480,16 @@ internal fun HomeChannelsCapsule(
 @Composable
 internal fun sourceTabs(page: HomePageRef): List<TabLabel> = when (val t = page.target) {
     is PluginStore.Installed -> {
-        val cats = PluginEditorialCache.categories[t.id].orEmpty()
+        // 榜单页与首页共用同一个分类仓库，避免「榜单能切到新分类、首页顶栏还是旧的」。
+        val cats = app.iduanju.ui.category.PluginCategoryRepository.peek(t.id)
         // key 里带上分类与显示别名版本，别名改动能立刻反映到顶栏
         val aliasVersion = IdjAppAliasVersion
         remember(t.id, cats, aliasVersion) { buildPluginSubTabs(t, cats).map { TabLabel(it.label) } }
     }
-    HomeSource.hongguo, HomeSource.ai -> remember(t) { (t as HomeSource).subs().map { TabLabel(it.subLabel) } }
+    // AiPage 的顶栏胶囊只暴露实际存在的子分类：红果 AI剧 永远在该页面的第 0 个 tab，
+    // 黄果 AI 站是页面内第二段。以前这里列出了 2 项却直接写 HomeSubSel，会造成越界选中。
+    HomeSource.ai -> remember(t) { (t as HomeSource).subs().map { TabLabel(it.subLabel) } }
+    HomeSource.hongguo -> remember(t) { (t as HomeSource).subs().map { TabLabel(it.subLabel) } }
     else -> emptyList()
 }
 
@@ -408,7 +504,9 @@ internal fun selectedSubIndex(page: HomePageRef, tabs: List<TabLabel>): Int {
     if (tabs.isEmpty()) return 0
     val idx = when (val t = page.target) {
         is PluginStore.Installed -> PluginEditorialCache.selectedTab[t.id] ?: 0
-        HomeSource.hongguo, HomeSource.ai -> HomeSubSel.map[page.label] ?: 0
+        HomeSource.hongguo -> HomeSubSel.map[page.label] ?: 0
+        // AI 页读的是自己的内部 tab 状态，顶栏只反映「红果 AI剧」这一项。
+        HomeSource.ai -> 0
         else -> 0
     }
     return idx.coerceIn(0, tabs.lastIndex)
@@ -424,7 +522,10 @@ internal fun pickSubLabel(page: HomePageRef, tabs: List<TabLabel>, index: Int) {
     val idx = index
     when (val t = page.target) {
         is PluginStore.Installed -> PluginEditorialCache.selectedTab[t.id] = idx
-        HomeSource.hongguo, HomeSource.ai -> HomeSubSel.map[page.label] = idx
+        HomeSource.hongguo -> HomeSubSel.map[page.label] = idx
+        // AI 页的顶栏只有「红果 AI剧」一项，而 AiPage 内部有 2 段：这里只允许选第 0 段，
+        // 否则会把页面的内部 tab 下标写歪。
+        HomeSource.ai -> if (idx == 0) HomeSubSel.map[page.label] = 0
         else -> Unit
     }
 }

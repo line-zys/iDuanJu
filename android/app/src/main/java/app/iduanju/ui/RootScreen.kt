@@ -84,6 +84,7 @@ import app.iduanju.ui.components.rememberGlassBackdrop
 import app.iduanju.ui.components.rememberSystemReduceMotion
 import app.iduanju.ui.detail.DetailScreen
 import app.iduanju.ui.home.HomeScreen
+import app.iduanju.ui.home.HomeJump
 import app.iduanju.ui.player.PlayerScreen
 import app.iduanju.ui.profile.ProfileScreen
 import app.iduanju.ui.search.SearchScreen
@@ -389,6 +390,10 @@ fun RootScreen(initialRoute: String? = null) {
                                     HomeScreen(
                                         onOpenDetail = { nav.navigate(Routes.detail(it)) },
                                         onSearch = { nav.navigate("search") },
+                                        onSearchQuery = { q ->
+                                            HomeJump.pushPendingQuery(q)
+                                            nav.navigate("search")
+                                        },
                                         onPlay = { nav.navigate(Routes.player(it, 0)) },
                                         onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
                                         onImmersiveChanged = { novelImmersive = it },
@@ -397,8 +402,12 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                             composable("search") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
+                                    // 首页热搜词：进入搜索页时取走一次待执行的查询。
+                                    // 取不到（复用了已有搜索页、或导航被节流）就是空串，不会重放旧词。
+                                    val pending = remember { HomeJump.takePendingQuery().orEmpty() }
                                     SearchScreen(
                                         onOpenDetail = { nav.navigate(Routes.detail(it)) },
+                                        initialQuery = pending,
                                         onBack = { nav.popBackStack() },
                                     )
                                 }

@@ -329,6 +329,11 @@ fun GlassMenu(
     modifier: Modifier = Modifier,
     offset: DpOffset = DpOffset(0.dp, 6.dp),
     origin: TransformOrigin = TransformOrigin(1f, 0f),
+    /**
+     * 内容是否可滚动。条目数量由调用方决定（换源列表可能很长），
+     * 默认不滚动以保持原有行为；内容多的菜单必须传 true，否则会撑出屏幕且无法滚动。
+     */
+    scroll: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = IdjThemeColors
@@ -376,7 +381,16 @@ fun GlassMenu(
             if (c.dark) listOf(Color.White.copy(0.20f), Color.White.copy(0.06f)) else listOf(Color.White, Color.Black.copy(0.08f)))),
     ) {
         CompositionLocalProvider(LocalMenuStaggerActive provides expanded) {
-            content()
+            if (scroll) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) { content() }
+            } else {
+                content()
+            }
         }
     }
 }

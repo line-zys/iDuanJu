@@ -98,6 +98,8 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
     // One scroll position per category; the chip row keeps its own across them.
     val grid = rememberSaveable(key, activeCat, saver = LazyGridState.Saver) { LazyGridState(bucket.firstIndex, bucket.firstOffset) }
     val chips = rememberLazyListState()
+    // 网格页此前没有回报滚动状态，首页顶栏的 pinned 判定永远停在 false。
+    // 注意只保留**一处**：之前重复写了两次，等于两条 LaunchedEffect 收集同一个 snapshotFlow 白跑。
     ReportScrolled { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12 }
 
     DisposableEffect(key, activeCat, grid) {

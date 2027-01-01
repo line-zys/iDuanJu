@@ -68,7 +68,9 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     var selectedFilterPluginId by vm.filterPluginId
     var selectedGroup by vm.selectedGroup
     var selectedCatId by vm.selectedCatId
-    val rankCats = vm.rankCats
+    // 当前选中片源的榜单分类。仓库按插件分槽，并在插件版本变化时自动重拉。
+    val rankCats: List<app.iduanju.core.hongguo.VideoCategory> =
+        PluginCategoryRepository.peek(selectedRankPluginId)
     var panel by vm.panel
     var panelErr by vm.panelErr
     val selected = vm.selected
@@ -90,11 +92,12 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
             }
         }
     }
+    // 只读仓库快照：以前这里对每个插件调 videoPluginCats()，缓存未命中时会同步打网络，
+    // 而它位于 derivedStateOf 里，等于在测量/重组阶段做 IO。
     val rankPlugins by remember(adult) {
         derivedStateOf {
             val ranked = videoPlugins.filter { p ->
-                val cats = app.iduanju.ui.home.PluginEditorialCache.categories[p.id].orEmpty()
-                cats.any { it.isRank }
+                PluginCategoryRepository.peek(p.id).any { it.isRank }
             }
             if (ranked.isNotEmpty()) ranked else videoPlugins
         }
@@ -102,17 +105,24 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     val filterPlugins by remember(adult) {
         derivedStateOf { ia.plugins.videoPlugins(adult, "filterPanel").sortedBy { it.adult } }
     }
-    val activeRankPlugin = rankPlugins.firstOrNull { it.id == selectedRankPluginId } ?: rankPlugins.firstOrNull()
+    // 换源名单与首页片源列表保持一致：首页的每个插件源都应能在这里切换榜单。
+    val allRankPlugins by remember(adult) { derivedStateOf { ia.plugins.videoPlugins(adult) } }
+    val activeRankPlugin = rankPlugins.firstOrNull { it.id == selectedRankPluginId }
+        ?: allRankPlugins.firstOrNull { it.id == selectedRankPluginId }
+        ?: rankPlugins.firstOrNull()
     val activeFilterPlugin = filterPlugins.firstOrNull { it.id == selectedFilterPluginId } ?: filterPlugins.firstOrNull()
 
-    val effectiveRankCats by remember {
-        derivedStateOf {
-            val ranked = rankCats.filter { it.isRank }
-            if (ranked.isNotEmpty()) ranked else rankCats.toList()
-        }
+    // 纯计算，不需要 derivedStateOf：rankCats 已经是仓库里的稳定快照，key 变化时重算即可。
+    val effectiveRankCats = remember(selectedRankPluginId, rankCats) {
+        val ranked = rankCats.filter { it.isRank }
+        if (ranked.isNotEmpty()) ranked else rankCats
     }
-    val rankGroups by remember {
-        derivedStateOf {
+
+    // key 必须跟随片源，否则切源后 rankGroups 还停留在上一个源的分类组。
+    // 只做筛选/分组这类纯计算，不再包 derivedStateOf：仓库给的是稳定快照，
+    // 之前包一层 derivedStateOf + joinToString 签名，等于每次重组都全量扫一遍分类表。
+    val rankGroups = remember(selectedRankPluginId, effectiveRankCats) {
+        run {
             val cats = effectiveRankCats
             val hasExplicit = cats.any { !it.group.isNullOrBlank() }
             val out = ArrayList<String>()
@@ -133,22 +143,30 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
             out
         }
     }
-    val visibleRankSubs by remember {
-        derivedStateOf {
-            val cats = effectiveRankCats
-            if (rankGroups.isEmpty()) cats
-            else {
-                val g = if (selectedGroup in rankGroups) selectedGroup else rankGroups.first()
-                if (cats.any { !it.group.isNullOrBlank() }) cats.filter { it.group?.trim() == g }
-                else cats.filter { it.name.startsWith("$g·") }
-            }
+    val visibleRankSubs = remember(selectedRankPluginId, effectiveRankCats, rankGroups, selectedGroup) {
+        val cats = effectiveRankCats
+        if (rankGroups.isEmpty()) cats
+        else {
+            val g = if (selectedGroup in rankGroups) selectedGroup else rankGroups.firstOrNull().orEmpty()
+            if (cats.any { !it.group.isNullOrBlank() }) cats.filter { it.group?.trim() == g }
+            else cats.filter { it.name.startsWith("$g·") }
         }
     }
     val activeRankCat = visibleRankSubs.firstOrNull { it.id == selectedCatId } ?: visibleRankSubs.firstOrNull()
+    /**
+     * 当前片源的默认榜单分类。
+     *
+     * 分类是异步到达的：分类还没到时直接返回 null，让首次请求走 `listBoard("")`（插件默认榜单），
+     * 避免先闪一下「无榜单」提示。这里只读缓存，不额外触发网络。
+     */
+    val rankCatOrFallback: app.iduanju.core.hongguo.VideoCategory? = activeRankCat
+        ?: effectiveRankCats.firstOrNull()
+        ?: rankCats.firstOrNull { it.id.contains("hot_search") || it.isRank }
     fun shortLabel(cat: app.iduanju.core.hongguo.VideoCategory): String =
         if (rankGroups.isNotEmpty() && '·' in cat.name) cat.name.substringAfter('·') else cat.name
 
     fun load(reset: Boolean) {
+        // 只有 paging 需要防抖；reset 一定放行（分类/源/筛选变化都要立刻换数据）。
         if (loading && !reset) return
         if (reset) { items.clear(); nextOffset = 0; session = null; hasMore = false; gen++ }
         val myGen = gen
@@ -159,7 +177,7 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         val requestSession = session
         val rPid = activeRankPlugin?.id
         val fPid = activeFilterPlugin?.id
-        val catId = activeRankCat?.id.orEmpty()
+        val catId = rankCatOrFallback?.id.orEmpty()
         if (!isFilter && rPid == null) return
         if (isFilter && fPid == null) return
         loading = true; err = null
@@ -169,14 +187,8 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                     if (!isFilter) {
                         val prov = ia.plugins.video(rPid!!)
                         val pageNo = if (reset) 1 else maxOf(2, seenIds.size / 12 + 1)
-                        val res = prov.listBoard(catId, page = pageNo, offset = if (reset) null else requestOffset, sessionId = requestSession, seenIds = seenIds)
-                        if (rankCats.isEmpty() && prov.categories.isNotEmpty()) {
-                            withContext(Dispatchers.Main) {
-                                rankCats.clear()
-                                rankCats.addAll(prov.categories)
-                            }
-                        }
-                        res
+                        // 分类缓存由 PluginCategoryRepository 统一写入，这里只取数据。
+                        prov.listBoard(catId, page = pageNo, offset = if (reset) null else requestOffset, sessionId = requestSession, seenIds = seenIds)
                     } else {
                         ia.plugins.video(fPid!!).filteredList(selectedIds, requestOffset, requestSession, seenIds)
                     }
@@ -194,14 +206,9 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     }
 
     suspend fun ensureRankCategories(pid: String) {
-        val loaded = withContext(Dispatchers.IO) {
-            val prov = ia.plugins.video(pid)
-            if (prov.categories.isEmpty()) runCatching { prov.list("", 1) }
-            prov.categories
-        }
-        rankCats.clear()
-        rankCats.addAll(loaded)
-        if (loaded.isNotEmpty()) app.iduanju.ui.home.PluginEditorialCache.categories[pid] = loaded
+        val loaded = PluginCategoryRepository.load(pid)
+        // 加载期间用户可能已经切到别的源：这份分类属于旧源，不能拿它去改当前源的选中项。
+        if (pid != activeRankPlugin?.id) return
         val eff = loaded.filter { it.isRank }.ifEmpty { loaded }
         val hasExplicit = eff.any { !it.group.isNullOrBlank() }
         val groups = ArrayList<String>()
@@ -231,41 +238,58 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
         panelErr = null
         try {
             val fresh = withContext(Dispatchers.IO) { ia.plugins.video(fPid).filterPanel(selectedGenre) }
-            if (token == panelGen && selectedGenre == (selected["genre"] ?: "")) panel = fresh
+            // 三重校验：代次（新请求）、流派（新筛选）、**插件 id**（切源）。
+            // 之前缺插件校验，切到 B 源时 A 源飞行中的 filterPanel 会直接落到 panel 上，
+            // 出现「B 的标题 + A 的筛选面板」。
+            if (token == panelGen &&
+                selectedGenre == (selected["genre"] ?: "") &&
+                fPid == activeFilterPlugin?.id
+            ) {
+                panel = fresh
+            }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { if (token == panelGen) panelErr = e.message }
+        catch (e: Exception) {
+            if (token == panelGen && fPid == activeFilterPlugin?.id) panelErr = e.message
+        }
     }
 
-    LaunchedEffect(activeRankPlugin?.id) {
+    /**
+     * 榜单加载的**唯一**入口。
+     *
+     * 分类先就位、再按分类发第一次请求，所以首屏只有一次网络请求：
+     * 旧写法用 `rankCatOrFallback == null` 先拉 `listBoard("")`，分类回来后再换 key 拉第二次，
+     * 第一次只能靠 gen 在结果层作废，底层请求照跑不误。
+     *
+     * `ensureRankCategories` 放在这里而不是另一个 effect 里：两处并行会让「分类到位」和
+     * 「发请求」的先后顺序依赖调度，偶发回退成两次请求。
+     */
+    LaunchedEffect(activeRankPlugin?.id, activeFilterPlugin?.id) {
         val pid = activeRankPlugin?.id ?: return@LaunchedEffect
         if (selectedRankPluginId != pid) {
+            // 切源只重置选择状态；重新加载交给下面的 loadedKey 驱动，避免新分类到达前后白屏两次。
             selectedRankPluginId = pid
             selectedGroup = ""
             selectedCatId = ""
-            rankCats.clear()
-            vm.loadedKey = null
         }
-        if (rankCats.isEmpty()) ensureRankCategories(pid)
-    }
-
-    LaunchedEffect(activeFilterPlugin?.id) {
-        val pid = activeFilterPlugin?.id ?: return@LaunchedEffect
-        if (selectedFilterPluginId != pid) {
-            selectedFilterPluginId = pid
-            selected.clear(); names.clear(); panel = null
-            vm.loadedKey = null
+        if (!filterMode && !PluginCategoryRepository.isFresh(pid)) ensureRankCategories(pid)
+        if (filterMode) {
+            val fPid = activeFilterPlugin?.id ?: return@LaunchedEffect
+            if (selectedFilterPluginId != fPid) {
+                selectedFilterPluginId = fPid
+                selected.clear(); names.clear(); panel = null
+                vm.loadedKey = null
+            }
         }
     }
 
-    LaunchedEffect(filterMode, activeRankPlugin?.id, activeFilterPlugin?.id, selectedGroup, activeRankCat?.id) {
+    LaunchedEffect(filterMode, activeRankPlugin?.id, activeFilterPlugin?.id, selectedGroup, rankCatOrFallback?.id) {
         val activePid = if (filterMode) activeFilterPlugin?.id else activeRankPlugin?.id
         if (activePid == null) return@LaunchedEffect
-        val key = "$filterMode/$activePid/$selectedGroup/${activeRankCat?.id}"
-        if (vm.loadedKey == key && (items.isNotEmpty() || loading)) return@LaunchedEffect
-        if (!filterMode && rankCats.isEmpty()) ensureRankCategories(activePid)
+        val key = "$filterMode/$activePid/$selectedGroup/${rankCatOrFallback?.id}"
+        if (vm.loadedKey == key) return@LaunchedEffect
         if (filterMode && panel == null) loadPanel()
         if (!filterMode || panel != null) {
-            vm.loadedKey = "$filterMode/$activePid/$selectedGroup/${activeRankCat?.id}"
+            vm.loadedKey = key
             load(true)
         }
     }
@@ -301,23 +325,60 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = rootBottomInset() + 12.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
             item("tabs", full, "tabs") {
-                val switcherPlugins = if (filterMode) filterPlugins else rankPlugins
+                // 榜单模式下允许切到任意已安装插件（不只是「有榜单分类」的那几个）；
+                // 筛选模式下仍然只有支持 filterPanel 的插件才有意义。
+                val switcherPlugins: List<app.iduanju.plugin.PluginStore.Installed> =
+                    if (filterMode) filterPlugins else {
+                        val head = listOfNotNull(activeRankPlugin)
+                        (head + allRankPlugins.filter { it.id != activeRankPlugin?.id }).distinctBy { it.id }
+                    }
                 val currentPlugin = if (filterMode) activeFilterPlugin else activeRankPlugin
                 var menuOpen by remember { mutableStateOf(false) }
+                var showAllSources by remember(menuOpen) { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     UnderlineTabs(listOf(false, true), filterMode, { if (it) "筛选找片" else "榜单" }, onSelect = { if (it != filterMode) filterMode = it },
                         modifier = Modifier.padding(start = 4.dp).weight(1f))
                     if (switcherPlugins.size > 1 && currentPlugin != null) {
+                        // 换源入口改用首页同款胶囊（原来是一个普通 GlassButton + 原生 DropdownMenu，
+                        // 与首页顶栏、其余页面的材质和层级都不统一）。
                         Box {
-                            GlassButton(currentPlugin.name + " ▾", tone = ButtonTone.Glass, size = ButtonSize.Small) { menuOpen = true }
-                            androidx.compose.material3.DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                switcherPlugins.forEach { p ->
-                                    androidx.compose.material3.DropdownMenuItem(
-                                        text = { Text(if (p.id == currentPlugin.id) "✓ ${p.name}" else p.name) },
+                            app.iduanju.ui.home.HomePickerCapsule(
+                                title = currentPlugin.name,
+                                subLabel = if (switcherPlugins.size > 1) "${switcherPlugins.size} 个片源" else null,
+                                onClick = { menuOpen = true },
+                                onOpenList = { menuOpen = true },
+                            )
+                            GlassMenu(
+                                expanded = menuOpen,
+                                onDismissRequest = { menuOpen = false },
+                                // 插件多时菜单会撑出屏幕：限高 + 可滚动。
+                                scroll = true,
+                            ) {
+                                // 超过 8 个先折叠，避免一次性构建几十个菜单项（与首页顶栏一致）。
+                                val shown = if (showAllSources || switcherPlugins.size <= 8) switcherPlugins else switcherPlugins.take(8)
+                                shown.forEachIndexed { i, p ->
+                                    val on = p.id == currentPlugin.id
+                                    GlassMenuItem(
+                                        text = p.name,
+                                        selected = on,
+                                        staggerIndex = i,
                                         onClick = {
                                             menuOpen = false
-                                            if (filterMode) selectedFilterPluginId = p.id else { selectedRankPluginId = p.id; rankCats.clear() }
+                                            if (on) return@GlassMenuItem
+                                            if (filterMode) selectedFilterPluginId = p.id else {
+                                                selectedRankPluginId = p.id
+                                                selectedGroup = ""
+                                                selectedCatId = ""
+                                                vm.loadedKey = null
+                                            }
                                         },
+                                    )
+                                }
+                                if (!showAllSources && switcherPlugins.size > 8) {
+                                    GlassMenuItem(
+                                        text = "显示全部 ${switcherPlugins.size} 个片源",
+                                        staggerIndex = shown.size,
+                                        onClick = { showAllSources = true },
                                     )
                                 }
                             }
@@ -345,6 +406,17 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                                     val subs = if (eff.any { !it.group.isNullOrBlank() }) eff.filter { it.group?.trim() == g } else eff.filter { it.name.startsWith("$g·") }
                                     if (subs.isNotEmpty()) selectedCatId = subs.first().id
                                 }, Modifier.padding(top = 22.dp))
+                            }
+                            // 分类已就位但一个榜单都没有，或加载结束仍没有分类：
+                            // 两种情况都说明「这个源没有榜单」，必须给出可操作的提示，否则页面一片空白。
+                            val noRankHere = visibleRankSubs.isEmpty() && !loading && err == null &&
+                                (rankCats.isNotEmpty() || PluginCategoryRepository.isResolved(activeRankPlugin?.id.orEmpty()))
+                            if (noRankHere) {
+                                Text(
+                                    "「${activeRankPlugin?.name ?: ""}」没有提供榜单分类，可在右侧切换其他片源。",
+                                    color = c.secondary, fontSize = 13.sp,
+                                    modifier = Modifier.padding(top = 14.dp),
+                                )
                             }
                             if (visibleRankSubs.isNotEmpty()) {
                                 ChipRow(visibleRankSubs, activeRankCat ?: visibleRankSubs.first(), { shortLabel(it) }, { selectedCatId = it.id }, start = 0.dp, modifier = Modifier.padding(top = if (rankGroups.isEmpty()) 18.dp else 12.dp))
@@ -574,7 +646,6 @@ class CategoryState : androidx.lifecycle.ViewModel() {
     val filterPluginId = mutableStateOf("")
     val selectedGroup = mutableStateOf("")
     val selectedCatId = mutableStateOf("")
-    val rankCats = androidx.compose.runtime.mutableStateListOf<app.iduanju.core.hongguo.VideoCategory>()
     val panel = mutableStateOf<HGPanel?>(null)
     val panelErr = mutableStateOf<String?>(null)
     val selected = androidx.compose.runtime.mutableStateMapOf<String, String>()

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import app.iduanju.IdjApp
 import app.iduanju.plugin.PluginStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.withContext
 
 /** 一个首页子榜 Tab：它背后的榜单列表（手机端 SegmentedTabs / 电视端子榜 Chip 共用）。 */
@@ -84,9 +85,25 @@ class HomeFeedState : ViewModel() {
             val first = video.list("", 1)
             video.categories to first
         }
+        // 分类唯一的写入口：仓库同时负责按插件分槽、带版本校验，榜单页读的是同一份。
+        app.iduanju.ui.category.PluginCategoryRepository.prefetch(p.id)
         PluginEditorialCache.categories[p.id] = cats
         val first = (buildPluginSubTabs(p, cats).firstOrNull() as? PluginSubTab.Group)?.boards?.firstOrNull()
         if (first != null && homePage.items.isNotEmpty()) BoardCache.seed(first.id, homePage.items)
+    }
+
+    /**
+     * 下拉刷新：重建分类 + 重载当前板块。
+     *
+     * 之前下拉只调 `BoardCache.load(force = true)`，分类缓存一旦写入就不再刷新，
+     * 插件新增/删除榜单后必须杀掉进程才能看到。刷新是用户「我要最新数据」的明确意图，
+     * 这里顺手把分类失效并重拉。
+     */
+    suspend fun refreshAll(p: PluginStore.Installed, boards: List<BoardSpec>) {
+        app.iduanju.ui.category.PluginCategoryRepository.invalidate(p.id)
+        app.iduanju.ui.category.PluginCategoryRepository.load(p.id)
+        // 分类换了之后子分类可能整体变化，交给 UI 依据缓存变化重新组合；这里只保证数据新鲜。
+        boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll()
     }
 
     /** 榜单首页数据（原 BoardCache.load），返回进行中的任务。 */

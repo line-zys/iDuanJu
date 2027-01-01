@@ -313,6 +313,9 @@ class SettingsStore(ctx: Context) {
         if (next == homeHidden) return
         homeHidden = next
         writeStringList(KEY_HOME_HIDDEN, next.sorted())
+        // 顶栏标题 / 子分类表的 remember key 依赖这个版本号：
+        // 以前只有首页胶囊自己的回调会 bump，从频道 sheet 收起/展开的源不会立刻刷新。
+        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun setHomeHiddenBatch(keys: Collection<String>, hidden: Boolean) {
@@ -322,6 +325,7 @@ class SettingsStore(ctx: Context) {
         if (next == homeHidden) return
         homeHidden = next
         writeStringList(KEY_HOME_HIDDEN, next.sorted())
+        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun clearHomeHidden() {
@@ -397,6 +401,7 @@ class SettingsStore(ctx: Context) {
         if (clean.isEmpty()) next.remove(key) else next[key] = clean
         homeAliases = next
         writeStringMap(KEY_HOME_ALIASES, next)
+        app.iduanju.ui.home.bumpHomeAliasVersion()
     }
 
     fun setHomeAliasesBulk(incoming: Map<String, String>) {
@@ -650,7 +655,11 @@ class SettingsStore(ctx: Context) {
             if (t.startsWith("builtin:")) return t.removePrefix("builtin:")
             if (t.startsWith("plugin:")) return t
             if (t in setOf("hongguo", "channels", "manga", "novel", "music")) return t
-            return "plugin:$t"
+            // 首页插件的 key 是 "plugin:${id}"。调用方有时传的是短 id（老数据 / 备份导入 /
+            // 第三方同步），直接拼 "plugin:$t" 会和顶栏条目永远对不上，于是「加入文件夹」
+            // 在菜单里点完没反应。这里做一次归一：已经能匹配到已安装插件就直接用。
+            val byId = runCatching { app.iduanju.IdjApp.instance.plugins.plugins.firstOrNull { it.id == t } }.getOrNull()
+            return if (byId != null) "plugin:${byId.id}" else "plugin:$t"
         }
     }
 

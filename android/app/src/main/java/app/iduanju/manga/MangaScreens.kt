@@ -219,6 +219,11 @@ fun MangaHomePage(onOpen: (String) -> Unit) {
         }
     }
 
+    // 让首页顶栏知道这个页面滚动了。阈值与列表页统一（12px），
+    // 不再用「滚过 2 行」这种和别处语义不同的口径，否则顶栏会忽隐忽现。
+    app.iduanju.ui.home.ReportScrolled {
+        grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > 12
+    }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

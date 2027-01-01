@@ -262,7 +262,8 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     GlassPullToRefresh(refreshing, {
         if (!refreshing) scope.launch {
             refreshing = true
-            try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
+            // 刷新是用户「要最新数据」的明确意图：同时重建分类，否则插件更换榜单后永远看不到。
+            try { feed.refreshAll(p, boards) } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {

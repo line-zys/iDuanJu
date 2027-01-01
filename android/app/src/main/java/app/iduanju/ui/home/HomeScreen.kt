@@ -275,7 +275,15 @@ internal fun rootBottomInset(): Dp =
     WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + if (LocalLayoutMetrics.current.useRail) 8.dp else 88.dp
 
 @Composable
-fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay: (String) -> Unit = {}, onOpenManga: (String) -> Unit = {}, onImmersiveChanged: (Boolean) -> Unit = {}) {
+fun HomeScreen(
+    onOpenDetail: (String) -> Unit,
+    onSearch: () -> Unit = {},
+    /** 带初始查询的搜索（首页热搜词点击）。缺省回退到普通 [onSearch]。 */
+    onSearchQuery: (String) -> Unit = { _ -> onSearch() },
+    onPlay: (String) -> Unit = {},
+    onOpenManga: (String) -> Unit = {},
+    onImmersiveChanged: (Boolean) -> Unit = {},
+) {
     val c = IdjThemeColors
     val settings = IdjApp.instance.settings
     val allManageable by remember { derivedStateOf { allManageableHomePages() } }
@@ -335,7 +343,9 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
             override fun onPostScroll(consumed: Offset, available: Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): Offset {
                 val page = current
-                if (page.target != HomeSource.manga && page.target != HomeSource.novel) return Offset.Zero
+                // 只跟踪「自己不上报滚动」的页面。漫画页已接 ReportScrolled，
+                // 两条路径同时写 scrolled[key] 会让吸顶状态来回抖动（阈值语义还完全不同）。
+                if (page.target != HomeSource.novel) return Offset.Zero
                 val v = ((offsets[page.key] ?: 0f) - consumed.y).coerceAtLeast(0f)
                 offsets[page.key] = v
                 if ((scrolled[page.key] == true) != (v > threshold)) scrolled[page.key] = v > threshold
@@ -368,7 +378,9 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
         val metrics = LocalLayoutMetrics.current
         Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
-            if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp)) {
+            // 顶栏：滚动后进入吸顶态（dsPinned 画上一条底色 + 发丝线）。
+            // 之前这里没有视觉分隔，配合网格页缺失的滚动回报，顶栏会「凭空消失」，看着像串层。
+            if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp).padding(bottom = 2.dp)) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 // 统一按顶栏条目数判定（原来混用 allManageable.size，与显示的数字不一致）。
                 val hasCustomChannels = topEntries.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
@@ -376,12 +388,17 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                 // 避免出现「有 8 个源但收起成 4 个还显示频道 4」的矛盾。
                 val channelCount = topEntries.size
                 val channelBtnLabel = if (hasCustomChannels) "频道 $channelCount" else "频道"
-                val activeEntryToken = topEntries.firstOrNull { e ->
-                    when (e) {
-                        is HomeTopEntry.Source -> e.page.key == current.key
-                        is HomeTopEntry.Folder -> e.members.any { it.key == current.key }
-                    }
-                }?.token
+                // 同一个源可能同时属于多个文件夹。以前用 firstOrNull 取第一个命中，
+                // 结果从 A 文件夹点进某个源、顶栏却显示 B 文件夹名。
+                // 现在优先用「最近一次实际进入的文件夹」（enterFolder 会写 lastActiveKey），
+                // 无法判断时才退回第一个命中项。
+                val containing = topEntries.filterIsInstance<HomeTopEntry.Folder>()
+                    .filter { e -> e.members.any { it.key == current.key } }
+                val activeEntryToken = (containing.firstOrNull { it.folder.lastActiveKey == current.key }
+                    ?: containing.firstOrNull())?.token
+                    ?: topEntries.firstOrNull { e ->
+                        e is HomeTopEntry.Source && e.page.key == current.key
+                    }?.token
                 val deviceAuth = rememberDeviceAuth(
                     onUnavailable = { homeToast = it },
                     onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
@@ -549,43 +566,26 @@ fun HomeScreen(onOpenDetail: (String) -> Unit, onSearch: () -> Unit = {}, onPlay
                             onEditFolder = { editingFolder = it },
                             onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                             onManageChannels = { HomeChannelSheetOpen.value = true },
-                            onSearch = onSearch,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(0.95f),
                         )
-                        // 中间搜索胶囊：图标 + 文件夹内搜索时才出现的范围徽标。
-                        // 之前只有图标，用户看不出搜索是全局还是当前文件夹（SearchFolderJump 的语义不可见）。
                         val searchScope = activeFolderEntry
-                        Box(
-                            Modifier
-                                .heightIn(min = 40.dp)
-                                .ymControlSurface(CircleShape, floating = true)
-                                .clip(CircleShape)
-                                .testTag("home.search")
-                                .semantics {
-                                    contentDescription = searchScope?.let { "在「${it.folder.name}」${it.members.size} 个片源中搜索" } ?: "搜索"
-                                }
-                                .pressClick(
-                                    0.97f,
-                                    label = searchScope?.let { "在「${it.folder.name}」内搜索" } ?: "搜索",
-                                ) {
-                                    // 不在文件夹里就清掉残留范围，避免下次搜索仍被限制在旧文件夹。
-                                    SearchFolderJump.folderId = searchScope?.folder?.id
-                                    onSearch()
-                                }
-                                .padding(horizontal = if (searchScope != null) 10.dp else 12.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Filled.Search, null, tint = if (searchScope != null) c.accent else c.text, modifier = Modifier.size(18.dp))
-                            if (searchScope != null) {
-                                Text(
-                                    "…",
-                                    color = c.accent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(start = 2.dp),
-                                )
-                            }
-                        }
+                        // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词，点词直接搜索。
+                        HomeSearchBar(
+                            scopeLabel = searchScope?.folder?.name,
+                            // 热搜跟随当前片源：插件页取该插件，内置页取当前主页面对应的插件。
+                            preferredPluginId = (current.target as? PluginStore.Installed)?.id,
+                            onClick = {
+                                SearchFolderJump.folderId = searchScope?.folder?.id
+                                onSearch()
+                            },
+                            onPickHotWord = { word ->
+                                SearchFolderJump.folderId = searchScope?.folder?.id
+                                // 直接把热搜词带进搜索页
+                                onSearchQuery(word)
+                            },
+                            // 搜索框拿剩余空间，但设置下限避免窄屏被压成窄条
+                            modifier = Modifier.weight(1f).widthIn(min = 148.dp),
+                        )
                         HomeChannelsCapsule(
                             label = if (hasCustomChannels) "频道 $channelCount" else "频道",
                             highlighted = hasCustomChannels,

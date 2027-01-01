@@ -136,7 +136,28 @@ internal val HomeChannelSheetOpen = mutableStateOf(false)
 /** Sub-tab chosen from the 频道 sheet, per home page label. */
 object HomeSubSel { val map = androidx.compose.runtime.mutableStateMapOf<String, Int>() }
 /** One-shot request from another tab (我的 → Telegram 频道 / 漫画) to show a home source page. */
-object HomeJump { var label by androidx.compose.runtime.mutableStateOf<String?>(null) }
+object HomeJump {
+    var label by androidx.compose.runtime.mutableStateOf<String?>(null)
+
+    /**
+     * 首页热搜词点击后带入搜索页的初始查询。
+     *
+     * 用「通道」而不是 kotlin object 字段：字段在「写入 → 导航 → 消费」之间是全局可见的，
+     * 导航被节流/失败时旧值会残留，下次从任何地方打开搜索页都会莫名其妙自动搜一次。
+     * 用 capacity=1 的 Channel 保证：只有真正进入搜索页的那一次被取走，取不到就是没有。
+     */
+    private val queryChannel = kotlinx.coroutines.channels.Channel<String>(
+        capacity = kotlinx.coroutines.channels.Channel.CONFLATED,
+    )
+
+    /** 投递一次待执行的搜索词（后写的覆盖先写的，符合用户「最后点的那条」预期）。 */
+    fun pushPendingQuery(q: String) {
+        if (q.isNotBlank()) queryChannel.trySend(q.trim())
+    }
+
+    /** 取走一次待执行的搜索词；没有则返回 null。 */
+    fun takePendingQuery(): String? = queryChannel.tryReceive().getOrNull()
+}
 
 private enum class HomeChannelBucket(val label: String) {
     SHORTDRAMA("短剧插件"),
