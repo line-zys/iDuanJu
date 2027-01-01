@@ -103,8 +103,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -321,7 +319,6 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     val useTwoPane = isTabletLandscape && d != null
     val usePortraitEditorial = !useTwoPane && isTabletPortrait && d != null
     val isTabletLayout = useTwoPane || usePortraitEditorial
-    val haze = remember { HazeState() }
     val detailBackdrop = rememberGlassBackdrop(c.bg)
 
     val backCorner = if (reduceMotion) 0.dp else (24.dp * predictiveBackProgress.value)
@@ -344,8 +341,7 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
     ) {
         Box(
             Modifier.fillMaxSize()
-                .glassBackdropSource(detailBackdrop, c.bg)
-                .then(if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier),
+                .glassBackdropSource(detailBackdrop, c.bg),
             contentAlignment = Alignment.TopCenter,
         ) {
             when {

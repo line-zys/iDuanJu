@@ -1,5 +1,7 @@
 package app.iduanju.ui.category
 
+import app.iduanju.ui.components.rememberGlassBackdrop
+import app.iduanju.ui.components.glassBackdropSource
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -35,7 +37,6 @@ import app.iduanju.core.hongguo.HGSeries
 import app.iduanju.ui.components.CoverGlassNavBar
 import app.iduanju.ui.components.CoverHeaderBackdrop
 import app.iduanju.ui.components.ErrorState
-import app.iduanju.ui.components.GlassIconButton
 import app.iduanju.ui.components.GlassSpinner
 import app.iduanju.ui.components.GlassTextButton
 import app.iduanju.ui.components.LocalLayoutMetrics
@@ -43,11 +44,8 @@ import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.Motion
 import app.iduanju.ui.components.PosterSkeleton
 import app.iduanju.ui.components.continuitySharedElement
-import app.iduanju.ui.components.dsPinned
 import app.iduanju.ui.home.BoardSpec
 import app.iduanju.ui.theme.IdjThemeColors
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -131,7 +129,6 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val full: LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    val haze = remember { HazeState() }
     val backCorner = if (reduceMotion) 0.dp else (24.dp * predictiveBackProgress.value)
 
     Box(
@@ -152,6 +149,10 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
     ) {
         // 榜单头部：用榜首封面做模糊背景，顶部圆形玻璃返回按钮 + 白色大标题（对标参考图）。
         val heroCover = items.firstOrNull()?.cover
+        // 页面自己的 backdrop：只录制「封面背景 + 榜单网格」，不包含吸顶导航栏，
+        // 否则标题胶囊会采样到自己（之前回退到根 backdrop 永远走 fallback）。
+        val pageBackdrop = rememberGlassBackdrop(c.bg)
+        Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop, c.bg)) {
         CoverHeaderBackdrop(
             coverUrl = heroCover,
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(230.dp),
@@ -160,8 +161,7 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
         LazyVerticalGrid(
             GridCells.Fixed(cols),
             Modifier
-                .fillMaxSize()
-                .then(if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier),
+                .fillMaxSize(),
             state = grid,
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop + 68.dp, bottom = bottom + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -185,13 +185,16 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
                 }
             }
         }
+        }
 
         CoverGlassNavBar(
             title = board.title,
             onBack = onBack,
+            backdrop = pageBackdrop,
             titleAlpha = 1f,
             pinned = pinned,
-            titleColor = if (pinned) c.text else Color.White,
+            titleColor = c.text,
+            heroTitleColor = if (heroCover.isNullOrBlank()) c.text else Color.White,
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }

@@ -429,6 +429,7 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
     val list = rememberLazyListState()
     val pinAt = with(LocalDensity.current) { 60.dp.toPx() }
     val pinned by remember(pinAt) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > pinAt } }
+    val navTitleAlpha by animateFloatAsState(if (pinned) 1f else 0f, Motion.fade(), label = "mangaNav")
     val chapters = remember(detail, asc) { detail?.chapters.orEmpty().let { if (asc) it else it.reversed() } }
     val maxWidth = LocalLayoutMetrics.current.detailMaxWidth
     val pageBackdrop = rememberGlassBackdrop(c.bg)
@@ -504,7 +505,7 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
             title = shown.title,
             onBack = onBack,
             backdrop = pageBackdrop,
-            titleAlpha = if (pinned) 1f else 0f,
+            titleAlpha = navTitleAlpha,
             pinned = pinned,
             titleColor = c.text,
             modifier = Modifier.align(Alignment.TopCenter),

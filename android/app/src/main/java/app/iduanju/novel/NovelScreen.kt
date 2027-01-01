@@ -677,6 +677,7 @@ fun NovelScreen(
         Modifier
             .fillMaxSize()
             .then(if (embedded && shelf && !searching) Modifier else Modifier.dsAmbient(cool = !shelf || searching))
+            .then(if (embedded) Modifier.padding(top = app.iduanju.ui.components.LocalHomeHeaderInset.current) else Modifier)
             .then(if ((!embedded || isRootTab) && shelf && !searching) Modifier.statusBarsPadding() else Modifier)
     ) {
         val list = if (searching) searchList else rankList

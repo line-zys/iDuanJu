@@ -34,11 +34,10 @@ data class ClearGlassSpec(
 internal fun clearGlassSpecFor(strength: Float, isSheet: Boolean = false): ClearGlassSpec {
     val s = strength.coerceIn(0f, 1f)
     val glassA = 0.24f - 0.14f * s
-    val frostA = 0.12f - 0.06f * s
     return if (isSheet) {
-        ClearGlassSpec(blurRadius = 26.dp, glassAlpha = (glassA + 0.38f).coerceAtMost(0.78f), frostAlpha = frostA + 0.04f, rimAlpha = 0.24f)
+        ClearGlassSpec(blurRadius = 26.dp, glassAlpha = (glassA + 0.38f).coerceAtMost(0.78f), rimAlpha = 0.24f)
     } else {
-        ClearGlassSpec(blurRadius = 20.dp, glassAlpha = glassA, frostAlpha = frostA, rimAlpha = 0.34f)
+        ClearGlassSpec(blurRadius = 20.dp, glassAlpha = glassA, rimAlpha = 0.34f)
     }
 }
 
@@ -74,7 +73,9 @@ fun Modifier.clearGlassSurface(
         val rim = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
         return this
             .shadow(shadowElevation, shape, ambientColor = Color.Black.copy(alpha = 0.28f), spotColor = Color.Black.copy(alpha = 0.28f))
-            .clip(shape).background(fill).border(0.8.dp, rim, shape)
+            .clip(shape).background(fill)
+            .then(if (tint.alpha > 0f) Modifier.background(tint) else Modifier)
+            .border(0.8.dp, rim, shape)
     }
 
     // 液态玻璃：真实折射/模糊。必须用「内容专属」的 backdrop（顶栏用 pager 的 backdrop）。
@@ -82,12 +83,18 @@ fun Modifier.clearGlassSurface(
     if (material == GlassMaterial.LIQUID && liquidBackdrop != null && GlassRenderSafety.canUseAgsl &&
         shape is CornerBasedShape && GlassStylePref.blurMode != GlassBlurMode.OFF
     ) {
-        val panelTint = if (panel) (if (isDark) Color(0xFFEFF3FF).copy(alpha = 0.42f) else Color(0xFFEFF3FF).copy(alpha = 0.34f)) else Color.Transparent
+        val panelTint = if (panel) {
+            if (isDark) Color(0xFF1E1E26).copy(alpha = 0.62f) else Color(0xFFEFF3FF).copy(alpha = 0.34f)
+        } else Color.Transparent
+        // 面板档必须保留密度，调用方额外 tint 时与 panelTint 叠加而不是覆盖掉。
+        val surfaceTint = if (panel) {
+            panelTint.copy(alpha = (panelTint.alpha + tint.alpha * (1f - panelTint.alpha)).coerceAtMost(1f))
+        } else tint
         return this.liquidGlass(
             backdrop = liquidBackdrop,
             shape = shape,
             dark = isDark,
-            tint = if (tint.alpha > 0f) tint else panelTint,
+            tint = surfaceTint,
             shadow = shadowElevation > 0.dp,
             shadowRadius = shadowElevation,
             strength = GlassStylePref.strength,
@@ -98,17 +105,26 @@ fun Modifier.clearGlassSurface(
     // 毛玻璃 / 无 backdrop 的液态退化：haze 磨砂 + 玻璃着色 + 高光边。
     val blur = material == GlassMaterial.FROSTED && src != null &&
         GlassRenderSafety.canUseHazeBlur && GlassStylePref.blurMode != GlassBlurMode.OFF
-    val baseAlpha = when {
-        blur -> if (isDark) 0.16f else 0.10f
-        material == GlassMaterial.LIQUID -> if (isDark) 0.30f + spec.glassAlpha else 0.40f + spec.glassAlpha
-        else -> if (isDark) 0.52f else 0.86f
+    // 夜间走烟熏暗玻璃：深色底 + 压暗模糊内容 + 极低白纱/亮边；白天保持清透。
+    // 夜间烟熏玻璃：去掉白色薄雾/白纱层，只用深色半透明底压暗透上来的内容，
+    // 形状交给极细的暗亮边。白天保留很轻的玻璃底，不再叠整片白雾渐变。
+    val baseColor = when {
+        isDark && blur -> Color(0xFF0A0A0F).copy(alpha = if (panel) 0.68f else 0.56f)
+        isDark -> Color(0xFF101016).copy(alpha = 0.64f)
+        blur -> Color.White.copy(alpha = 0.10f)
+        material == GlassMaterial.LIQUID -> Color.White.copy(alpha = (0.40f + spec.glassAlpha).coerceAtMost(0.96f))
+        else -> Color.White.copy(alpha = 0.86f)
     }
-    val baseColor = (if (isDark) c.bg else Color.White).copy(alpha = baseAlpha.coerceAtMost(0.96f))
-    val glassColor = Color.White.copy(alpha = spec.glassAlpha + if (panel) 0.20f else 0f)
+    val glassColor = if (isDark) {
+        Color(0xFF1A1A22).copy(alpha = if (panel) 0.20f else 0.06f)
+    } else {
+        Color.White.copy(alpha = spec.glassAlpha * 0.55f + if (panel) 0.18f else 0f)
+    }
+    val rimA = if (isDark) 0.08f else spec.rimAlpha * 0.8f
     val rimBrush = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = spec.rimAlpha),
-        0.45f to Color.White.copy(alpha = spec.rimAlpha * 0.28f),
-        1f to c.accent.copy(alpha = spec.rimAlpha * 0.45f),
+        0f to Color.White.copy(alpha = rimA),
+        0.45f to Color.White.copy(alpha = rimA * 0.22f),
+        1f to Color.White.copy(alpha = if (isDark) 0f else rimA * 0.35f),
     )
     return this
         .shadow(
@@ -122,17 +138,10 @@ fun Modifier.clearGlassSurface(
         .then(
             if (blur) Modifier.hazeEffect(
                 src!!,
-                HazeStyle(if (isDark) Color(0x220B0B0F) else Color(0x1AFFFFFF), emptyList(), spec.blurRadius, noiseFactor = spec.noiseFactor),
+                HazeStyle(if (isDark) Color(0x9907070C) else Color(0x0DFFFFFF), emptyList(), spec.blurRadius, noiseFactor = spec.noiseFactor),
             ) else Modifier
         )
         .background(glassColor)
-        .background(
-            Brush.verticalGradient(
-                0f to Color.White.copy(alpha = spec.frostAlpha + (if (isDark) 0.04f else 0.10f)),
-                0.55f to Color.White.copy(alpha = spec.frostAlpha * 0.35f),
-                1f to Color.Transparent,
-            ),
-        )
         .then(if (tint.alpha > 0f) Modifier.background(tint) else Modifier)
         .border(0.8.dp, rimBrush, shape)
 }

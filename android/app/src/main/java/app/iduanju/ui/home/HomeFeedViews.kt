@@ -198,7 +198,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val tabs = remember(p.id, cats) { buildPluginSubTabs(p, cats.orEmpty()) }
     if (!bootstrapped && cats == null) {
         val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
+        Column(Modifier.fillMaxSize().padding(top = LocalHomeHeaderInset.current + 12.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
             // 与真 Hero 同高同圆角，避免加载完成时高度跳变。
             // 用 aspectRatio 表达同样的 宽:高 ≈ 1:0.56，不必为了拿 maxWidth 引入 BoxWithConstraints。
             SkeletonBlock(
@@ -709,7 +709,8 @@ private fun ContinueCard(p: WatchProgress, onOpen: (String) -> Unit, onPlay: (Wa
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         Row(Modifier.fillMaxWidth().pressLongClick(0.98f, label = p.title, longLabel = "删除观看记录", onLongClick = { menu = true }) { onOpen(p.seriesId) }
-            .dsCard(18.dp).padding(start = 10.dp, end = 9.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
+            .clearGlassSurface(RoundedCornerShape(18.dp), liveLiquid = false, shadowElevation = 10.dp)
+            .padding(start = 10.dp, end = 9.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Box(Modifier.size(52.dp, 69.dp).clip(RoundedCornerShape(8.dp)).background(c.glass)) {
                 AsyncImage(p.cover, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

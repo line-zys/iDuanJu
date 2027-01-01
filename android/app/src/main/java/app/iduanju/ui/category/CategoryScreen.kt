@@ -380,6 +380,9 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                                 subLabel = if (switcherPlugins.size > 1) "${switcherPlugins.size} 个片源" else null,
                                 onClick = { menuOpen = true },
                                 onOpenList = { menuOpen = true },
+                                // 本页位于根 backdrop 录制区内部，不能回退采样根 backdrop（会自采）。
+                                // 列表页的换源胶囊用静态烟熏玻璃，和其它控件观感一致。
+                                liveLiquid = false,
                             )
                             GlassMenu(
                                 expanded = menuOpen,

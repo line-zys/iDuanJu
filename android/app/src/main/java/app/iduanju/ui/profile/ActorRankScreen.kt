@@ -1,5 +1,6 @@
 package app.iduanju.ui.profile
 
+import app.iduanju.ui.components.LocalHomeHeaderInset
 import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.foundation.Canvas
@@ -185,7 +186,7 @@ fun ActorRankList(bottomPadding: Dp = 24.dp, state: LazyListState = rememberLazy
         }
     }) {
         val shown = list
-        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+        LazyColumn(Modifier.fillMaxSize(), state, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = LocalHomeHeaderInset.current + 8.dp, bottom = bottomPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (header != null) item("header", "header") { header() }
             item("title", "title") {

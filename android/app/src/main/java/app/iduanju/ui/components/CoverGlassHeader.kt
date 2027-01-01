@@ -1,5 +1,9 @@
 package app.iduanju.ui.components
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -9,6 +13,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBackIos
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,9 +72,10 @@ fun CoverCircleButton(
     Box(
         modifier
             .size(size)
+            // 禁用态透明度必须包在玻璃/阴影外层，否则只淡化图标、圆底照样完整显示。
+            .graphicsAlpha(if (enabled) 1f else 0.4f)
             .then(surface)
-            .pressClick(0.92f, enabled = enabled, label = label, onClick = onClick)
-            .graphicsAlpha(if (enabled) 1f else 0.4f),
+            .pressClick(0.92f, enabled = enabled, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, null, tint = tint, modifier = Modifier.size(iconSize))
@@ -93,9 +99,12 @@ fun CoverGlassNavBar(
     titleAlpha: Float = 1f,
     pinned: Boolean = false,
     titleColor: Color = Color.White,
+    heroTitleColor: Color = Color.White,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
     val c = IdjThemeColors
+    val pillAlpha by animateFloatAsState(if (pinned) 1f else 0f, label = "coverNavPill")
+    val animatedTitleColor by animateColorAsState(if (pinned) titleColor else heroTitleColor, label = "coverNavTitle")
     Box(modifier.fillMaxWidth().statusBarsPadding()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 14.dp),
@@ -109,15 +118,17 @@ fun CoverGlassNavBar(
             } else Spacer(Modifier.size(44.dp))
             Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
                 if (title.isNotBlank() && titleAlpha > 0.01f) {
-                    val pill = if (pinned) {
+                    val pill = if (pinned || pillAlpha > 0.01f) {
                         Modifier.clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 10.dp)
+                            .graphicsAlpha(pillAlpha)
                     } else Modifier
                     Text(
                         title,
                         modifier = pill
-                            .then(if (pinned) Modifier.padding(horizontal = 16.dp, vertical = 7.dp) else Modifier)
-                            .graphicsAlpha(titleAlpha),
-                        color = if (pinned) titleColor else titleColor,
+                            .then(if (pinned || pillAlpha > 0.01f) Modifier.padding(horizontal = 16.dp, vertical = 7.dp) else Modifier)
+                            .graphicsAlpha(titleAlpha)
+                            .semantics { heading() },
+                        color = animatedTitleColor,
                         fontSize = 18.sp,
                         lineHeight = 22.sp,
                         fontWeight = FontWeight.ExtraBold,

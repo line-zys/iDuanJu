@@ -73,6 +73,7 @@ internal fun HomePickerCapsule(
     onOpenList: () -> Unit,
     modifier: Modifier = Modifier,
     backdrop: app.iduanju.ui.components.GlassBackdropState? = null,
+    liveLiquid: Boolean = true,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val c = IdjThemeColors
@@ -82,7 +83,7 @@ internal fun HomePickerCapsule(
             // 榜单页用它做换源入口：插件名很长时不能无限撑宽，否则会把「榜单 / 筛选找片」挤窄。
             .widthIn(max = 220.dp)
             // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
-            .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp)
+            .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp, liveLiquid = liveLiquid)
             .clip(CircleShape)
             .pressClick(0.97f, label = "切换：$title", onClick = onClick)
             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),

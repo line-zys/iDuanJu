@@ -394,7 +394,7 @@ fun HomeScreen(
             // 顶栏专属 backdrop：只录制 pager 内容，顶栏胶囊作为 sibling 叠加在其上，
             // 这样液态玻璃采样的是「下方滚动的内容」，绝不会采到自己（之前采到自己 → 退回黑块）。
             val homeBackdrop = rememberGlassBackdrop(c.bg)
-            var headerInset by remember { mutableStateOf(0.dp) }
+            var headerInset by remember { mutableStateOf(52.dp) }
             val density = LocalDensity.current
             // 内容整体延伸到顶栏之下：顶栏悬浮在 pager 上层，滚动内容会从玻璃胶囊下面穿过。
             run {
@@ -635,17 +635,6 @@ fun HomeScreen(
                             }
                         }
                     }
-                    if (homeToast != null) {
-                        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                homeToast!!,
-                                color = c.accent,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
                     if (HomeChannelSheetOpen.value) ChannelSheet(
                         allItems = allManageable,
                         visibleItems = pages,
@@ -663,6 +652,23 @@ fun HomeScreen(
                             }
                         },
                     )
+                }
+                // Toast 是浮层提示，不参与顶栏高度测量：之前放在顶栏 Column 里，
+                // 每次弹出都会改变 headerInset，把整页列表顶下去。
+                homeToast?.let { toast ->
+                    Box(
+                        Modifier.align(Alignment.TopCenter).zIndex(3f)
+                            .padding(top = headerInset + 4.dp, start = 24.dp, end = 24.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            toast,
+                            color = c.accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
+                        )
+                    }
                 }
                 CompositionLocalProvider(LocalHomeHeaderInset provides headerInset) {
                 HorizontalPager(
@@ -846,6 +852,8 @@ private fun AiPage(onOpen: (String) -> Unit) {
             onSelect = { HomeSubSel.map[HomeSource.ai.label] = aiTabs.indexOf(it) },
             modifier = Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 12.dp),
         )
+        // 外层已经按顶栏高度整体下移，子页面不能再加一次 inset，否则 AI 剧顶部会出现双倍空白。
+        CompositionLocalProvider(LocalHomeHeaderInset provides 0.dp) {
         AnimatedContent(
             targetState = sel,
             modifier = Modifier.weight(1f),
@@ -857,6 +865,7 @@ private fun AiPage(onOpen: (String) -> Unit) {
         ) { activeIdx ->
             if (activeIdx == 1) app.iduanju.huangguo.HuangguoFeedPage(onOpen, aiOnly = true)
             else FeedPage(HomeSource.ai, onOpen)
+        }
         }
     }
 }

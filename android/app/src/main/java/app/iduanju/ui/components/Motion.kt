@@ -375,14 +375,19 @@ fun <T> ContinuityCapsuleTabs(
             val src = remember { MutableInteractionSource() }
             Box(
                 Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (isSelected) Color(0xF2F2E3CF)
-                        else if (c.dark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.06f),
+                    // 与顶栏胶囊/底栏统一成同一套玻璃：烟熏暗底 + 低亮边，选中态用主题色薄染。
+                    .clearGlassSurface(
+                        shape = CircleShape,
+                        liveLiquid = false,
+                        tint = if (isSelected) c.accent.copy(alpha = if (c.dark) 0.16f else 0.12f) else Color.Transparent,
+                        shadowElevation = if (isSelected) 8.dp else 4.dp,
                     )
                     .then(
-                        if (isSelected) Modifier
-                        else Modifier.border(1.dp, if (c.dark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f), CircleShape),
+                        if (isSelected) Modifier.border(
+                            0.8.dp,
+                            c.accent.copy(alpha = if (c.dark) 0.42f else 0.30f),
+                            CircleShape,
+                        ) else Modifier
                     )
                     .clickable(src, null, role = Role.Tab) {
                         if (!isSelected) {
@@ -395,7 +400,7 @@ fun <T> ContinuityCapsuleTabs(
             ) {
                 Text(
                     text = label(item),
-                    color = if (isSelected) Color(0xFF17100C) else Color.White.copy(alpha = 0.94f),
+                    color = if (isSelected) c.accent else if (c.dark) Color.White.copy(alpha = 0.94f) else c.text,
                     fontSize = 13.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,

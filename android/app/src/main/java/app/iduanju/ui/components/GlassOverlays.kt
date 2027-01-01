@@ -1,5 +1,6 @@
 package app.iduanju.ui.components
 
+import androidx.compose.ui.draw.shadow
 import android.os.Build
 import android.view.Window
 import android.view.WindowManager
@@ -101,31 +102,26 @@ private fun rememberWindowBlur(): Boolean {
     }
 }
 
-/** Panel fill for overlay windows: translucent over a real window blur, dense where the platform cannot blur.
- * 卡片/气泡不透明度 ([GlassStylePref.bubbleAlpha]) drives the fill density in liquid mode. */
+/** Panel / popover fill: opaque enough to carry text (glass is only for small controls). */
 @Composable
-internal fun overlayPanelFill(windowBlurred: Boolean = true): Color {
-    val c = IdjThemeColors
-    val p = GlassStylePref
-    val windowBlur = rememberWindowBlur()
-    val blur = windowBlurred && windowBlur
-    val liquid = currentGlassMaterial() == GlassMaterial.LIQUID && p.blurMode != GlassBlurMode.OFF
-    return c.sheet.copy(alpha = when {
-        !blur -> (0.72f + 0.28f * p.bubbleAlpha).coerceAtMost(0.985f)
-        liquid -> (0.98f - 0.18f * p.strength).coerceIn(0.55f, 0.985f) * (0.55f + 0.45f * p.bubbleAlpha) + 0.08f * (1f - p.bubbleAlpha)
-        else -> 0.92f
-    })
-}
+@Suppress("UNUSED_PARAMETER")
+internal fun overlayPanelFill(windowBlurred: Boolean = true): Color =
+    IdjThemeColors.sheet.copy(alpha = 0.965f)
 
 @Composable
+@Suppress("UNUSED_PARAMETER")
 fun Modifier.overlaySurface(shape: Shape, windowBlurred: Boolean = true): Modifier {
     val c = IdjThemeColors
     // 「降低透明度」（无障碍）必须保持不透明实色，不走玻璃模糊。
     if (currentGlassMaterial() == GlassMaterial.SOLID) {
         return this.clip(shape).background(solidSurfaceColor()).border(0.8.dp, if (c.dark) Color.White.copy(0.14f) else Color.Black.copy(0.10f), shape)
     }
-    // 液态玻璃档：统一走厚玻璃（模糊 + 玻璃色 + 薄雾 + 高光边），不再画一块近黑实色。
-    return this.clearGlassSurface(shape, shadowElevation = 14.dp, panel = true, liveLiquid = false)
+    // 弹层/底部面板要承托文字：接近不透明的主题面板色 + 细边（半透明玻璃会透出背后内容，灰蒙蒙看不清）。
+    val fill = overlayPanelFill()
+    val rim = if (c.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    return this
+        .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = if (c.dark) 0.45f else 0.12f), spotColor = Color.Black.copy(alpha = if (c.dark) 0.45f else 0.12f))
+        .clip(shape).background(fill).border(0.8.dp, rim, shape)
 }
 
 // MARK: dialog
@@ -359,7 +355,8 @@ fun GlassMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier
             .widthIn(min = 176.dp, max = 320.dp)
-            .clearGlassSurface(shape = MenuShape, shadowElevation = 16.dp, panel = true, liveLiquid = false)
+            // graphicsLayer 必须在 shadow/background/border 外层，否则打开动画只缩放内容、
+            // 背景和边框会瞬间以完整状态闪出。
             .graphicsLayer {
                 if (reduceMotion) {
                     alpha = reducedAlpha
@@ -373,7 +370,11 @@ fun GlassMenu(
                     scaleY = s * (1f + 0.09f * stretch)
                     alpha = p.coerceIn(0f, 1f)
                 }
-            },
+            }
+            .shadow(16.dp, MenuShape, ambientColor = Color.Black.copy(alpha = 0.45f), spotColor = Color.Black.copy(alpha = 0.45f))
+            .clip(MenuShape)
+            .background(c.sheet.copy(alpha = 0.97f))
+            .border(0.8.dp, if (c.dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f), MenuShape),
         offset = offset,
         shape = MenuShape,
         containerColor = Color.Transparent,

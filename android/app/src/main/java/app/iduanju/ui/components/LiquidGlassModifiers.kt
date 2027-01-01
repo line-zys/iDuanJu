@@ -253,10 +253,11 @@ internal class GlassLens(
             s.setFloatUniform("cyan", 0.14f * strength * GlassStylePref.dispersion)
             s.setFloatUniform("saturation", GlassStylePref.saturation)
             s.setColorUniform("tint", tintColor)
-            val rimAlpha = (if (dark) 0.34f else 0.72f) * strength * GlassStylePref.rimLight.coerceIn(0f, 1.5f)
+            // 夜间压暗高光边：纯黑 OLED 上 0.34 的白边会像描白线，收到约 1/3。
+            val rimAlpha = (if (dark) 0.08f else 0.62f) * strength * GlassStylePref.rimLight.coerceIn(0f, 1.5f)
             s.setFloatUniform("rim", 1f, 1f, 1f, rimAlpha)
             val lineVal = if (dark) 1f else 0f
-            val lineAlpha = (if (dark) 0.14f else 0.10f) * strength * GlassStylePref.rimShade.coerceIn(0f, 1.5f)
+            val lineAlpha = (if (dark) 0.03f else 0.08f) * strength * GlassStylePref.rimShade.coerceIn(0f, 1.5f)
             s.setFloatUniform("line", lineVal, lineVal, lineVal, lineAlpha)
             s.setFloatUniform("lineWidth", lineWidth)
             s.setFloatUniform("invHighlightPos", 1f / max(highlight * 0.75f, 0.0001f))
@@ -784,15 +785,22 @@ fun Modifier.liquidGlass(
         val clipRect = remember { RectF() }
 
         // Blend optional tint + strength veil so labels over imagery remain legible.
-        // 与参考库 clearGlass 一致：清透不等于无着色。即使「通透」档 strength≈0.9，
-        // 也保留至少 ~12% 的玻璃本体着色，否则玻璃会彻底透明、看不出边界。
-        val minGlassVeil = if (isDark) 0.14f else 0.11f
-        val veilTintAlpha = ((if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength))
-            .coerceAtLeast(veil * 0.72f)
-            .coerceAtLeast(minGlassVeil)
-        // 参考库 clearGlass 用 12% 白作为玻璃本体着色（glassColor 0x20FFFFFF），
-        // 深色主题同样用白色薄纱，玻璃才会「透而可见」而不是越通透越消失。
-        val veilTint = Color.White.copy(alpha = veilTintAlpha.coerceIn(0f, 0.82f))
+        // 清透不等于无着色，但深色模式靠「烟熏暗底」保底，而不是白色薄纱：
+        // 纯黑 OLED 上叠 14% 白会变成一块灰塑料；改成深灰蓝底约 40–50% 不透明，
+        // 既不会透明消失，又能压暗底栏下方的彩色海报、收住过亮的观感。
+        // 夜间彻底去掉白色薄纱，改成深色烟熏底（约 56–70%）压住彩色海报；
+        // 白天只保留很轻的中性底，不再出现整片白雾。
+        val veilTintAlpha = if (isDark) {
+            (0.56f + 0.14f * (1f - effectiveStrength)).coerceAtLeast(veil * 0.72f)
+        } else {
+            (0.26f * (1f - effectiveStrength)).coerceAtLeast(veil * 0.72f).coerceAtLeast(0.05f)
+        }
+        val veilTint = if (isDark) {
+            Color(0xFF0E0E14).copy(alpha = veilTintAlpha.coerceIn(0f, 0.78f))
+        } else {
+            // 亮色模式保留轻白玻璃底（不再整片白雾，但保证通透档也有可见本体和 veil 生效）。
+            Color.White.copy(alpha = veilTintAlpha.coerceIn(0f, 0.42f))
+        }
         val combinedTint = compositeOverlay(veilTint, compositeOverlay(tint, activeOverlay))
 
         // Clean fallback colors if backdrop has not recorded its first frame yet.
