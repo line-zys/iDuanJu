@@ -72,6 +72,7 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -388,17 +389,22 @@ fun HomeScreen(
     androidx.compose.runtime.CompositionLocalProvider(
         app.iduanju.ui.components.LocalHazeState provides headerHaze,
     ) {
-        Box(Modifier.fillMaxSize().background(c.bg)) {
+        Box(Modifier.fillMaxSize().background(c.bg).then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
             val metrics = LocalLayoutMetrics.current
-            Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
+            // 顶栏专属 backdrop：只录制 pager 内容，顶栏胶囊作为 sibling 叠加在其上，
+            // 这样液态玻璃采样的是「下方滚动的内容」，绝不会采到自己（之前采到自己 → 退回黑块）。
+            val homeBackdrop = rememberGlassBackdrop(c.bg)
+            var headerInset by remember { mutableStateOf(0.dp) }
+            val density = LocalDensity.current
+            // 内容整体延伸到顶栏之下：顶栏悬浮在 pager 上层，滚动内容会从玻璃胶囊下面穿过。
+            run {
                 // 顶栏是完全透明的：不画底色、不画渐变、不画分隔线。
-                // 视觉上的"一条顶栏"完全由下面三个玻璃胶囊提供，内容从胶囊之间和下方透出来。
-                // 这样滚动前后没有任何形态突变（之前吸顶瞬间整条变黑，非常割裂）。
                 if (!immersive) Column(
                     Modifier
-                        // 顶栏本体**不铺任何背景**：内容直接透上来，只有三个胶囊是玻璃材质。
-                        // 之前吸顶时画一条从纯黑渐到透明的遮罩，滚动那一刻整条变黑，
-                        // 和下方内容形成硬边 —— 这就是"一下划太割裂"的来源。
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .zIndex(2f)
+                        .onSizeChanged { headerInset = with(density) { it.height.toDp() } }
                         .padding(top = 6.dp)
                         .padding(bottom = 2.dp),
                 ) {
@@ -526,8 +532,9 @@ fun HomeScreen(
                             onEditFolder = { editingFolder = it },
                             onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                             onManageChannels = { HomeChannelSheetOpen.value = true },
-                            // 左（片源）收窄：1.1 份，把宽度让给搜索框。
-                            modifier = Modifier.weight(1.1f),
+                            // 左右两个侧胶囊等宽，中间搜索框更宽（1 : 1.75 : 1）。
+                            modifier = Modifier.weight(1f),
+                            backdrop = homeBackdrop,
                         )
                         val searchScope = activeFolderEntry
                         // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词（仅作提示），点它只进搜索页。
@@ -540,8 +547,9 @@ fun HomeScreen(
                                 SearchFolderJump.folderId = searchScope?.folder?.id
                                 onSearch()
                             },
-                            // 中间搜索框拉长：1.7 份（左 1.1 / 中 1.7 / 右 1.0）。
-                            modifier = Modifier.weight(1.7f),
+                            // 中间搜索框拉长：1.75 份（左 1 / 中 1.75 / 右 1）。
+                            modifier = Modifier.weight(1.75f),
+                            backdrop = homeBackdrop,
                         )
                         HomeChannelsCapsule(
                             label = if (hasCustomChannels) "频道 $channelCount" else "频道",
@@ -549,6 +557,7 @@ fun HomeScreen(
                             hasFolders = settings.homeFolders.isNotEmpty(),
                             onClick = { HomeChannelSheetOpen.value = true },
                             modifier = Modifier.weight(1f),
+                            backdrop = homeBackdrop,
                         )
                     }
                     Spacer(Modifier.height(6.dp))
@@ -655,10 +664,16 @@ fun HomeScreen(
                         },
                     )
                 }
+                CompositionLocalProvider(LocalHomeHeaderInset provides headerInset) {
                 HorizontalPager(
                     pager,
                     Modifier.fillMaxSize()
-                        // 内容本身作为模糊源；顶栏吸顶时从中采样，得到真正的磨砂效果。
+                        // 内容本身作为顶栏的液态玻璃 backdrop + 毛玻璃 haze 源。
+                        .then(
+                            if (app.iduanju.ui.components.GlassRenderSafety.canUseBackdropBlur)
+                                Modifier.glassBackdropSource(homeBackdrop, c.bg)
+                            else Modifier
+                        )
                         .then(
                             if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur)
                                 Modifier.hazeSource(headerHaze)
@@ -691,6 +706,7 @@ fun HomeScreen(
                             else -> FeedPage(target as HomeSource, onOpenDetail)
                         }
                     }
+                }
                 }
             }
             // 引导层是覆盖式 UI，必须放在内容区之外：
@@ -822,7 +838,7 @@ private fun AiPage(onOpen: (String) -> Unit) {
     val sel = (HomeSubSel.map[HomeSource.ai.label] ?: 0).coerceIn(0, 1)
     val metrics = LocalLayoutMetrics.current
     val reduceMotion = LocalReduceMotion.current
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().padding(top = LocalHomeHeaderInset.current)) {
         ContinuityCapsuleTabs(
             items = aiTabs,
             selected = aiTabs[sel],

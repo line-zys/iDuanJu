@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -71,6 +72,7 @@ internal fun HomePickerCapsule(
     onClick: () -> Unit,
     onOpenList: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: app.iduanju.ui.components.GlassBackdropState? = null,
     leading: (@Composable () -> Unit)? = null,
 ) {
     val c = IdjThemeColors
@@ -80,7 +82,7 @@ internal fun HomePickerCapsule(
             // 榜单页用它做换源入口：插件名很长时不能无限撑宽，否则会把「榜单 / 筛选找片」挤窄。
             .widthIn(max = 220.dp)
             // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
-            .clearGlassSurface(CircleShape, shadowElevation = 8.dp)
+            .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp)
             .clip(CircleShape)
             .pressClick(0.97f, label = "切换：$title", onClick = onClick)
             .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
@@ -125,6 +127,7 @@ internal fun HomeSourceCapsule(
     onNewFolderWithSource: (String) -> Unit,
     onManageChannels: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: app.iduanju.ui.components.GlassBackdropState? = null,
 ) {
     val c = IdjThemeColors
     var open by remember { mutableStateOf(false) }
@@ -136,11 +139,10 @@ internal fun HomeSourceCapsule(
     Box(modifier) {
         Row(
             Modifier
-                .heightIn(min = 40.dp)
-                // 宽度由外层 weight 分配（左胶囊收窄，把宽度让给搜索框），只留一个防塌缩下限。
-                .widthIn(min = 72.dp)
-                // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
-            .clearGlassSurface(CircleShape, shadowElevation = 8.dp)
+                // weight 只给了外层 Box，内层必须 fillMaxWidth 才能撑满分配的宽度。
+                .fillMaxWidth()
+                .height(44.dp)
+                .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp)
                 .clip(CircleShape)
                 .pressClick(0.97f, label = "切换片源：$title") { open = true }
                 .semantics { contentDescription = "home.source" }
@@ -390,15 +392,13 @@ internal fun HomeChannelsCapsule(
     hasFolders: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: app.iduanju.ui.components.GlassBackdropState? = null,
 ) {
     val c = IdjThemeColors
     Row(
         modifier
-            .heightIn(min = 40.dp)
-            // 只留防塌缩下限，宽度由外层 weight 决定。
-            .widthIn(min = 72.dp)
-            // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
-            .clearGlassSurface(CircleShape, shadowElevation = 8.dp)
+            .height(44.dp)
+            .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp)
             .clip(CircleShape)
             .pressClick(0.97f, label = "频道与文件夹", onClick = onClick)
             .semantics { contentDescription = "home.channels" }

@@ -784,8 +784,15 @@ fun Modifier.liquidGlass(
         val clipRect = remember { RectF() }
 
         // Blend optional tint + strength veil so labels over imagery remain legible.
-        val veilTintAlpha = ((if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength)).coerceAtLeast(veil * 0.72f)
-        val veilTint = (if (isDark) Color.Black else Color.White).copy(alpha = veilTintAlpha.coerceIn(0f, 0.82f))
+        // 与参考库 clearGlass 一致：清透不等于无着色。即使「通透」档 strength≈0.9，
+        // 也保留至少 ~12% 的玻璃本体着色，否则玻璃会彻底透明、看不出边界。
+        val minGlassVeil = if (isDark) 0.14f else 0.11f
+        val veilTintAlpha = ((if (isDark) 0.44f else 0.40f) * (1f - effectiveStrength))
+            .coerceAtLeast(veil * 0.72f)
+            .coerceAtLeast(minGlassVeil)
+        // 参考库 clearGlass 用 12% 白作为玻璃本体着色（glassColor 0x20FFFFFF），
+        // 深色主题同样用白色薄纱，玻璃才会「透而可见」而不是越通透越消失。
+        val veilTint = Color.White.copy(alpha = veilTintAlpha.coerceIn(0f, 0.82f))
         val combinedTint = compositeOverlay(veilTint, compositeOverlay(tint, activeOverlay))
 
         // Clean fallback colors if backdrop has not recorded its first frame yet.

@@ -125,7 +125,7 @@ fun Modifier.overlaySurface(shape: Shape, windowBlurred: Boolean = true): Modifi
         return this.clip(shape).background(solidSurfaceColor()).border(0.8.dp, if (c.dark) Color.White.copy(0.14f) else Color.Black.copy(0.10f), shape)
     }
     // 液态玻璃档：统一走厚玻璃（模糊 + 玻璃色 + 薄雾 + 高光边），不再画一块近黑实色。
-    return this.clearGlassSurface(shape, shadowElevation = 14.dp, panel = true)
+    return this.clearGlassSurface(shape, shadowElevation = 14.dp, panel = true, liveLiquid = false)
 }
 
 // MARK: dialog
@@ -359,7 +359,7 @@ fun GlassMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier
             .widthIn(min = 176.dp, max = 320.dp)
-            .clearGlassSurface(shape = MenuShape, shadowElevation = 16.dp, panel = true)
+            .clearGlassSurface(shape = MenuShape, shadowElevation = 16.dp, panel = true, liveLiquid = false)
             .graphicsLayer {
                 if (reduceMotion) {
                     alpha = reducedAlpha

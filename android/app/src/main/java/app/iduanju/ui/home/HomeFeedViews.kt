@@ -1,5 +1,6 @@
 package app.iduanju.ui.home
 
+import app.iduanju.ui.components.LocalHomeHeaderInset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.semantics.contentDescription
@@ -161,7 +162,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 16.dp)) {
             if (subs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             // 常驻：任何片源下都显示「继续观看」（以前只有红果/首个插件源才显示，换源就消失）。
@@ -266,7 +267,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             try { feed.refreshAll(p, boards) } finally { refreshing = false }
         }
     }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(bottom = rootBottomInset() + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 16.dp)) {
             if (tabs.size > 1) item("tabs", "tabs") { subTabs(Modifier.padding(horizontal = metrics.pagePadding).padding(bottom = 16.dp)) }
             item("hero", "hero") { FeedHero(boards.firstOrNull(), onOpen) }
             // 常驻：换到任何插件源都保留「继续观看」，不再依赖 isPrimary。

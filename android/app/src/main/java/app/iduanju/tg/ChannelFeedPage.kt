@@ -1,5 +1,6 @@
 package app.iduanju.tg
 
+import app.iduanju.ui.components.LocalHomeHeaderInset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -119,7 +120,7 @@ fun ChannelFeedPage(onPlay: (String) -> Unit) {
     LaunchedEffect(Unit) { if (store.visible(adult).all { store.posts[it.id].isNullOrEmpty() }) store.refresh(null, adult) }
 
     GlassPullToRefresh(refreshing, { if (!refreshing) scope.launch { refreshing = true; try { store.refresh(only, adult) } finally { refreshing = false } } }, Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(bottom = rootBottomInset() + 16.dp)) {
+        LazyColumn(Modifier.fillMaxSize(), list, contentPadding = PaddingValues(top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 16.dp)) {
             item("bar", "bar") {
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (store.loading.isEmpty()) "${feed.total} 条 · 已屏蔽 ${feed.blocked}" else "刷新中…", color = c.secondary, fontSize = 12.sp)

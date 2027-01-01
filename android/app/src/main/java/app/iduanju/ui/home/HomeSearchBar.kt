@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -67,6 +68,7 @@ internal fun HomeSearchBar(
     preferredPluginId: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: app.iduanju.ui.components.GlassBackdropState? = null,
 ) {
     val c = IdjThemeColors
     val reduceMotion = LocalReduceMotion.current
@@ -83,11 +85,8 @@ internal fun HomeSearchBar(
 
     Row(
         modifier
-            .heightIn(min = 44.dp)
-            // 搜索框要拉长，这里只留一个防塌缩下限。
-            .widthIn(min = 96.dp)
-            // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
-            .clearGlassSurface(CircleShape, shadowElevation = 8.dp)
+            .height(44.dp)
+            .clearGlassSurface(CircleShape, backdrop = backdrop, shadowElevation = 8.dp)
             .clip(CircleShape)
             .semantics {
                 contentDescription = scopeLabel?.let { "在「$it」内搜索，正在热播：${current.orEmpty()}" }

@@ -1,5 +1,6 @@
 package app.iduanju.ui.home
 
+import app.iduanju.ui.components.LocalHomeHeaderInset
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -166,7 +167,7 @@ fun FeedGrid(key: String, cats: List<Pair<String, String>>, load: (String, Int) 
             modifier = Modifier.fillMaxSize(),
         ) {
             LazyVerticalGrid(GridCells.Fixed(cols), state = grid, modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = rootBottomInset() + 56.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = LocalHomeHeaderInset.current, bottom = rootBottomInset() + 56.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (cats.size > 1) item("chips", full, "chips") {
                     CategoryChips(cats, safeSel, chips) { i ->
