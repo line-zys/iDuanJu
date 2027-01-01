@@ -142,15 +142,16 @@ fun Modifier.dsCard(radius: Dp = 20.dp): Modifier {
             .then(if (!c.dark) Modifier.shadow(12.dp, s, ambientColor = c.shadowSoft, spotColor = Color.Black.copy(0.08f)) else Modifier)
             .frostedSurface(s)
     }
+    // 普通内容卡片：参考 contact_tile 的做法 —— 半透明白面 + 细亮边，不叠重模糊（海报与文字更清楚，也更省电）。
     return this
         .then(if (!c.dark) Modifier.shadow(12.dp, s, ambientColor = c.shadowSoft, spotColor = Color.Black.copy(0.08f)) else Modifier)
-        .clip(s).background(c.card)
+        .clip(s).background(if (c.dark) Color.White.copy(alpha = 0.08f) else Color.White.copy(alpha = 0.86f))
         .drawWithContent {
             drawContent()
             val sw = 1.2.dp.toPx()
             val cr = radius.toPx()
             drawRoundRect(
-                color = c.cardBorder,
+                color = if (c.dark) Color.White.copy(alpha = 0.12f) else c.cardBorder,
                 topLeft = Offset(sw / 2f, sw / 2f),
                 size = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw),
                 cornerRadius = androidx.compose.ui.geometry.CornerRadius(cr, cr),

@@ -38,6 +38,7 @@ import app.iduanju.ui.components.YMTabGlyph
 import app.iduanju.ui.components.YMTabIcon
 import app.iduanju.ui.components.glassLensWarp
 import app.iduanju.ui.components.ymDockSurface
+import app.iduanju.ui.components.clearGlassSurface
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
@@ -852,7 +853,7 @@ private fun SwipeableGlassTabBar(
                         scaleX = dockPressScale
                         scaleY = dockPressScale
                     }
-                    .ymDockSurface(DockPillShape, shadowElevation = 18.dp)
+                    .clearGlassSurface(DockPillShape, shadowElevation = 18.dp)
                     .padding(5.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {

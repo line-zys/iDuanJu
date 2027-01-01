@@ -41,7 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.pressClick
-import app.iduanju.ui.components.ymDockSurface
+import app.iduanju.ui.components.clearGlassSurface
 import app.iduanju.ui.theme.IdjThemeColors
 import kotlinx.coroutines.delay
 
@@ -86,9 +86,8 @@ internal fun HomeSearchBar(
             .heightIn(min = 44.dp)
             // 搜索框要拉长，这里只留一个防塌缩下限。
             .widthIn(min = 96.dp)
-            // 与底栏完全同一个材质函数：液态玻璃档走 real liquidGlass（采样同一 backdrop），
-            // 毛玻璃档走磨砂，实色档走实色。不再是 ymControlSurface 那种黑底。
-            .ymDockSurface(CircleShape, shadowElevation = 8.dp)
+            // 统一清透玻璃材质（与底栏同源）：haze 模糊下方内容 + 12% 玻璃着色 + 薄雾 + 高光边。
+            .clearGlassSurface(CircleShape, shadowElevation = 8.dp)
             .clip(CircleShape)
             .semantics {
                 contentDescription = scopeLabel?.let { "在「$it」内搜索，正在热播：${current.orEmpty()}" }

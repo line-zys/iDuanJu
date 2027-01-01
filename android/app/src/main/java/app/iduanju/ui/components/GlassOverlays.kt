@@ -120,14 +120,12 @@ internal fun overlayPanelFill(windowBlurred: Boolean = true): Color {
 @Composable
 fun Modifier.overlaySurface(shape: Shape, windowBlurred: Boolean = true): Modifier {
     val c = IdjThemeColors
-    val fill = overlayPanelFill(windowBlurred)
-    if (currentGlassMaterial() == GlassMaterial.FROSTED) return this.frostedSurface(shape, alphaScale = 0.9f)
+    // 「降低透明度」（无障碍）必须保持不透明实色，不走玻璃模糊。
     if (currentGlassMaterial() == GlassMaterial.SOLID) {
         return this.clip(shape).background(solidSurfaceColor()).border(0.8.dp, if (c.dark) Color.White.copy(0.14f) else Color.Black.copy(0.10f), shape)
     }
-    val rim = if (c.dark) Color.White.copy(0.08f) else Color.Black.copy(0.06f)
-    return this.clip(shape).background(fill)
-        .border(0.6.dp, rim, shape)
+    // 液态玻璃档：统一走厚玻璃（模糊 + 玻璃色 + 薄雾 + 高光边），不再画一块近黑实色。
+    return this.clearGlassSurface(shape, shadowElevation = 14.dp, panel = true)
 }
 
 // MARK: dialog
@@ -361,7 +359,7 @@ fun GlassMenu(
         onDismissRequest = onDismissRequest,
         modifier = modifier
             .widthIn(min = 176.dp, max = 320.dp)
-            .ymDockSurface(shape = MenuShape, shadowElevation = 16.dp)
+            .clearGlassSurface(shape = MenuShape, shadowElevation = 16.dp, panel = true)
             .graphicsLayer {
                 if (reduceMotion) {
                     alpha = reducedAlpha
