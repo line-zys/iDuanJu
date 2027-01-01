@@ -585,22 +585,17 @@ fun DetailScreen(seriesId: String, onBack: () -> Unit, onPlay: (String, Int) -> 
             reduceMotion -> if (pinned) 1f else 0f
             else -> ((collapseProgress - 0.48f) / 0.42f).coerceIn(0f, 1f)
         }
-        Box(Modifier.fillMaxWidth().dsPinned(pinned || useTwoPane, haze)) {
-            DSNavBar(
-                d?.title ?: "",
-                Modifier.statusBarsPadding().padding(bottom = 6.dp),
-                titleAlpha = topBarTitleAlpha,
-                leading = {
-                    val onHero = !(pinned || isTabletLayout)
-                    GlassIconButton(
-                        Icons.AutoMirrored.Rounded.ArrowBackIos, "返回",
-                        backdrop = null, size = 36.dp, iconSize = 18.dp,
-                        dark = if (onHero) true else c.dark, fallbackAlpha = if (onHero) 0.34f else 0.72f,
-                        onClick = onBack,
-                    )
-                },
-            )
-        }
+        // 封面页悬浮顶栏：圆形玻璃返回按钮 + 白色标题直接压在模糊封面上；
+        // 吸顶后标题垫一枚玻璃胶囊，不再铺一整条黑色/实色导航条。
+        CoverGlassNavBar(
+            title = d?.title ?: "",
+            onBack = onBack,
+            backdrop = detailBackdrop,
+            titleAlpha = topBarTitleAlpha,
+            pinned = pinned || useTwoPane,
+            titleColor = if (!pinned && !useTwoPane) Color.White else c.text,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
 
         // Smooth floating bottom play bar once primary CTA scrolls out of view (phone only)
         AnimatedVisibility(

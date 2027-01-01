@@ -1,5 +1,6 @@
 package app.iduanju.ui.player
 
+import androidx.compose.ui.draw.shadow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
@@ -566,8 +567,11 @@ internal fun CircleBtn(icon: ImageVector, label: String, enabled: Boolean = true
     Box(
         Modifier
             .size(size)
+            .shadow(10.dp, CircleShape, ambientColor = Color.Black.copy(alpha = 0.30f), spotColor = Color.Black.copy(alpha = 0.30f))
             .clip(CircleShape)
-            .background(Color.Black.copy(alpha = 0.28f))
+            .background(Color.Black.copy(alpha = 0.26f))
+            .background(Color.White.copy(alpha = 0.08f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.22f), CircleShape)
             .graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .pressClick(0.90f, enabled = enabled, label = label, onClick = onClick),
         contentAlignment = Alignment.Center,

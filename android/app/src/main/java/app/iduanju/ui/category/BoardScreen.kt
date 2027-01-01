@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -31,7 +32,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.iduanju.core.hongguo.HGSeries
-import app.iduanju.ui.components.DSNavBar
+import app.iduanju.ui.components.CoverGlassNavBar
+import app.iduanju.ui.components.CoverHeaderBackdrop
 import app.iduanju.ui.components.ErrorState
 import app.iduanju.ui.components.GlassIconButton
 import app.iduanju.ui.components.GlassSpinner
@@ -148,42 +150,23 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
             }
             .background(c.bg),
     ) {
+        // 榜单头部：用榜首封面做模糊背景，顶部圆形玻璃返回按钮 + 白色大标题（对标参考图）。
+        val heroCover = items.firstOrNull()?.cover
+        CoverHeaderBackdrop(
+            coverUrl = heroCover,
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(230.dp),
+            alpha = (1f - collapseProgress * 0.9f).coerceIn(0f, 1f),
+        )
         LazyVerticalGrid(
             GridCells.Fixed(cols),
             Modifier
                 .fillMaxSize()
                 .then(if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier),
             state = grid,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop + 56.dp, bottom = bottom + 24.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = statusTop + 68.dp, bottom = bottom + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            item(key = "board-large-title", span = full, contentType = "header") {
-                Text(
-                    text = board.title,
-                    color = c.text,
-                    fontSize = 26.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .padding(top = 4.dp, bottom = 14.dp)
-                        .semantics { heading() }
-                        .graphicsLayer {
-                            if (!reduceMotion) {
-                                val t = collapseProgress
-                                val s = 1f - 0.16f * t
-                                transformOrigin = TransformOrigin(0f, 0.5f)
-                                scaleX = s
-                                scaleY = s
-                                translationY = -12f * t
-                                alpha = (1f - (t / 0.65f)).coerceIn(0f, 1f)
-                            } else {
-                                alpha = if (pinned) 0f else 1f
-                            }
-                        },
-                )
-            }
             itemsIndexed(items, key = { _, s -> s.seriesId }, contentType = { _, _ -> "poster" }) { i, s ->
                 Box(Modifier.animateItem().continuitySharedElement("poster-${s.seriesId}")) {
                     NumberedPosterCell(s, if (board.isRank) i + 1 else null, onOpenDetail)
@@ -203,27 +186,13 @@ fun BoardScreen(board: BoardSpec, onBack: () -> Unit, onOpenDetail: (String) -> 
             }
         }
 
-        val navTitleAlpha = if (reduceMotion) {
-            if (pinned) 1f else 0f
-        } else {
-            ((collapseProgress - 0.45f) / 0.45f).coerceIn(0f, 1f)
-        }
-        Box(Modifier.fillMaxWidth().dsPinned(pinned, haze)) {
-            DSNavBar(
-                title = board.title,
-                modifier = Modifier.statusBarsPadding().padding(bottom = 6.dp),
-                titleAlpha = navTitleAlpha,
-                leading = {
-                    GlassIconButton(
-                        Icons.AutoMirrored.Rounded.ArrowBackIos,
-                        "返回",
-                        backdrop = null,
-                        size = 36.dp,
-                        iconSize = 18.dp,
-                        onClick = onBack,
-                    )
-                },
-            )
-        }
+        CoverGlassNavBar(
+            title = board.title,
+            onBack = onBack,
+            titleAlpha = 1f,
+            pinned = pinned,
+            titleColor = if (pinned) c.text else Color.White,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }

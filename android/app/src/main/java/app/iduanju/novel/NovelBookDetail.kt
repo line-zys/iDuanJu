@@ -449,22 +449,15 @@ internal fun NovelBookDetail(
 /** Own scope, so the title fade recomposes the bar only. */
 @Composable
 private fun DetailNav(title: String, pinned: Boolean, backdrop: GlassBackdropState, onBack: () -> Unit) {
-    val c = IdjThemeColors
     val alpha by animateFloatAsState(if (pinned) 1f else 0f, Motion.fade(), label = "novelDetailNav")
-    Box(Modifier.fillMaxWidth().dsPinned(pinned)) {
-        DSNavBar(
-            title = title,
-            modifier = Modifier.statusBarsPadding().padding(bottom = 6.dp),
-            titleAlpha = alpha,
-            leading = {
-                // over the hero: dark glass + white glyph; pinned: theme glass
-                GlassIconButton(
-                    Icons.AutoMirrored.Rounded.ArrowBackIos, "返回", backdrop = backdrop, size = 36.dp, iconSize = 18.dp,
-                    dark = !pinned || c.dark, fallbackAlpha = if (pinned) 0.70f else 0.30f, onClick = onBack,
-                )
-            },
-        )
-    }
+    CoverGlassNavBar(
+        title = title,
+        onBack = onBack,
+        backdrop = backdrop,
+        titleAlpha = alpha,
+        pinned = pinned,
+        titleColor = if (pinned) IdjThemeColors.text else Color.White,
+    )
 }
 
 @Composable

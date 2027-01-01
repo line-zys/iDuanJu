@@ -431,8 +431,9 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
     val pinned by remember(pinAt) { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > pinAt } }
     val chapters = remember(detail, asc) { detail?.chapters.orEmpty().let { if (asc) it else it.reversed() } }
     val maxWidth = LocalLayoutMetrics.current.detailMaxWidth
+    val pageBackdrop = rememberGlassBackdrop(c.bg)
     Box(Modifier.fillMaxSize().background(c.bg), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().glassBackdropSource(pageBackdrop, c.bg), contentAlignment = Alignment.TopCenter) {
             CoverGlow(shown.cover, p.imageHeaders)
             LazyColumn(
                 Modifier.then(if (maxWidth != Dp.Unspecified) Modifier.widthIn(max = maxWidth) else Modifier).fillMaxSize(),
@@ -499,7 +500,15 @@ fun MangaDetailScreen(id: String, onBack: () -> Unit, onRead: (String, Int, Int)
                 }
             }
         }
-        MangaNav(shown.title, pinned, onBack)
+        CoverGlassNavBar(
+            title = shown.title,
+            onBack = onBack,
+            backdrop = pageBackdrop,
+            titleAlpha = if (pinned) 1f else 0f,
+            pinned = pinned,
+            titleColor = c.text,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
