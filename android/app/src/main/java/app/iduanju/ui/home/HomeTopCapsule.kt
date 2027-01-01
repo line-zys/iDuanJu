@@ -147,32 +147,33 @@ internal fun HomeSourceCapsule(
                 .clip(CircleShape)
                 .pressClick(0.97f, label = "切换片源：$title") { open = true }
                 .semantics { contentDescription = "home.source" }
-                .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                // 收紧两侧内边距与图标尺寸，把横向空间尽量留给片源名。
+                .padding(start = 10.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            AppIconGlyph(Modifier.size(24.dp))
-            Spacer(Modifier.width(8.dp))
-            // 只显示片源名（单行，垂直居中），不再显示「全部榜单」这类子分类副标题。
+            AppIconGlyph(Modifier.size(20.dp))
+            Spacer(Modifier.width(5.dp))
+            // 只显示片源名（单行）。保留末尾省略（宽度够时显示前几字），并给最小文字宽度，
+            // 避免出现只剩「…」三个点的情况；特别窄时宁可夹断首字附近也要看到字形。
             Text(
                 title,
                 color = c.text,
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 lineHeight = 18.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f, fill = false),
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(2.dp))
             Icon(
                 Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 tint = c.secondary,
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(20.dp)
                     .clip(CircleShape)
-                    .pressClick(0.92f, label = "选择片源") { open = true }
-                    .padding(4.dp),
+                    .pressClick(0.92f, label = "选择片源") { open = true },
             )
         }
 

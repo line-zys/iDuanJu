@@ -363,9 +363,9 @@ fun <T> ContinuityCapsuleTabs(
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val selectedIdx = items.indexOf(selected).coerceAtLeast(0)
-    // 沉浸轮播页会提供「图片层」backdrop，芯片直接复用与顶栏相同的液态玻璃；
-    // 其它页面/普通列表没有它，仍然走静态烟熏玻璃。
-    val heroChipBackdrop = LocalHeroChipBackdrop.current
+    // 分类芯片固定用同一套「烟熏玻璃」静态样式（liveLiquid = false）：
+    // 之前有时采样实时 backdrop，遇到深色海报或未就绪就淡到和背景融为一体，
+    // 看起来「有时有胶囊、有时只剩字」。固定底色+细亮边在任何源/海报上都完全一致。
 
     // Duanjuzhijia skin: independent glass pills in a wrapping row (iOS segmented look), no sliding track.
     Row(
@@ -381,10 +381,9 @@ fun <T> ContinuityCapsuleTabs(
                     // 与顶栏胶囊/底栏统一成同一套玻璃：烟熏暗底 + 低亮边，选中态用主题色薄染。
                     .clearGlassSurface(
                         shape = CircleShape,
-                        backdrop = heroChipBackdrop,
-                        liveLiquid = heroChipBackdrop != null,
-                        tint = if (isSelected) c.accent.copy(alpha = if (c.dark) 0.16f else 0.12f) else Color.Transparent,
-                        shadowElevation = 8.dp,
+                        liveLiquid = false,
+                        tint = if (isSelected) c.accent.copy(alpha = if (c.dark) 0.18f else 0.14f) else Color.Transparent,
+                        shadowElevation = 6.dp,
                     )
                     .then(
                         if (isSelected) Modifier.border(

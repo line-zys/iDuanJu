@@ -383,27 +383,11 @@ fun HomeScreen(
     }
 
     val headerHaze = remember { dev.chrisbanes.haze.HazeState() }
-    // 轮播动态取色：按页面 key 缓存目标底色；当前页底色用同一 Animation 平滑过渡，
-    // 共享给页面根背景与轮播底部渐变，两者读同一色值，过渡中也绝不会出现分界线。
-    val heroGroundHolder = remember { HeroGroundHolder(c.bg) }
-    var heroGroundTargets by remember { mutableStateOf<Map<String, Color>>(emptyMap()) }
-    val heroColorSink = remember { { key: String, col: Color? ->
-        heroGroundTargets = if (col == null) heroGroundTargets - key else heroGroundTargets + (key to col)
-    } }
-    val activeHomePageKey = pages.getOrNull(pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))?.key
-    val dynamicGroundOn = c.dark && app.iduanju.ui.theme.DarkBgPref.mode == app.iduanju.ui.theme.DarkBg.HERO
-    val targetGround = (if (dynamicGroundOn && activeHomePageKey != null) heroGroundTargets[activeHomePageKey] else null) ?: c.bg
-    val animatedGround by androidx.compose.animation.animateColorAsState(
-        targetGround,
-        animationSpec = androidx.compose.animation.core.tween(480),
-        label = "homeHeroGround",
-    )
-    androidx.compose.runtime.SideEffect { heroGroundHolder.color = animatedGround }
-    // 模糊源暴露给页面内的卡片/胶囊；首页根背景不铺 statusBarsPadding，让沉浸轮播顶到状态栏下方。
+    // 深色背景固定为 OLED 纯黑（不再做轮播动态取色），模糊源只暴露给磨砂卡片/胶囊。
     androidx.compose.runtime.CompositionLocalProvider(
         app.iduanju.ui.components.LocalHazeState provides headerHaze,
     ) {
-        Box(Modifier.fillMaxSize().drawBehind { drawRect(heroGroundHolder.color) }) {
+        Box(Modifier.fillMaxSize().background(c.bg)) {
             val metrics = LocalLayoutMetrics.current
             // 顶栏专属 backdrop：只录制 pager 内容，顶栏胶囊作为 sibling 叠加在其上，
             // 这样液态玻璃采样的是「下方滚动的内容」，绝不会采到自己（之前采到自己 → 退回黑块）。
@@ -549,8 +533,8 @@ fun HomeScreen(
                             onEditFolder = { editingFolder = it },
                             onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
                             onManageChannels = { HomeChannelSheetOpen.value = true },
-                            // 左右两个侧胶囊等宽，中间搜索框更宽（1 : 1.75 : 1）。
-                            modifier = Modifier.weight(1f),
+                            // 片源胶囊略宽一点，保证名字至少能露出两三个字而不是只剩「…」。
+                            modifier = Modifier.weight(1.3f),
                             backdrop = homeBackdrop,
                         )
                         val searchScope = activeFolderEntry
@@ -564,8 +548,7 @@ fun HomeScreen(
                                 SearchFolderJump.folderId = searchScope?.folder?.id
                                 onSearch()
                             },
-                            // 中间搜索框拉长：1.75 份（左 1 / 中 1.75 / 右 1）。
-                            modifier = Modifier.weight(1.75f),
+                            modifier = Modifier.weight(1.6f),
                             backdrop = homeBackdrop,
                         )
                         HomeChannelsCapsule(
@@ -687,11 +670,7 @@ fun HomeScreen(
                         )
                     }
                 }
-                CompositionLocalProvider(
-                    LocalHomeHeaderInset provides headerInset,
-                    LocalHeroGroundHolder provides heroGroundHolder,
-                    LocalHomeHeroColorSink provides heroColorSink,
-                ) {
+                CompositionLocalProvider(LocalHomeHeaderInset provides headerInset) {
                 HorizontalPager(
                     pager,
                     Modifier.fillMaxSize()
@@ -721,7 +700,7 @@ fun HomeScreen(
                     DisposableEffect(page.key) {
                         onDispose { if (page.key != current.key) scrolled[page.key] = false }
                     }
-                    CompositionLocalProvider(LocalFeedScrolled provides report, LocalHomePageKey provides page.key) {
+                    CompositionLocalProvider(LocalFeedScrolled provides report) {
                         when (val target = page.target) {
                             "empty-plugins" -> HomePluginsEmptyPage()
                             is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)

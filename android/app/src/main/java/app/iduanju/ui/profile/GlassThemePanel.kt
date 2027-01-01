@@ -136,7 +136,7 @@ internal fun GlassThemePanel() {
         if (advanced) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("深色背景", color = c.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                Text("OLED 纯黑省电且对比最强；轮播取色跟随首页轮播主视觉动态染色", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
+                Text("OLED 纯黑省电且对比最强，页面与轮播底色统一为纯黑", color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DarkBg.entries.forEach { m ->
                         OptionChip(m.label, DarkBgPref.mode == m, minHeight = 32.dp) { DarkBgPref.update(m) }

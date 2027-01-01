@@ -156,6 +156,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     }
     val scope = rememberCoroutineScope()
     var refreshing by remember(tab) { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize()) {
     GlassPullToRefresh(refreshing, {
         if (!refreshing) scope.launch {
             refreshing = true
@@ -163,17 +164,23 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
         }
     }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
-            // 沉浸式轮播直接顶到屏幕顶部，分类芯片作为悬浮玻璃胶囊叠在图上。
+            // 轮播在列表最上层，向下滚时让出位置给固定分类胶囊。
             item("hero", "hero") {
-                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen) {
-                    if (subs.size > 1) subTabs(Modifier)
-                }
+                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen)
             }
             // 常驻：任何片源下都显示「继续观看」（以前只有红果/首个插件源才显示，换源就消失）。
             if (watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 4.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
+        }
+    }
+        // 分类胶囊固定在顶栏正下方：不随列表下滑、始终左对齐，所有片源同一外观。
+        if (subs.size > 1) {
+            Box(
+                Modifier.align(Alignment.TopStart).fillMaxWidth()
+                    .padding(top = LocalHomeHeaderInset.current + 2.dp, start = metrics.pagePadding, end = 12.dp),
+            ) { subTabs(Modifier) }
         }
     }
 }
@@ -232,17 +239,8 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     ReportScrolled(list)
 
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        if (tabs.size > 4) {
-            LazyRow(m.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(tabs, key = { it.id }) { t ->
-                    OptionChip(t.label, t == active, minHeight = 36.dp) {
-                        PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(t).coerceAtLeast(0)
-                    }
-                }
-            }
-        } else {
-            ContinuityCapsuleTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
-        }
+        // 统一走 ContinuityCapsuleTabs（与内置源同款玻璃胶囊），不再因 tabs 数量切换成 OptionChip。
+        ContinuityCapsuleTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
     }
 
     if (active is PluginSubTab.ActorRank) {
@@ -264,6 +262,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     }
     var refreshing by remember(p.id, active.id) { mutableStateOf(false) }
 
+    Box(Modifier.fillMaxSize()) {
     GlassPullToRefresh(refreshing, {
         if (!refreshing) scope.launch {
             refreshing = true
@@ -273,15 +272,20 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     }, Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
             item("hero", "hero") {
-                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen) {
-                    if (tabs.size > 1) subTabs(Modifier)
-                }
+                ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen)
             }
             // 常驻：换到任何插件源都保留「继续观看」，不再依赖 isPrimary。
             if (watching.isNotEmpty()) item("watching", "watching") {
-                Box(Modifier.padding(top = 26.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
+                Box(Modifier.padding(top = 4.dp, bottom = 2.dp)) { ContinueRow(watching, onOpen) }
             }
             itemsIndexed(boards, key = { _, b -> b.id }, contentType = { _, _ -> "shelf" }) { n, b -> BoardShelf(b, n == 0, onOpen) }
+        }
+    }
+        if (tabs.size > 1) {
+            Box(
+                Modifier.align(Alignment.TopStart).fillMaxWidth()
+                    .padding(top = LocalHomeHeaderInset.current + 2.dp, start = metrics.pagePadding, end = 12.dp),
+            ) { subTabs(Modifier) }
         }
     }
 }

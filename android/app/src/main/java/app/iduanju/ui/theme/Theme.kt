@@ -147,7 +147,7 @@ private val Light = IdjColors(
 val LocalIdjColors = staticCompositionLocalOf { Dark }
 
 /** 深色页面背景：OLED 纯黑，或跟随首页轮播图动态取色（两者底子都是纯黑，不再提供深灰）。 */
-enum class DarkBg(val label: String) { OLED("OLED 纯黑"), HERO("轮播取色") }
+enum class DarkBg(val label: String) { OLED("OLED 纯黑") }
 
 /** Reactive, SharedPreferences-backed holder for the dark background mode (default carousel colour). */
 object DarkBgPref {
@@ -158,8 +158,8 @@ object DarkBgPref {
     }
 
     var mode: DarkBg by mutableStateOf(
-        // 旧版本存过的 DEFAULT（默认深灰）等价于新的默认「轮播取色」；显式选过 OLED 的保持不变。
-        prefs?.getString(KEY, null)?.let { n -> DarkBg.entries.firstOrNull { it.name == n } } ?: DarkBg.HERO,
+        // 深色背景固定只保留 OLED 纯黑（旧版 HERO / DEFAULT 值都归一到 OLED）。
+        DarkBg.OLED
     )
         private set
 
