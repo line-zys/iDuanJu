@@ -562,44 +562,54 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
 }
 
 /**
- * 吸顶顶栏的底色。
+ * 吸顶顶栏 = 上深下浅的毛玻璃。
  *
- * 必须**与页面底色拉开一点**：`bg` 与 `pin` 在暗色/OLED 下都是同一个近黑值
- * （默认 `#0B0B0F`+`#0B0B0F`，OLED 是 `#000`+`#000`），吸顶后顶栏与内容区同色，
- * 看起来就是"顶栏没了"。这里在原底色上叠一层极淡的抬升色，只在吸顶时可见。
+ * 之前 `bg` 和 `pin` 在暗色/OLED 下是同一个近黑值，吸顶后顶栏与页面同色，
+ * 看起来像"顶栏没了"；提亮成纯色后又变成一块突兀的黑条。
+ *
+ * 现在：
+ * - 液态玻璃 + 可用模糊：内容区铺 `hazeSource`，顶栏用 `hazeEffect` 真正磨砂下方内容，
+ *   再叠一层「顶部更浓、底部淡出」的竖向渐变，形成图片三那种由深入浅的过渡；
+ * - 实色 / 毛砂 / 不支持模糊：用同样的竖向渐变绘制，不依赖模糊也很好看。
  */
 @Composable
-private fun pinnedFill(c: app.iduanju.ui.theme.IdjColors): Color =
-    if (c.dark) lerp(c.bg, Color.White, 0.055f) else lerp(c.bg, Color.Black, 0.035f)
+private fun pinnedGradient(c: app.iduanju.ui.theme.IdjColors): Brush {
+    // 顶部几乎不透明（盖住状态栏与内容交接），底部渐隐到接近透明。
+    val top = lerp(c.bg, Color.White, if (c.dark) 0.075f else 0f).copy(alpha = if (c.dark) 0.97f else 0.96f)
+    val mid = c.bg.copy(alpha = 0.72f)
+    val bottom = c.bg.copy(alpha = 0.10f)
+    return Brush.verticalGradient(0f to top, 0.55f to mid, 1f to bottom)
+}
 
-/** Pinned header: page colour 80 % over blur + bottom hairline; fades in with [on]. */
+/** Pinned header: frosted bar that darkens towards the top and fades out at the bottom. */
 @Composable
 fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
     val c = IdjThemeColors
     val a by animateFloatAsState(if (on) 1f else 0f, label = "pin")
     val material = currentGlassMaterial()
-    // SOLID / FROSTED：不跑 Haze（之前毛砂下仍注册了 HazeSource，白跑一遍 GPU 模糊采样）。
-    if (material != GlassMaterial.LIQUID) {
-        val bg = if (material == GlassMaterial.SOLID) {
-            Modifier.background(pinnedFill(c).copy(alpha = a))
-        } else {
-            Modifier.frostedSurface(RoundedCornerShape(0.dp)).graphicsLayer { alpha = a }
-        }
-        return this
-            .then(bg)
-            .drawWithContent {
-                drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
-                drawContent()
-            }
-    }
-    val blur = haze != null && glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur && on
-    val fill = pinnedFill(c)
+    val fill = pinnedGradient(c)
+    // 液态玻璃且允许模糊：真正磨砂下方内容（调用方需在内容区铺 hazeSource）。
+    val blur = haze != null && material == GlassMaterial.LIQUID &&
+        glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur && on
     return this
-        .then(if (blur) Modifier.hazeEffect(haze!!, HazeStyle(c.pin, emptyList(), 20.dp, noiseFactor = 0f)) else Modifier)
+        .then(
+            if (blur) {
+                Modifier.hazeEffect(
+                    haze!!,
+                    // 模糊层本身用中性色，深浅交给上面那层渐变，避免两种底色打架。
+                    HazeStyle(if (c.dark) Color(0xFF0B0B0F) else Color(0xFFF4F5F7), emptyList(), 24.dp, noiseFactor = 0f),
+                )
+            } else Modifier
+        )
         .drawWithContent {
-            drawRect(if (blur) Color.Transparent else fill.copy(alpha = 0.96f * a))
-            drawRect(c.pin.copy(alpha = c.pin.alpha * a))
-            drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
+            // 渐变只在吸顶时淡入；未吸顶时完全透明，让顶栏融进轮播图。
+            drawRect(fill, alpha = a)
+            // 底部发丝线给一个柔和的收边；不画硬黑条。
+            drawRect(
+                c.hairline.copy(alpha = c.hairline.alpha * 0.5f * a),
+                topLeft = Offset(0f, size.height - 1.dp.toPx()),
+                size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()),
+            )
             drawContent()
         }
 }

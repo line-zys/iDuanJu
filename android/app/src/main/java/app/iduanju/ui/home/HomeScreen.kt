@@ -94,6 +94,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -123,6 +124,7 @@ import app.iduanju.data.WatchProgress
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.Routes
 import app.iduanju.ui.theme.IdjThemeColors
+import dev.chrisbanes.haze.hazeSource
 import coil.compose.AsyncImage
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
@@ -380,6 +382,8 @@ fun HomeScreen(
         showOnboarding = false
     }
 
+    // 顶栏毛玻璃的模糊源：内容区铺 hazeSource，顶栏用 hazeEffect 采样它。
+    val headerHaze = remember { dev.chrisbanes.haze.HazeState() }
     // 内容区统一深底（OLED 模式时是纯黑），不再铺动态取色暖光晕——消除轮播下方的棕色断层。
     Box(Modifier.fillMaxSize().background(c.bg)) {
         val metrics = LocalLayoutMetrics.current
@@ -387,7 +391,25 @@ fun HomeScreen(
             // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
             // 顶栏：滚动后进入吸顶态（dsPinned 画上一条底色 + 发丝线）。
             // 之前这里没有视觉分隔，配合网格页缺失的滚动回报，顶栏会「凭空消失」，看着像串层。
-            if (!immersive) Column(Modifier.dsPinned(pinned).padding(top = 6.dp).padding(bottom = 2.dp)) {
+            if (!immersive) Column(
+                Modifier
+                    .dsPinned(pinned, headerHaze)
+                    // 未吸顶时的底衬：状态栏到胶囊之间给一条极淡的竖向渐变，
+                    // 让顶栏在任何滚动位置都"有形状"，而不是要等下滑才突然出现。
+                    .drawWithContent {
+                        if (!pinned) {
+                            drawRect(
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0f to c.bg.copy(alpha = 0.62f),
+                                    1f to Color.Transparent,
+                                ),
+                            )
+                        }
+                        drawContent()
+                    }
+                    .padding(top = 6.dp)
+                    .padding(bottom = 2.dp),
+            ) {
                 val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
                 // 统一按顶栏条目数判定（原来混用 allManageable.size，与显示的数字不一致）。
                 val hasCustomChannels = topEntries.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
@@ -657,6 +679,12 @@ fun HomeScreen(
             HorizontalPager(
                 pager,
                 Modifier.fillMaxSize()
+                    // 内容本身作为模糊源；顶栏吸顶时从中采样，得到真正的磨砂效果。
+                    .then(
+                        if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur)
+                            Modifier.hazeSource(headerHaze)
+                        else Modifier
+                    )
                     .nestedScroll(feedScrollConnection),
                 userScrollEnabled = !immersive,
                 beyondViewportPageCount = 0,
