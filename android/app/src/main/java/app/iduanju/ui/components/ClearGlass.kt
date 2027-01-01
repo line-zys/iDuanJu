@@ -22,6 +22,9 @@ import dev.chrisbanes.haze.hazeEffect
 /** 首页顶栏叠加在内容之上时，内容需要预留的顶部高度；未处于首页顶栏叠加布局时为 0。 */
 val LocalHomeHeaderInset = compositionLocalOf { 0.dp }
 
+/** 沉浸轮播页里「纯图片层」的 backdrop，供悬浮芯片做真实液态玻璃采样（不包含芯片自身）。 */
+val LocalHeroChipBackdrop = compositionLocalOf<GlassBackdropState?> { null }
+
 /** 统一液态玻璃规范 —— 对标 `liquid_glass_widgets ^1.17.1` 的 `clearGlass` 配方。 */
 data class ClearGlassSpec(
     val blurRadius: Dp = 20.dp,

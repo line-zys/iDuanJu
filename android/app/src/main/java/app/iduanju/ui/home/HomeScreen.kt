@@ -391,7 +391,8 @@ fun HomeScreen(
         heroGroundTargets = if (col == null) heroGroundTargets - key else heroGroundTargets + (key to col)
     } }
     val activeHomePageKey = pages.getOrNull(pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)))?.key
-    val targetGround = (if (activeHomePageKey != null) heroGroundTargets[activeHomePageKey] else null) ?: c.bg
+    val dynamicGroundOn = c.dark && app.iduanju.ui.theme.DarkBgPref.mode == app.iduanju.ui.theme.DarkBg.HERO
+    val targetGround = (if (dynamicGroundOn && activeHomePageKey != null) heroGroundTargets[activeHomePageKey] else null) ?: c.bg
     val animatedGround by androidx.compose.animation.animateColorAsState(
         targetGround,
         animationSpec = androidx.compose.animation.core.tween(480),
@@ -415,10 +416,12 @@ fun HomeScreen(
                 if (!immersive) Column(
                     Modifier
                         .align(Alignment.TopStart)
-                        .statusBarsPadding()
                         .fillMaxWidth()
                         .zIndex(2f)
+                        // onSizeChanged 必须在 statusBarsPadding 之外，否则测到的只是胶囊行高度，
+                        // 少了状态栏高度，悬浮芯片/内容就会顶到顶栏下面重叠。
                         .onSizeChanged { headerInset = with(density) { it.height.toDp() } }
+                        .statusBarsPadding()
                         .padding(top = 6.dp)
                         .padding(bottom = 2.dp),
                 ) {

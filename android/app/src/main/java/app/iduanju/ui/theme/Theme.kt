@@ -146,10 +146,10 @@ private val Light = IdjColors(
 
 val LocalIdjColors = staticCompositionLocalOf { Dark }
 
-/** Dark-page ground: OLED true black or the default warm grey-black, chosen live from 我的 → 外观. */
-enum class DarkBg(val label: String) { DEFAULT("默认深灰"), OLED("OLED 纯黑") }
+/** 深色页面背景：OLED 纯黑，或跟随首页轮播图动态取色（两者底子都是纯黑，不再提供深灰）。 */
+enum class DarkBg(val label: String) { OLED("OLED 纯黑"), HERO("轮播取色") }
 
-/** Reactive, SharedPreferences-backed holder for the dark background mode (default warm grey-black). */
+/** Reactive, SharedPreferences-backed holder for the dark background mode (default carousel colour). */
 object DarkBgPref {
     private const val PREFS = "idj"
     private const val KEY = "ui.dark.bg"
@@ -158,7 +158,8 @@ object DarkBgPref {
     }
 
     var mode: DarkBg by mutableStateOf(
-        prefs?.getString(KEY, null)?.let { n -> DarkBg.entries.firstOrNull { it.name == n } } ?: DarkBg.DEFAULT,
+        // 旧版本存过的 DEFAULT（默认深灰）等价于新的默认「轮播取色」；显式选过 OLED 的保持不变。
+        prefs?.getString(KEY, null)?.let { n -> DarkBg.entries.firstOrNull { it.name == n } } ?: DarkBg.HERO,
     )
         private set
 
@@ -172,9 +173,9 @@ object DarkBgPref {
 /** The player, image viewer and readers stay dark: wrap them in `IdjTheme(dark = true)`. */
 @Composable
 fun IdjTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    // OLED 纯黑 swaps the dark palette's ground surfaces for true black (the warm tint stays on accents).
+    // 深色底子统一为 OLED 纯黑（不再有默认深灰）；「轮播取色」只是在这层黑底上再给首页叠动态底色。
     val base = if (dark) Dark else Light
-    val ground = if (dark && DarkBgPref.mode == DarkBg.OLED) {
+    val ground = if (dark) {
         base.copy(
             bg = Color.Black,
             surface = Color(0xFF0A0A0A),
@@ -221,9 +222,7 @@ val IdjThemeColors: IdjColors
 /** Player-side dark palette honours the OLED ground too (it renders on black anyway). */
 val IdjDarkColors: IdjColors
     @Composable get() {
-        val base = if (DarkBgPref.mode == DarkBg.OLED) {
-            Dark.copy(bg = Color.Black, surface = Color(0xFF0A0A0A), elevated = Color(0xFF161616), sheet = Color(0xFF0A0A0A), pin = Color(0xD1000000), bar = Color(0xC7000000), dim = Color(0x8F000000))
-        } else Dark
+            val base = Dark.copy(bg = Color.Black, surface = Color(0xFF0A0A0A), elevated = Color(0xFF161616), sheet = Color(0xFF0A0A0A), pin = Color(0xD1000000), bar = Color(0xC7000000), dim = Color(0x8F000000))
         val seed = ThemeAccent.seed ?: return base
         val accented = ThemeAccent.forDark(seed)
         return base.copy(

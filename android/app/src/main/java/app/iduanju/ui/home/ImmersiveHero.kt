@@ -40,6 +40,8 @@ import app.iduanju.ui.components.ErrorState
 import app.iduanju.ui.components.SkeletonBlock
 import app.iduanju.ui.components.LocalLayoutMetrics
 import app.iduanju.ui.components.GLASS_CONTROL_RADIUS
+import app.iduanju.ui.components.glassBackdropSource
+import app.iduanju.ui.components.rememberGlassBackdrop
 import app.iduanju.ui.theme.IdjThemeColors
 import coil.compose.AsyncImage
 import coil.imageLoader
@@ -155,8 +157,8 @@ internal fun ImmersiveFeedHero(
         if (isLoading) {
             // 加载态和正式轮播使用完全相同的外框高度，避免数据回来时货架整排往下跳。
             BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val artHeight = (maxWidth * 0.76f).coerceIn(240.dp, 320.dp)
-                Box(Modifier.fillMaxWidth().height(topInset + 58.dp + artHeight)) {
+                val totalHeight = (maxWidth * 1.22f).coerceAtLeast(topInset + 58.dp + 230.dp)
+                Box(Modifier.fillMaxWidth().height(totalHeight)) {
                     SkeletonBlock(
                         Modifier.fillMaxSize()
                             .padding(top = topInset + 54.dp, start = 18.dp, end = 18.dp, bottom = 8.dp),
@@ -209,66 +211,80 @@ internal fun ImmersiveFeedHero(
         }
     }
 
+    // 只录制「轮播图片 + 渐隐」这一层：悬浮芯片在外侧采样它，既能真实折射又不会采到自己。
+    val heroChipBackdrop = rememberGlassBackdrop(c.bg)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val artHeight = (maxWidth * 0.76f).coerceIn(240.dp, 320.dp)
-        val totalHeight = topInset + 58.dp + artHeight
+        // 参考图的竖版主视觉：容器更高，竖版海报（3:4 / 9:16）上下被裁得更少；
+        // 底部内容区保持同一高度，轮播切换/加载完成都不跳动。
+        val totalHeight = (maxWidth * 1.22f).coerceAtLeast(topInset + 58.dp + 230.dp)
         Box(Modifier.fillMaxWidth().height(totalHeight)) {
-            HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
-                val s = picks[i]
-                AsyncImage(
-                    s.cover,
-                    contentDescription = null,
-                    modifier = Modifier
+            Box(
+                Modifier.fillMaxSize().glassBackdropSource(heroChipBackdrop, c.bg),
+            ) {
+                HorizontalPager(pager, Modifier.fillMaxSize().testTag("home.hero.pager")) { i ->
+                    val s = picks[i]
+                    AsyncImage(
+                        s.cover,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .pressClick(0.98f, label = s.title) {
+                                app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
+                                onOpen(s.seriesId)
+                            },
+                        contentScale = ContentScale.Crop,
+                        // 焦点下移到中下（约 60% 处）：把海报自带的顶部剧名裁进顶栏/暗部，
+                        // 让人物脸落在顶栏与芯片下方的可见区。
+                        alignment = BiasAlignment(0f, 0.20f),
+                    )
+                }
+                // 上缘轻压暗托住状态栏/顶栏，下缘多段渐隐到页面共享的动画底色（取色前后都无硬边）。
+                Box(
+                    Modifier
                         .fillMaxSize()
-                        .pressClick(0.98f, label = s.title) {
-                            app.iduanju.data.Catalog.rememberPreview(s.seriesId, s.title, s.cover)
-                            onOpen(s.seriesId)
-                        },
-                    contentScale = ContentScale.Crop,
-                    alignment = BiasAlignment(0f, -0.18f),
+                        .drawBehind {
+                            val h = size.height
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(alpha = 0.28f),
+                                    0.20f to Color.Black.copy(alpha = 0.04f),
+                                    0.34f to Color.Transparent,
+                                    startY = 0f,
+                                    endY = h,
+                                ),
+                            )
+                            drawRect(
+                                Brush.verticalGradient(
+                                    0.50f to Color.Transparent,
+                                    0.65f to groundHolder.color.copy(alpha = 0.20f),
+                                    0.79f to groundHolder.color.copy(alpha = 0.74f),
+                                    0.90f to groundHolder.color,
+                                    1f to groundHolder.color,
+                                    startY = 0f,
+                                    endY = h,
+                                ),
+                            )
+                        }
+                        .clipToBounds(),
                 )
             }
-            // 上缘轻压暗托住状态栏/顶栏，下缘多段渐隐到页面共享的动画底色（取色前后都无硬边）。
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .drawBehind {
-                        val w = size.width; val h = size.height
-                        drawRect(
-                            Brush.verticalGradient(
-                                0f to Color.Black.copy(alpha = 0.28f),
-                                0.20f to Color.Black.copy(alpha = 0.04f),
-                                0.34f to Color.Transparent,
-                                startY = 0f,
-                                endY = h,
-                            ),
-                        )
-                        drawRect(
-                            Brush.verticalGradient(
-                                0.40f to Color.Transparent,
-                                0.58f to groundHolder.color.copy(alpha = 0.24f),
-                                0.76f to groundHolder.color.copy(alpha = 0.80f),
-                                0.90f to groundHolder.color,
-                                1f to groundHolder.color,
-                                startY = 0f,
-                                endY = h,
-                            ),
-                        )
-                    }
-                    .clipToBounds(),
-            )
 
-            // 顶部榜单芯片：悬浮玻璃胶囊（clearGlassSurface，与顶栏三个同源）。
-            Box(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(top = topInset + 4.dp, start = 14.dp, end = 14.dp),
-            ) { tabs() }
+            // 顶部榜单芯片：悬浮在顶栏胶囊正下方，与顶栏共用同一套液态玻璃材质。
+            CompositionLocalProvider(
+                app.iduanju.ui.components.LocalHeroChipBackdrop provides heroChipBackdrop,
+            ) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .padding(top = topInset + 6.dp, start = 14.dp, end = 14.dp),
+                ) { tabs() }
+            }
 
             // 标题与指示点居中放在已经压暗的渐隐区。
+            // 标题与指示点「进图」：放在图片底部渐隐区里（而不是图片下方的纯色带上）。
             Column(
-                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 16.dp),
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 58.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 AnimatedContent(
