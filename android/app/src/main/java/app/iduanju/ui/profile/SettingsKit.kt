@@ -74,11 +74,19 @@ internal fun SubPage(
     val on by remember { derivedStateOf { latest() } }
     if (under) Box(Modifier.fillMaxSize().background(IdjThemeColors.bg)) {
         val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 44.dp
-        Box(Modifier.fillMaxSize().then(if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)) { content(top) }
-        SubPageHeader(title, onBack, on, haze, trailing)
+        // 把模糊源同时暴露给页面内的卡片 / 胶囊 / 底栏：
+        // 只铺 hazeSource 不给 LocalHazeState，毛玻璃模式的子表面就仍然是纯色填充。
+        androidx.compose.runtime.CompositionLocalProvider(app.iduanju.ui.components.LocalHazeState provides haze) {
+            Box(Modifier.fillMaxSize().then(if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur) Modifier.hazeSource(haze) else Modifier)) { content(top) }
+            SubPageHeader(title, onBack, on, haze, trailing)
+        }
     } else Column(Modifier.fillMaxSize().background(IdjThemeColors.bg)) {
-        SubPageHeader(title, onBack, on, null, trailing)
-        Box(Modifier.fillMaxWidth().weight(1f)) { content(0.dp) }
+        // under = false 没有内容模糊源，但**仍然要把 LocalHazeState 显式置空**：
+        // 否则会继承外层页面的 haze，子表面会去采样一个不属于自己的模糊源。
+        androidx.compose.runtime.CompositionLocalProvider(app.iduanju.ui.components.LocalHazeState provides null) {
+            SubPageHeader(title, onBack, on, null, trailing)
+            Box(Modifier.fillMaxWidth().weight(1f)) { content(0.dp) }
+        }
     }
 }
 

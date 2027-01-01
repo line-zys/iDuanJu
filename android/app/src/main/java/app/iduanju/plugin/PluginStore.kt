@@ -318,6 +318,7 @@ class PluginStore(private val ctx: Context,
             app.iduanju.ui.home.PluginEditorialCache.invalidate(id)
             // 分类仓库是榜单页的唯一来源，卸载/清数据时必须一起失效，否则会残留已删除插件的分类。
             app.iduanju.ui.category.PluginCategoryRepository.invalidate(id)
+            if (app.iduanju.ui.home.HomeActiveSource.pluginId == id) app.iduanju.ui.home.HomeActiveSource.clear()
             app.iduanju.ui.home.BoardCache.invalidate(id)
             app.iduanju.ui.search.clearSearchHotCache()
             app.iduanju.ui.profile.invalidateActorRanking()
@@ -341,6 +342,7 @@ class PluginStore(private val ctx: Context,
             app.iduanju.ui.home.PluginEditorialCache.invalidate(id)
             // 分类仓库是榜单页的唯一来源，卸载/清数据时必须一起失效，否则会残留已删除插件的分类。
             app.iduanju.ui.category.PluginCategoryRepository.invalidate(id)
+            if (app.iduanju.ui.home.HomeActiveSource.pluginId == id) app.iduanju.ui.home.HomeActiveSource.clear()
             app.iduanju.ui.home.BoardCache.invalidate(id)
             app.iduanju.ui.search.clearSearchHotCache()
             app.iduanju.ui.profile.invalidateActorRanking()
@@ -516,6 +518,7 @@ class PluginStore(private val ctx: Context,
                 app.iduanju.data.Catalog.invalidatePlugin(id)
                 // 停用/重新启用都会让它从「可见源」里进出一轮，分类缓存跟着重建。
                 app.iduanju.ui.category.PluginCategoryRepository.invalidate(id)
+                if (app.iduanju.ui.home.HomeActiveSource.pluginId == id) app.iduanju.ui.home.HomeActiveSource.clear()
                 app.iduanju.ui.profile.invalidateActorRanking()
             }
         }
@@ -568,6 +571,7 @@ class PluginStore(private val ctx: Context,
                     app.iduanju.data.Catalog.invalidatePlugin(id)
                     app.iduanju.ui.home.PluginEditorialCache.invalidate(id)
                     app.iduanju.ui.category.PluginCategoryRepository.invalidate(id)
+                    if (app.iduanju.ui.home.HomeActiveSource.pluginId == id) app.iduanju.ui.home.HomeActiveSource.clear()
                     app.iduanju.ui.home.BoardCache.invalidate(id)
                 }
                 app.iduanju.ui.search.clearSearchHotCache()

@@ -68,6 +68,18 @@ import kotlin.math.sqrt
 /** CompositionLocal providing the root screen's [GlassBackdropState] to floating dock/rail overlays. */
 val LocalGlassBackdrop = compositionLocalOf<GlassBackdropState?> { null }
 
+/**
+ * 当前页面的 Haze 模糊源。
+ *
+ * 页面在内容区铺 `Modifier.hazeSource(haze)`，再把它提供给这里；
+ * 页面上所有 `frostedSurface` / `ymDockSurface` 就会自动磨砂下方内容。
+ *
+ * 之前没有这层间接：每个毛玻璃表面都必须由调用方手写 `haze = ...`，
+ * 漏掉的（底栏、设置卡片、大多数胶囊）在毛玻璃模式下就只剩一层纯色填充，
+ * 用户看到的就是「选了毛玻璃但没有任何磨砂效果」。
+ */
+val LocalHazeState = compositionLocalOf<dev.chrisbanes.haze.HazeState?> { null }
+
 /** One glass shape in local backdrop coordinates. */
 data class GlassShape(val bounds: Rect, val radius: Float)
 

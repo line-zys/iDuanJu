@@ -287,8 +287,6 @@ internal fun rootBottomInset(): Dp =
 fun HomeScreen(
     onOpenDetail: (String) -> Unit,
     onSearch: () -> Unit = {},
-    /** 带初始查询的搜索（首页热搜词点击）。缺省回退到普通 [onSearch]。 */
-    onSearchQuery: (String) -> Unit = { _ -> onSearch() },
     onPlay: (String) -> Unit = {},
     onOpenManga: (String) -> Unit = {},
     onImmersiveChanged: (Boolean) -> Unit = {},
@@ -336,6 +334,8 @@ fun HomeScreen(
     LaunchedEffect(current.key) {
         val f = settings.homeFolders.firstOrNull { current.key in it.sourceKeys }
         if (f != null) settings.setFolderLastActive(f.id, current.key)
+        // 把「当前源」公布出去：榜单页默认跟随，首页切源时榜单页也跟着切。
+        HomeActiveSource.update(current)
     }
     val activeFolderEntry by remember {
         derivedStateOf {
@@ -366,7 +366,6 @@ fun HomeScreen(
     val immersive by remember { derivedStateOf { current.target == HomeSource.novel && novelFullScreen } }
     LaunchedEffect(immersive) { onImmersiveChanged(immersive) }
     DisposableEffect(Unit) { onDispose { onImmersiveChanged(false) } }
-    val pinned by remember { derivedStateOf { scrolled[current.key] == true } }
     val ctx = LocalContext.current
     val navGo = app.iduanju.ui.LocalNavigate.current
     var showOnboarding by remember {
@@ -385,345 +384,335 @@ fun HomeScreen(
     // 顶栏毛玻璃的模糊源：内容区铺 hazeSource，顶栏用 hazeEffect 采样它。
     val headerHaze = remember { dev.chrisbanes.haze.HazeState() }
     // 内容区统一深底（OLED 模式时是纯黑），不再铺动态取色暖光晕——消除轮播下方的棕色断层。
-    Box(Modifier.fillMaxSize().background(c.bg)) {
-        val metrics = LocalLayoutMetrics.current
-        Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
-            // header: compact single-row bar on Expanded tablets (72dp rail has top search), 2-row bar on compact/medium.
-            // 顶栏：滚动后进入吸顶态（dsPinned 画上一条底色 + 发丝线）。
-            // 之前这里没有视觉分隔，配合网格页缺失的滚动回报，顶栏会「凭空消失」，看着像串层。
-            if (!immersive) Column(
-                Modifier
-                    .dsPinned(pinned, headerHaze)
-                    // 未吸顶时的底衬：状态栏到胶囊之间给一条极淡的竖向渐变，
-                    // 让顶栏在任何滚动位置都"有形状"，而不是要等下滑才突然出现。
-                    .drawWithContent {
-                        if (!pinned) {
-                            drawRect(
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
-                                    0f to c.bg.copy(alpha = 0.62f),
-                                    1f to Color.Transparent,
-                                ),
-                            )
+    // 同时把模糊源暴露给页面内的卡片/胶囊，毛玻璃模式下它们才会真正磨砂。
+    androidx.compose.runtime.CompositionLocalProvider(
+        app.iduanju.ui.components.LocalHazeState provides headerHaze,
+    ) {
+        Box(Modifier.fillMaxSize().background(c.bg)) {
+            val metrics = LocalLayoutMetrics.current
+            Column(Modifier.fillMaxSize().then(if (immersive) Modifier else Modifier.statusBarsPadding())) {
+                // 顶栏是完全透明的：不画底色、不画渐变、不画分隔线。
+                // 视觉上的"一条顶栏"完全由下面三个玻璃胶囊提供，内容从胶囊之间和下方透出来。
+                // 这样滚动前后没有任何形态突变（之前吸顶瞬间整条变黑，非常割裂）。
+                if (!immersive) Column(
+                    Modifier
+                        // 顶栏本体**不铺任何背景**：内容直接透上来，只有三个胶囊是玻璃材质。
+                        // 之前吸顶时画一条从纯黑渐到透明的遮罩，滚动那一刻整条变黑，
+                        // 和下方内容形成硬边 —— 这就是"一下划太割裂"的来源。
+                        .padding(top = 6.dp)
+                        .padding(bottom = 2.dp),
+                ) {
+                    val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
+                    // 统一按顶栏条目数判定（原来混用 allManageable.size，与显示的数字不一致）。
+                    val hasCustomChannels = topEntries.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
+                    // 计数口径与 hasCustomChannels 一致：都按「顶栏实际可见的条目」算，
+                    // 避免出现「有 8 个源但收起成 4 个还显示频道 4」的矛盾。
+                    val channelCount = topEntries.size
+                    val channelBtnLabel = if (hasCustomChannels) "频道 $channelCount" else "频道"
+                    // 同一个源可能同时属于多个文件夹。以前用 firstOrNull 取第一个命中，
+                    // 结果从 A 文件夹点进某个源、顶栏却显示 B 文件夹名。
+                    // 现在优先用「最近一次实际进入的文件夹」（enterFolder 会写 lastActiveKey），
+                    // 无法判断时才退回第一个命中项。
+                    val containing = topEntries.filterIsInstance<HomeTopEntry.Folder>()
+                        .filter { e -> e.members.any { it.key == current.key } }
+                    val activeEntryToken = (containing.firstOrNull { it.folder.lastActiveKey == current.key }
+                        ?: containing.firstOrNull())?.token
+                        ?: topEntries.firstOrNull { e ->
+                            e is HomeTopEntry.Source && e.page.key == current.key
+                        }?.token
+                    val deviceAuth = rememberDeviceAuth(
+                        onUnavailable = { homeToast = it },
+                        onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
+                    )
+                    fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) =
+                        deviceAuth(title, desc, onVerified)
+                    val lifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(lifecycleOwner) {
+                        val obs = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_STOP) {
+                                settings.relockFolders()
+                            }
+                            // 回到前台或跨 0 点：检查日期并刷新每日推荐轮换（日期变了才 bump）。
+                            if (event == Lifecycle.Event.ON_RESUME && DailyHero.maybeRefresh()) {
+                                HomeCacheRevision.bump()
+                            }
                         }
-                        drawContent()
+                        lifecycleOwner.lifecycle.addObserver(obs)
+                        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
                     }
-                    .padding(top = 6.dp)
-                    .padding(bottom = 2.dp),
-            ) {
-                val selectedPage = pager.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0))
-                // 统一按顶栏条目数判定（原来混用 allManageable.size，与显示的数字不一致）。
-                val hasCustomChannels = topEntries.size > 7 || allManageable.size > pages.size || settings.homeFolders.isNotEmpty()
-                // 计数口径与 hasCustomChannels 一致：都按「顶栏实际可见的条目」算，
-                // 避免出现「有 8 个源但收起成 4 个还显示频道 4」的矛盾。
-                val channelCount = topEntries.size
-                val channelBtnLabel = if (hasCustomChannels) "频道 $channelCount" else "频道"
-                // 同一个源可能同时属于多个文件夹。以前用 firstOrNull 取第一个命中，
-                // 结果从 A 文件夹点进某个源、顶栏却显示 B 文件夹名。
-                // 现在优先用「最近一次实际进入的文件夹」（enterFolder 会写 lastActiveKey），
-                // 无法判断时才退回第一个命中项。
-                val containing = topEntries.filterIsInstance<HomeTopEntry.Folder>()
-                    .filter { e -> e.members.any { it.key == current.key } }
-                val activeEntryToken = (containing.firstOrNull { it.folder.lastActiveKey == current.key }
-                    ?: containing.firstOrNull())?.token
-                    ?: topEntries.firstOrNull { e ->
-                        e is HomeTopEntry.Source && e.page.key == current.key
-                    }?.token
-                val deviceAuth = rememberDeviceAuth(
-                    onUnavailable = { homeToast = it },
-                    onFailed = { homeToast = "身份验证未通过，文件夹保持锁定" },
-                )
-                fun requireDeviceAuth(title: String, desc: String, onVerified: () -> Unit) =
-                    deviceAuth(title, desc, onVerified)
-                val lifecycleOwner = LocalLifecycleOwner.current
-                DisposableEffect(lifecycleOwner) {
-                    val obs = LifecycleEventObserver { _, event ->
-                        if (event == Lifecycle.Event.ON_STOP) {
-                            settings.relockFolders()
-                        }
-                        // 回到前台或跨 0 点：检查日期并刷新每日推荐轮换（日期变了才 bump）。
-                        if (event == Lifecycle.Event.ON_RESUME && DailyHero.maybeRefresh()) {
-                            HomeCacheRevision.bump()
-                        }
-                    }
-                    lifecycleOwner.lifecycle.addObserver(obs)
-                    onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-                }
-                fun enterFolder(f: app.iduanju.data.HomeFolder, members: List<HomePageRef>) {
-                    if (members.any { it.key == current.key }) {
-                        editingFolder = f
-                    } else {
-                        val targetKey = f.lastActiveKey
-                        val targetPage = members.firstOrNull { it.key == targetKey } ?: members.firstOrNull()
-                        if (targetPage != null) {
-                            settings.setFolderLastActive(f.id, targetPage.key)
-                            val updated = homePages()
-                            val idx = updated.indexOfFirst { it.key == targetPage.key }
-                            if (idx >= 0) jumpToPage(idx)
+                    fun enterFolder(f: app.iduanju.data.HomeFolder, members: List<HomePageRef>) {
+                        if (members.any { it.key == current.key }) {
+                            editingFolder = f
+                        } else {
+                            val targetKey = f.lastActiveKey
+                            val targetPage = members.firstOrNull { it.key == targetKey } ?: members.firstOrNull()
+                            if (targetPage != null) {
+                                settings.setFolderLastActive(f.id, targetPage.key)
+                                val updated = homePages()
+                                val idx = updated.indexOfFirst { it.key == targetPage.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            }
                         }
                     }
-                }
-                val selectFolderAction: (app.iduanju.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
-                    if (f.locked && f.id !in settings.unlockedFolderIds) {
-                        requireDeviceAuth(
-                            title = "解锁私密文件夹",
-                            desc = "请验证指纹、面容或锁屏密码以打开「${f.name}」",
-                        ) {
-                            settings.markFolderUnlocked(f.id, true)
-                            homeToast = "已解锁「${f.name}」文件夹"
+                    val selectFolderAction: (app.iduanju.data.HomeFolder, List<HomePageRef>) -> Unit = { f, members ->
+                        if (f.locked && f.id !in settings.unlockedFolderIds) {
+                            requireDeviceAuth(
+                                title = "解锁私密文件夹",
+                                desc = "请验证指纹、面容或锁屏密码以打开「${f.name}」",
+                            ) {
+                                settings.markFolderUnlocked(f.id, true)
+                                homeToast = "已解锁「${f.name}」文件夹"
+                                enterFolder(f, members)
+                            }
+                        } else {
                             enterFolder(f, members)
                         }
-                    } else {
-                        enterFolder(f, members)
                     }
-                }
-                val toggleFolderLockAction: (app.iduanju.data.HomeFolder) -> Unit = { f ->
-                    if (f.locked && f.id !in settings.unlockedFolderIds) {
-                        requireDeviceAuth(
-                            title = "关闭隐私锁",
-                            desc = "请验证身份以关闭「${f.name}」的隐私锁",
-                        ) {
-                            settings.updateFolder(f.copy(locked = false))
-                            homeToast = "已关闭「${f.name}」隐私锁"
+                    val toggleFolderLockAction: (app.iduanju.data.HomeFolder) -> Unit = { f ->
+                        if (f.locked && f.id !in settings.unlockedFolderIds) {
+                            requireDeviceAuth(
+                                title = "关闭隐私锁",
+                                desc = "请验证身份以关闭「${f.name}」的隐私锁",
+                            ) {
+                                settings.updateFolder(f.copy(locked = false))
+                                homeToast = "已关闭「${f.name}」隐私锁"
+                            }
+                        } else {
+                            val nextLocked = !f.locked
+                            settings.updateFolder(f.copy(locked = nextLocked))
+                            homeToast = if (nextLocked) "已为「${f.name}」开启隐私锁" else "已关闭「${f.name}」隐私锁"
                         }
-                    } else {
-                        val nextLocked = !f.locked
-                        settings.updateFolder(f.copy(locked = nextLocked))
-                        homeToast = if (nextLocked) "已为「${f.name}」开启隐私锁" else "已关闭「${f.name}」隐私锁"
                     }
-                }
-                // 顶栏三段式（对标 AVBox）：左「片源切换」· 中「搜索」· 右「频道」。
-                // 原来的「搜索 + 筛选」两行 + 下方 ChannelBar 合并成一行，频道选择收进左侧胶囊。
-                val activeEntry = topEntries.firstOrNull { it.token == activeEntryToken }
-                val currentTitle = when (val e = activeEntry) {
-                    is HomeTopEntry.Source -> e.page.label
-                    is HomeTopEntry.Folder -> e.folder.name
-                    null -> current.label
-                }
-                // 只构建一次分类表，选中下标走纯函数（之前 subLabelOf 内部又构建一遍）。
-                val entrySubs = sourceTabs(current)
-                val activeSubIdx = selectedSubIndex(current, entrySubs)
-                Row(
-                    Modifier.fillMaxWidth()
-                        .padding(horizontal = metrics.pagePadding)
-                        .padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    HomeSourceCapsule(
-                        title = currentTitle,
-                        subLabel = entrySubs.getOrNull(activeSubIdx)?.label,
-                        subs = entrySubs,
-                        selectedSub = activeSubIdx,
-                        onPickSub = { i -> pickSubLabel(current, entrySubs, i) },
-                        entries = topEntries,
-                        activeEntryToken = activeEntryToken,
-                        onSelectEntry = { e ->
-                            when (e) {
-                                is HomeTopEntry.Source -> {
-                                    val idx = pages.indexOfFirst { it.key == e.page.key }
-                                    if (idx >= 0) jumpToPage(idx)
+                    // 顶栏三段式（对标 AVBox）：左「片源切换」· 中「搜索」· 右「频道」。
+                    // 原来的「搜索 + 筛选」两行 + 下方 ChannelBar 合并成一行，频道选择收进左侧胶囊。
+                    val activeEntry = topEntries.firstOrNull { it.token == activeEntryToken }
+                    val currentTitle = when (val e = activeEntry) {
+                        is HomeTopEntry.Source -> e.page.label
+                        is HomeTopEntry.Folder -> e.folder.name
+                        null -> current.label
+                    }
+                    // 只构建一次分类表，选中下标走纯函数（之前 subLabelOf 内部又构建一遍）。
+                    val entrySubs = sourceTabs(current)
+                    val activeSubIdx = selectedSubIndex(current, entrySubs)
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .padding(horizontal = metrics.pagePadding)
+                            .padding(top = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        HomeSourceCapsule(
+                            title = currentTitle,
+                            subLabel = entrySubs.getOrNull(activeSubIdx)?.label,
+                            subs = entrySubs,
+                            selectedSub = activeSubIdx,
+                            onPickSub = { i -> pickSubLabel(current, entrySubs, i) },
+                            entries = topEntries,
+                            activeEntryToken = activeEntryToken,
+                            onSelectEntry = { e ->
+                                when (e) {
+                                    is HomeTopEntry.Source -> {
+                                        val idx = pages.indexOfFirst { it.key == e.page.key }
+                                        if (idx >= 0) jumpToPage(idx)
+                                    }
+                                    is HomeTopEntry.Folder -> selectFolderAction(e.folder, e.members)
                                 }
-                                is HomeTopEntry.Folder -> selectFolderAction(e.folder, e.members)
-                            }
-                        },
-                        // 以下回调还原原 ChannelBar 长按菜单的全部能力
-                        onPinEntry = { e ->
-                            if (e is HomeTopEntry.Source) {
-                                settings.pinTopBarToken(e.token, topEntries.map { it.token })
-                                homeToast = "已置顶「${e.page.label}」"
+                            },
+                            // 以下回调还原原 ChannelBar 长按菜单的全部能力
+                            onPinEntry = { e ->
+                                if (e is HomeTopEntry.Source) {
+                                    settings.pinTopBarToken(e.token, topEntries.map { it.token })
+                                    homeToast = "已置顶「${e.page.label}」"
+                                    bumpHomeAliasVersion()
+                                }
+                            },
+                            onRenameSource = { renamingPage = it },
+                            onHideSource = { p ->
+                                settings.setHomeHidden(p.key, true)
+                                homeToast = "已从顶栏收起「${p.label}」（搜索仍可用）"
                                 bumpHomeAliasVersion()
-                            }
-                        },
-                        onRenameSource = { renamingPage = it },
-                        onHideSource = { p ->
-                            settings.setHomeHidden(p.key, true)
-                            homeToast = "已从顶栏收起「${p.label}」（搜索仍可用）"
-                            bumpHomeAliasVersion()
-                        },
-                        onEditFolder = { editingFolder = it },
-                        onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
-                        onManageChannels = { HomeChannelSheetOpen.value = true },
-                        modifier = Modifier.weight(0.95f),
-                        haze = headerHaze,
-                    )
-                    val searchScope = activeFolderEntry
-                    // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词，点词直接搜索。
-                    HomeSearchBar(
-                        scopeLabel = searchScope?.folder?.name,
-                        // 热搜跟随当前片源：插件页取该插件，内置页取当前主页面对应的插件。
-                        preferredPluginId = (current.target as? PluginStore.Installed)?.id,
-                        onClick = {
-                            SearchFolderJump.folderId = searchScope?.folder?.id
-                            onSearch()
-                        },
-                        onPickHotWord = { word ->
-                            SearchFolderJump.folderId = searchScope?.folder?.id
-                            // 直接把热搜词带进搜索页
-                            onSearchQuery(word)
-                        },
-                        // 搜索框拿剩余空间，但设置下限避免窄屏被压成窄条
-                        modifier = Modifier.weight(1f).widthIn(min = 148.dp),
-                        haze = headerHaze,
-                    )
-                    HomeChannelsCapsule(
-                        label = if (hasCustomChannels) "频道 $channelCount" else "频道",
-                        highlighted = hasCustomChannels,
-                        hasFolders = settings.homeFolders.isNotEmpty(),
-                        onClick = { HomeChannelSheetOpen.value = true },
-                        haze = headerHaze,
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                activeFolderEntry?.let { fe ->
-                    FolderMemberStrip(
-                        folder = fe.folder,
-                        members = fe.members,
-                        activeKey = current.key,
-                        horizontalPadding = metrics.pagePadding,
-                        onSelectMember = { m ->
-                            settings.setFolderLastActive(fe.folder.id, m.key)
-                            val idx = pages.indexOfFirst { it.key == m.key }
-                            if (idx >= 0) jumpToPage(idx)
-                        },
-                        onManageFolder = { editingFolder = fe.folder },
-                        onRenameSource = { renamingPage = it },
-                        onToast = { homeToast = it },
-                    )
-                }
-                editingFolder?.let { f ->
-                    HomeFolderEditorDialog(
-                        initialFolder = f,
-                        allSources = allManageable,
-                        onDismiss = { editingFolder = null },
-                        onSave = { updated ->
-                            settings.updateFolder(updated)
-                            bumpHomeAliasVersion()
-                            editingFolder = null
-                            homeToast = "已保存「${updated.name}」文件夹"
-                        },
-                        onDissolve = {
-                            settings.dissolveFolder(f.id)
-                            editingFolder = null
-                            homeToast = "已解散「${f.name}」文件夹"
-                        },
-                    )
-                }
-                if (showCreateFolder) {
-                    HomeFolderEditorDialog(
-                        initialFolder = null,
-                        seedSourceKey = createFolderSeedKey,
-                        allSources = allManageable,
-                        onDismiss = { showCreateFolder = false; createFolderSeedKey = null },
-                        onSave = { created ->
-                            val nf = settings.createFolder(
-                                name = created.name,
-                                icon = created.icon,
-                                sourceKeys = created.sourceKeys,
-                                locked = created.locked,
-                                insertNearKey = createFolderSeedKey,
-                            )
-                            showCreateFolder = false
-                            createFolderSeedKey = null
-                            bumpHomeAliasVersion()
-                            homeToast = "已新建「${nf.name}」文件夹"
-                        },
-                    )
-                }
-                renamingPage?.let { rp ->
-                    var draft by remember(rp.key) { mutableStateOf(settings.homeAliases[rp.key] ?: rp.rawLabel) }
-                    GlassDialog({ renamingPage = null }, title = "修改顶栏短别名") {
-                        Text("修改顶栏短别名", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                        Spacer(Modifier.height(4.dp))
-                        Text("原名：${rp.rawLabel}（留空可恢复原名）", color = c.secondary, fontSize = 12.5.sp)
-                        Spacer(Modifier.height(10.dp))
-                        GlassTextField(draft, { draft = it }, placeholder = "输入顶栏短别名…")
-                        Spacer(Modifier.height(14.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                            GlassButton("恢复原名", Modifier.weight(1f), ButtonTone.Glass) {
-                                settings.setSourceAlias(rp.key, null)
-                                renamingPage = null
-                            }
-                            GlassButton("保存", Modifier.weight(1f), ButtonTone.Tinted) {
-                                settings.setSourceAlias(rp.key, draft)
-                                renamingPage = null
-                            }
-                        }
-                    }
-                }
-                if (homeToast != null) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-                        Text(
-                            homeToast!!,
-                            color = c.accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
+                            },
+                            onEditFolder = { editingFolder = it },
+                            onNewFolderWithSource = { seedKey -> createFolderSeedKey = seedKey; showCreateFolder = true },
+                            onManageChannels = { HomeChannelSheetOpen.value = true },
+                            modifier = Modifier.weight(1f),
+                            haze = headerHaze,
+                        )
+                        val searchScope = activeFolderEntry
+                        // 中间搜索框：占位文字每 5 秒轮换一条实时热搜词，点词直接搜索。
+                        HomeSearchBar(
+                            scopeLabel = searchScope?.folder?.name,
+                            // 热搜跟随当前片源：插件页取该插件，内置页取当前主页面对应的插件。
+                            preferredPluginId = (current.target as? PluginStore.Installed)?.id,
+                            // 点搜索框只进搜索页：热搜词是占位提示，不替用户发起搜索。
+                            onClick = {
+                                SearchFolderJump.folderId = searchScope?.folder?.id
+                                onSearch()
+                            },
+                            modifier = Modifier.weight(1f),
+                            haze = headerHaze,
+                        )
+                        HomeChannelsCapsule(
+                            label = if (hasCustomChannels) "频道 $channelCount" else "频道",
+                            highlighted = hasCustomChannels,
+                            hasFolders = settings.homeFolders.isNotEmpty(),
+                            onClick = { HomeChannelSheetOpen.value = true },
+                            modifier = Modifier.weight(1f),
+                            haze = headerHaze,
                         )
                     }
-                }
-                if (HomeChannelSheetOpen.value) ChannelSheet(
-                    allItems = allManageable,
-                    visibleItems = pages,
-                    currentKey = pages.getOrNull(selectedPage)?.key.orEmpty(),
-                    onDismiss = { HomeChannelSheetOpen.value = false },
-                    onPickKey = { key, sub ->
-                        val settings = IdjApp.instance.settings
-                        if (settings.isHiddenOnHome(key)) settings.setHomeHidden(key, false)
-                        HomeChannelSheetOpen.value = false
-                        val updated = homePages()
-                        val idx = updated.indexOfFirst { it.key == key }
-                        if (idx >= 0) {
-                            if (sub != null) HomeSubSel.map[updated[idx].label] = sub
-                            jumpToPage(idx)
+                    Spacer(Modifier.height(6.dp))
+                    activeFolderEntry?.let { fe ->
+                        FolderMemberStrip(
+                            folder = fe.folder,
+                            members = fe.members,
+                            activeKey = current.key,
+                            horizontalPadding = metrics.pagePadding,
+                            onSelectMember = { m ->
+                                settings.setFolderLastActive(fe.folder.id, m.key)
+                                val idx = pages.indexOfFirst { it.key == m.key }
+                                if (idx >= 0) jumpToPage(idx)
+                            },
+                            onManageFolder = { editingFolder = fe.folder },
+                            onRenameSource = { renamingPage = it },
+                            onToast = { homeToast = it },
+                        )
+                    }
+                    editingFolder?.let { f ->
+                        HomeFolderEditorDialog(
+                            initialFolder = f,
+                            allSources = allManageable,
+                            onDismiss = { editingFolder = null },
+                            onSave = { updated ->
+                                settings.updateFolder(updated)
+                                bumpHomeAliasVersion()
+                                editingFolder = null
+                                homeToast = "已保存「${updated.name}」文件夹"
+                            },
+                            onDissolve = {
+                                settings.dissolveFolder(f.id)
+                                editingFolder = null
+                                homeToast = "已解散「${f.name}」文件夹"
+                            },
+                        )
+                    }
+                    if (showCreateFolder) {
+                        HomeFolderEditorDialog(
+                            initialFolder = null,
+                            seedSourceKey = createFolderSeedKey,
+                            allSources = allManageable,
+                            onDismiss = { showCreateFolder = false; createFolderSeedKey = null },
+                            onSave = { created ->
+                                val nf = settings.createFolder(
+                                    name = created.name,
+                                    icon = created.icon,
+                                    sourceKeys = created.sourceKeys,
+                                    locked = created.locked,
+                                    insertNearKey = createFolderSeedKey,
+                                )
+                                showCreateFolder = false
+                                createFolderSeedKey = null
+                                bumpHomeAliasVersion()
+                                homeToast = "已新建「${nf.name}」文件夹"
+                            },
+                        )
+                    }
+                    renamingPage?.let { rp ->
+                        var draft by remember(rp.key) { mutableStateOf(settings.homeAliases[rp.key] ?: rp.rawLabel) }
+                        GlassDialog({ renamingPage = null }, title = "修改顶栏短别名") {
+                            Text("修改顶栏短别名", color = c.text, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Spacer(Modifier.height(4.dp))
+                            Text("原名：${rp.rawLabel}（留空可恢复原名）", color = c.secondary, fontSize = 12.5.sp)
+                            Spacer(Modifier.height(10.dp))
+                            GlassTextField(draft, { draft = it }, placeholder = "输入顶栏短别名…")
+                            Spacer(Modifier.height(14.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                GlassButton("恢复原名", Modifier.weight(1f), ButtonTone.Glass) {
+                                    settings.setSourceAlias(rp.key, null)
+                                    renamingPage = null
+                                }
+                                GlassButton("保存", Modifier.weight(1f), ButtonTone.Tinted) {
+                                    settings.setSourceAlias(rp.key, draft)
+                                    renamingPage = null
+                                }
+                            }
                         }
-                    },
-                )
-            }
-            HorizontalPager(
-                pager,
-                Modifier.fillMaxSize()
-                    // 内容本身作为模糊源；顶栏吸顶时从中采样，得到真正的磨砂效果。
-                    .then(
-                        if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur)
-                            Modifier.hazeSource(headerHaze)
-                        else Modifier
+                    }
+                    if (homeToast != null) {
+                        Box(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                            Text(
+                                homeToast!!,
+                                color = c.accent,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.clip(CircleShape).background(c.accentSoft).padding(horizontal = 14.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                    if (HomeChannelSheetOpen.value) ChannelSheet(
+                        allItems = allManageable,
+                        visibleItems = pages,
+                        currentKey = pages.getOrNull(selectedPage)?.key.orEmpty(),
+                        onDismiss = { HomeChannelSheetOpen.value = false },
+                        onPickKey = { key, sub ->
+                            val settings = IdjApp.instance.settings
+                            if (settings.isHiddenOnHome(key)) settings.setHomeHidden(key, false)
+                            HomeChannelSheetOpen.value = false
+                            val updated = homePages()
+                            val idx = updated.indexOfFirst { it.key == key }
+                            if (idx >= 0) {
+                                if (sub != null) HomeSubSel.map[updated[idx].label] = sub
+                                jumpToPage(idx)
+                            }
+                        },
                     )
-                    .nestedScroll(feedScrollConnection),
-                userScrollEnabled = !immersive,
-                beyondViewportPageCount = 0,
-                key = { pages.getOrNull(it)?.key ?: it },
-            ) { index ->
-                val page = pages.getOrElse(index) { pages.first() }
-                val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
-                val isPrimary = page.key == primaryKey
-                val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
-                // 页面被 pager 回收时清掉它的吸顶标记：屏幕上的滚动位置已经丢了，
-                // 留着 true 会让下次进入该页时顶栏一上来就是吸顶态。
-                // 只处理"不是当前页"的情况——滑动过程中相邻页会被回收，那次不能动。
-                DisposableEffect(page.key) {
-                    onDispose { if (page.key != current.key) scrolled[page.key] = false }
                 }
-                CompositionLocalProvider(LocalFeedScrolled provides report) {
-                    when (val target = page.target) {
-                        "empty-plugins" -> HomePluginsEmptyPage()
-                        is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
-                        HomeSource.huangguo -> app.iduanju.huangguo.HuangguoFeedPage(onOpenDetail)
-                        HomeSource.manga -> app.iduanju.manga.MangaHomePage(onOpenManga)
-                        HomeSource.novel -> app.iduanju.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
-                        HomeSource.channels -> app.iduanju.tg.ChannelFeedPage(onPlay)
-                        HomeSource.ai -> AiPage(onOpenDetail)
-                        else -> FeedPage(target as HomeSource, onOpenDetail)
+                HorizontalPager(
+                    pager,
+                    Modifier.fillMaxSize()
+                        // 内容本身作为模糊源；顶栏吸顶时从中采样，得到真正的磨砂效果。
+                        .then(
+                            if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur)
+                                Modifier.hazeSource(headerHaze)
+                            else Modifier
+                        )
+                        .nestedScroll(feedScrollConnection),
+                    userScrollEnabled = !immersive,
+                    beyondViewportPageCount = 0,
+                    key = { pages.getOrNull(it)?.key ?: it },
+                ) { index ->
+                    val page = pages.getOrElse(index) { pages.first() }
+                    val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
+                    val isPrimary = page.key == primaryKey
+                    val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
+                    // 页面被 pager 回收时清掉它的吸顶标记：屏幕上的滚动位置已经丢了，
+                    // 留着 true 会让下次进入该页时顶栏一上来就是吸顶态。
+                    // 只处理"不是当前页"的情况——滑动过程中相邻页会被回收，那次不能动。
+                    DisposableEffect(page.key) {
+                        onDispose { if (page.key != current.key) scrolled[page.key] = false }
+                    }
+                    CompositionLocalProvider(LocalFeedScrolled provides report) {
+                        when (val target = page.target) {
+                            "empty-plugins" -> HomePluginsEmptyPage()
+                            is PluginStore.Installed -> PluginEditorialPage(target, isPrimary = isPrimary, onOpen = onOpenDetail)
+                            HomeSource.huangguo -> app.iduanju.huangguo.HuangguoFeedPage(onOpenDetail)
+                            HomeSource.manga -> app.iduanju.manga.MangaHomePage(onOpenManga)
+                            HomeSource.novel -> app.iduanju.novel.NovelScreen(onBack = {}, embedded = true, onFullScreenChange = { novelFullScreen = it })
+                            HomeSource.channels -> app.iduanju.tg.ChannelFeedPage(onPlay)
+                            HomeSource.ai -> AiPage(onOpenDetail)
+                            else -> FeedPage(target as HomeSource, onOpenDetail)
+                        }
                     }
                 }
             }
+            // 引导层是覆盖式 UI，必须放在内容区之外：
+            // 之前它写在顶栏的 Column 里，全屏 Box 会参与顶栏的测量，干扰顶栏布局。
+            if (showOnboarding) MobileOnboardingSheet(
+                onDismiss = { dismissOnboarding() },
+                onGoPlugins = { dismissOnboarding(); navGo("plugins") },
+                onGoBackup = { dismissOnboarding(); navGo("webdav") },
+            )
         }
-        // 引导层是覆盖式 UI，必须放在内容区之外：
-        // 之前它写在顶栏的 Column 里，全屏 Box 会参与顶栏的测量，干扰顶栏布局。
-        if (showOnboarding) MobileOnboardingSheet(
-            onDismiss = { dismissOnboarding() },
-            onGoPlugins = { dismissOnboarding(); navGo("plugins") },
-            onGoBackup = { dismissOnboarding(); navGo("webdav") },
-        )
     }
 }
 

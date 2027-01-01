@@ -69,7 +69,10 @@ internal fun GlassThemePanel() {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         // ── 明暗 ──
-        Section("外观") {
+        // 外层 GroupItem 已经写了「外观」标题，这里不再重复一个同名小标题。
+        // 其余分组都是「说明 + 控件」两段，这里也保持同样结构（标题空、只用说明），
+        // 否则第一组只有一行控件，与下面各组的纵向节奏对不齐。
+        Section(title = "", note = "跟随系统或固定为浅色 / 深色") {
             SegmentedTabs(
                 AppAppearanceMode.entries,
                 IdjApp.instance.settings.appearance,
@@ -156,10 +159,15 @@ internal fun GlassThemePanel() {
 private fun Section(title: String, note: String? = null, content: @Composable () -> Unit) {
     val c = IdjThemeColors
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column {
-            Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            if (note != null) {
-                Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 1.dp))
+        // 标题可以为空（外层已经写过同名标题），此时不渲染空 Text，避免多出一行空白高度。
+        if (title.isNotBlank() || note != null) {
+            Column {
+                if (title.isNotBlank()) {
+                    Text(title, color = c.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (note != null) {
+                    Text(note, color = c.secondary, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 1.dp))
+                }
             }
         }
         content()

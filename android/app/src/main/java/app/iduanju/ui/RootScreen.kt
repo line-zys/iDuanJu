@@ -74,6 +74,8 @@ import app.iduanju.ui.components.GlassStylePref
 import app.iduanju.ui.components.LayoutMetrics
 import app.iduanju.ui.components.LocalAnimatedVisibilityScope
 import app.iduanju.ui.components.LocalGlassBackdrop
+import app.iduanju.ui.components.LocalHazeState
+import dev.chrisbanes.haze.hazeSource
 import app.iduanju.ui.components.LocalLayoutMetrics
 import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.LocalSharedTransitionScope
@@ -285,6 +287,9 @@ fun RootScreen(initialRoute: String? = null) {
 
         val rootBg = if (route == "music") app.iduanju.music.YMColors.base else IdjThemeColors.bg
         val rootBackdrop = rememberGlassBackdrop(rootBg)
+        // 根级模糊源：底栏、侧边导航栏这类悬浮在页面之上的控件不在任何页面内部，
+        // 只能从这里拿到 haze，否则它们在毛玻璃模式下永远是纯色块（不透明、盖住下方内容）。
+        val rootHaze = remember { dev.chrisbanes.haze.HazeState() }
 
         @OptIn(ExperimentalSharedTransitionApi::class)
         SharedTransitionLayout(Modifier.fillMaxSize()) {
@@ -294,12 +299,19 @@ fun RootScreen(initialRoute: String? = null) {
                 LocalReduceMotion provides reduceMotion,
                 LocalSharedTransitionScope provides this,
                 LocalGlassBackdrop provides if (metrics.useRail || !app.iduanju.ui.components.GlassRenderSafety.canUseBackdropBlur) null else rootBackdrop,
+                LocalHazeState provides rootHaze,
             ) {
                 Box(Modifier.fillMaxSize()) {
                     Row(
                         Modifier
                             .fillMaxSize()
                             .background(rootBg)
+                            // 页面内容作为根级模糊源：底栏磨砂的就是它。
+                            .then(
+                                if (app.iduanju.ui.components.GlassRenderSafety.canUseHazeBlur)
+                                    Modifier.hazeSource(rootHaze)
+                                else Modifier
+                            )
                             .graphicsLayer {
                                 if (!reduceMotion && effectiveMusicBackdrop > 0.001f) {
                                     val s = 1f - 0.06f * effectiveMusicBackdrop // scales smoothly to 0.94f
@@ -390,10 +402,6 @@ fun RootScreen(initialRoute: String? = null) {
                                     HomeScreen(
                                         onOpenDetail = { nav.navigate(Routes.detail(it)) },
                                         onSearch = { nav.navigate("search") },
-                                        onSearchQuery = { q ->
-                                            HomeJump.pushPendingQuery(q)
-                                            nav.navigate("search")
-                                        },
                                         onPlay = { nav.navigate(Routes.player(it, 0)) },
                                         onOpenManga = { nav.navigate("manga/" + android.net.Uri.encode(it)) },
                                         onImmersiveChanged = { novelImmersive = it },
@@ -402,12 +410,10 @@ fun RootScreen(initialRoute: String? = null) {
                             }
                             composable("search") {
                                 CompositionLocalProvider(LocalAnimatedVisibilityScope provides this) {
-                                    // 首页热搜词：进入搜索页时取走一次待执行的查询。
-                                    // 取不到（复用了已有搜索页、或导航被节流）就是空串，不会重放旧词。
-                                    val pending = remember { HomeJump.takePendingQuery().orEmpty() }
+                                    // 首页搜索框现在只负责跳转，不再携带热词（热搜是占位提示）。
+                                    // 带初始查询的入口是 actorSearch 路由，那边用导航参数传。
                                     SearchScreen(
                                         onOpenDetail = { nav.navigate(Routes.detail(it)) },
-                                        initialQuery = pending,
                                         onBack = { nav.popBackStack() },
                                     )
                                 }

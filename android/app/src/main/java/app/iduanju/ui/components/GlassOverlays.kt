@@ -405,6 +405,11 @@ fun GlassMenuItem(
     enabled: Boolean = true,
     detail: String? = null,
     staggerIndex: Int = 0,
+    /**
+     * 条目右侧的额外操作区（例如「管理该片源」的小按钮）。
+     * 它位于主点击面**之外**，点主区域是选中，点这里才是二级动作。
+     */
+    trailing: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val c = IdjThemeColors
@@ -447,6 +452,7 @@ fun GlassMenuItem(
         Text(text, color = ink, fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, modifier = Modifier.weight(1f))
         if (detail != null) Text(detail, color = c.secondary, fontSize = 12.sp, maxLines = 1)
         if (selected) Icon(Icons.Rounded.Check, null, Modifier.size(17.dp), tint = c.accent)
+        trailing?.invoke()
     }
 }
 

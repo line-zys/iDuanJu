@@ -254,13 +254,46 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
     }
 
     /**
+     * 首页当前源变化时同步过来（首页切源 → 榜单跟着切）。
+     *
+     * key 用「插件 id 列表的拼接串」而不是 `allRankPlugins` 本身：
+     * 那是一个 `derivedStateOf { videoPlugins(adult) }`，每次求值都会 `filter{}.sortedBy{}`
+     * 造一个新 List，以它为 key 会让 effect 在插件列表微调时反复重启，
+     * 重启瞬间 `selectedRankPluginId` 可能正被上一次改写，出现「覆盖→重启→再覆盖」的窗口。
+     */
+    val rankPluginIds = remember(adult) {
+        derivedStateOf { ia.plugins.videoPlugins(adult).map { it.id } }
+    }
+    // 记下上一次看到的首页源，用来区分「首页换源」和「本页自己的写入触发的重组」。
+    var lastHomeSource by remember { mutableStateOf(app.iduanju.ui.home.HomeActiveSource.pluginId) }
+    LaunchedEffect(app.iduanju.ui.home.HomeActiveSource.pluginId, rankPluginIds.value) {
+        val home = app.iduanju.ui.home.HomeActiveSource.pluginId
+        // 首页换了源 = 用户明确换了上下文，允许重新跟随。
+        // 之前拆成两个 effect 都监听同一个 key，执行先后不确定，
+        // 会出现「清零 → 跟随」和「跟随 → 清零」两种结果，行为不稳定。这里合并成一处。
+        if (home != lastHomeSource) {
+            lastHomeSource = home
+            vm.userPickedRankSource = false
+        }
+        if (home == null) return@LaunchedEffect
+        if (home !in rankPluginIds.value) return@LaunchedEffect
+        if (home == selectedRankPluginId) return@LaunchedEffect
+        // 用户在本页手动换过源就尊重他的选择，不再被首页覆盖。
+        if (vm.userPickedRankSource) return@LaunchedEffect
+        selectedRankPluginId = home
+        selectedGroup = ""
+        selectedCatId = ""
+        vm.loadedKey = null
+    }
+
+    /**
      * 榜单加载的**唯一**入口。
      *
      * 分类先就位、再按分类发第一次请求，所以首屏只有一次网络请求：
      * 旧写法用 `rankCatOrFallback == null` 先拉 `listBoard("")`，分类回来后再换 key 拉第二次，
      * 第一次只能靠 gen 在结果层作废，底层请求照跑不误。
      *
-     * `ensureRankCategories` 放在这里而不是另一个 effect 里：两处并行会让「分类到位」和
+     * `ensureRankCategories` 放在这里而不是另外的 effect 里：两处并行会让「分类到位」和
      * 「发请求」的先后顺序依赖调度，偶发回退成两次请求。
      */
     LaunchedEffect(activeRankPlugin?.id, activeFilterPlugin?.id) {
@@ -370,6 +403,8 @@ fun CategoryScreen(onOpenDetail: (String) -> Unit, onSearch: (() -> Unit)? = nul
                                                 selectedGroup = ""
                                                 selectedCatId = ""
                                                 vm.loadedKey = null
+                                                // 用户主动选了源，之后首页切源不再覆盖这个选择。
+                                                vm.userPickedRankSource = true
                                             }
                                         },
                                     )
@@ -643,6 +678,8 @@ class CategoryState : androidx.lifecycle.ViewModel() {
     val scope get() = viewModelScope
     val filterMode = mutableStateOf(app.iduanju.BuildConfig.DEBUG && app.iduanju.ui.UiEvidence.page == "filter")
     val rankPluginId = mutableStateOf("")
+    /** 用户是否在榜单页里手动换过源；换过之后就不再被首页源覆盖。 */
+    var userPickedRankSource = false
     val filterPluginId = mutableStateOf("")
     val selectedGroup = mutableStateOf("")
     val selectedCatId = mutableStateOf("")

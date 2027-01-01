@@ -48,6 +48,9 @@ import app.iduanju.IdjApp
 import app.iduanju.plugin.PluginStore
 import app.iduanju.ui.components.pressClick
 import app.iduanju.ui.components.ymControlSurface
+import app.iduanju.ui.components.GlassMenu
+import app.iduanju.ui.components.GlassMenuDivider
+import app.iduanju.ui.components.GlassMenuItem
 import app.iduanju.ui.components.GlassToast
 import app.iduanju.ui.theme.IdjThemeColors
 
@@ -75,7 +78,8 @@ internal fun HomePickerCapsule(
     Row(
         modifier
             .heightIn(min = 40.dp)
-            .widthIn(max = 260.dp)
+            // 榜单页用它做换源入口：插件名很长时不能无限撑宽，否则会把「榜单 / 筛选找片」挤窄。
+            .widthIn(max = 220.dp)
             .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .pressClick(0.97f, label = "切换：$title", onClick = onClick)
@@ -132,7 +136,10 @@ internal fun HomeSourceCapsule(
         Row(
             Modifier
                 .heightIn(min = 40.dp)
-                .widthIn(max = 240.dp)
+                // 宽度由外层 `weight(1f)` 均分决定；这里只给一个**下限**：
+                // 固定开销（24dp 图标 + 8dp 间距 + 4dp + 26dp 箭头 + 20dp 内边距）约 62dp，
+                // 不设下限时在 360dp 屏幕上标题只剩 ~28dp，会被压成「红…」。
+                .widthIn(min = 96.dp)
                 .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
                 .clip(CircleShape)
                 .pressClick(0.97f, label = "切换片源：$title", onClick = {
@@ -183,103 +190,119 @@ internal fun HomeSourceCapsule(
         }
 
         // ── 一级菜单：子分类 ──
-        DropdownMenu(
+        // 统一用 GlassMenu（与榜单页换源、设置页菜单同一套材质与展开动效）。
+        // 原来用 Material DropdownMenu：没有玻璃、没有动画，条目还被默认 minHeight 撑得很松。
+        GlassMenu(
             expanded = open && mode == MenuMode.SUB,
             onDismissRequest = { open = false },
-            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
+            origin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
         ) {
             subs.forEachIndexed { i, sub ->
-                DropdownMenuItem(
-                    text = {
-                        Text(
-                            sub.label,
-                            color = if (i == selectedSub) c.accent else c.text,
-                            fontWeight = if (i == selectedSub) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 15.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
+                GlassMenuItem(
+                    text = sub.label,
+                    selected = i == selectedSub,
+                    staggerIndex = i,
                     onClick = { open = false; onPickSub(i) },
                 )
             }
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("选择其他片源…", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.ExpandMore, null, modifier = Modifier.size(16.dp)) },
+            GlassMenuDivider()
+            GlassMenuItem(
+                text = "选择其他片源…",
+                icon = Icons.Rounded.ExpandMore,
+                staggerIndex = subs.size,
                 onClick = { mode = MenuMode.SOURCES },
             )
         }
 
         // ── 一级菜单：源列表 ──
-        DropdownMenu(
+        GlassMenu(
             expanded = open && mode == MenuMode.SOURCES,
             onDismissRequest = { open = false; showAllSources = false },
-            modifier = Modifier.widthIn(min = 260.dp, max = 340.dp),
+            origin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
+            scroll = true,
         ) {
             // 源很多时一次性铺开会卡顿：默认只显示前 8 个 + 「更多」，展开后再全量。
             val shown = if (showAllSources || entries.size <= 8) entries else entries.take(8)
-            shown.forEach { entry ->
+            shown.forEachIndexed { i, entry ->
                 val on = entry.token == activeEntryToken
-                DropdownMenuItem(
-                    text = { EntryLabel(entry, on, c.accent) },
+                val name = when (entry) {
+                    is HomeTopEntry.Source -> entry.page.label
+                    is HomeTopEntry.Folder -> entry.folder.name
+                }
+                GlassMenuItem(
+                    text = name,
+                    selected = on,
+                    staggerIndex = i,
+                    detail = when (entry) {
+                        is HomeTopEntry.Folder -> "📁 ${entry.members.size}"
+                        else -> null
+                    },
                     onClick = { open = false; onSelectEntry(entry) },
-                    trailingIcon = {
-                        // 保留原长按菜单能力：点右侧「…」进入二级菜单
+                    // 「管理这一个源」的入口。上一轮换成 GlassMenuItem 时把这个按钮弄丢了，
+                    // 导致置顶 / 改别名 / 加入文件夹 / 从顶栏收起 全部无法进入，这里补回来。
+                    trailing = {
                         Icon(
                             Icons.Outlined.Edit,
-                            contentDescription = "管理「${
-                                when (entry) {
-                                    is HomeTopEntry.Source -> entry.page.label
-                                    is HomeTopEntry.Folder -> entry.folder.name
-                                }
-                            }」",
+                            contentDescription = "管理「$name」",
                             tint = c.secondary,
                             modifier = Modifier
-                                .size(28.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
-                                .pressClick(0.9f, label = "管理该片源", onClick = { actionEntry = entry })
-                                .padding(6.dp),
+                                .pressClick(0.9f, label = "管理「$name」") {
+                                    actionEntry = entry
+                                }
+                                .padding(7.dp),
                         )
                     },
                 )
             }
             if (!showAllSources && entries.size > 8) {
-                DropdownMenuItem(
-                    text = { Text("显示全部 ${entries.size} 个源", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                    leadingIcon = { Icon(Icons.Rounded.ExpandMore, null, tint = c.accent, modifier = Modifier.size(16.dp)) },
+                GlassMenuItem(
+                    text = "显示全部 ${entries.size} 个源",
+                    icon = Icons.Rounded.ExpandMore,
+                    staggerIndex = shown.size,
                     onClick = { showAllSources = true },
                 )
             }
-            // 只做片源切换：筛选 / 频道管理已由右侧「频道」胶囊承担，这里不再重复入口。
-            HorizontalDivider()
-            DropdownMenuItem(
-                text = { Text("管理片源与文件夹", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Create, null, modifier = Modifier.size(16.dp)) },
+            GlassMenuDivider()
+            GlassMenuItem(
+                text = "管理片源与文件夹",
+                icon = Icons.Rounded.Create,
+                staggerIndex = shown.size + 1,
                 onClick = { open = false; onManageChannels() },
             )
         }
 
         // ── 二级菜单：单个条目的管理操作（对齐原 ChannelBar 长按菜单） ──
         val target = actionEntry
-        DropdownMenu(
+        GlassMenu(
             expanded = target != null && open,
             onDismissRequest = { actionEntry = null },
-            modifier = Modifier.widthIn(min = 240.dp, max = 320.dp),
+            origin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f),
+            // 二级菜单固定只有 3–5 项，不套滚动容器：
+            // 嵌套滚动会和菜单的展开动画抢手势，短内容也用不到高度上限。
         ) {
             if (target != null) {
                 when (target) {
                     is HomeTopEntry.Source -> {
-                        DropdownMenuItem(
-                            text = { Text("置顶到最前") },
-                            leadingIcon = { Icon(Icons.Outlined.PushPin, null, modifier = Modifier.size(18.dp)) },
+                        val folders = IdjApp.instance.settings.homeFolders
+                        // 序号由条目在菜单里的真实位置决定（置顶=0，文件夹从 1 开始，依次顺延）。
+                        // 之前用 `var idx++` 在 render 里累加并与 `1 + fi` 混用，序号会错位，
+                        // 导致条目的淡入延迟乱序。
+                        val folderBase = 1
+                        val afterFolders = folderBase + folders.size
+                        GlassMenuItem(
+                            text = "置顶到最前",
+                            icon = Icons.Outlined.PushPin,
+                            staggerIndex = 0,
                             onClick = { open = false; actionEntry = null; onPinEntry(target) },
                         )
-                        val folders = IdjApp.instance.settings.homeFolders
-                        folders.forEach { f ->
-                            DropdownMenuItem(
-                                text = { Text("加入「${f.name}」(${f.sourceKeys.size})", fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Outlined.Folder, null, modifier = Modifier.size(16.dp)) },
+                        folders.forEachIndexed { fi, f ->
+                            GlassMenuItem(
+                                text = "加入「${f.name}」",
+                                icon = Icons.Outlined.Folder,
+                                detail = "${f.sourceKeys.size}",
+                                staggerIndex = folderBase + fi,
                                 onClick = {
                                     open = false
                                     actionEntry = null
@@ -288,31 +311,36 @@ internal fun HomeSourceCapsule(
                                 },
                             )
                         }
-                        DropdownMenuItem(
-                            text = { Text("+ 新建文件夹并移入…", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Rounded.NoteAdd, null, tint = c.accent, modifier = Modifier.size(16.dp)) },
+                        GlassMenuItem(
+                            text = "新建文件夹并移入…",
+                            icon = Icons.AutoMirrored.Rounded.NoteAdd,
+                            staggerIndex = afterFolders,
                             onClick = {
                                 open = false; actionEntry = null
                                 onNewFolderWithSource(target.page.key)
                             },
                         )
-                        DropdownMenuItem(
-                            text = { Text("修改显示别名") },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp)) },
+                        GlassMenuDivider()
+                        GlassMenuItem(
+                            text = "修改显示别名",
+                            icon = Icons.Outlined.Edit,
+                            staggerIndex = afterFolders + 1,
                             onClick = { open = false; actionEntry = null; onRenameSource(target.page) },
                         )
                         if (entries.size > 1) {
-                            DropdownMenuItem(
-                                text = { Text("仅从顶栏收起") },
-                                leadingIcon = { Icon(Icons.Rounded.VisibilityOff, null, modifier = Modifier.size(18.dp)) },
+                            GlassMenuItem(
+                                text = "仅从顶栏收起",
+                                icon = Icons.Rounded.VisibilityOff,
+                                staggerIndex = afterFolders + 2,
                                 onClick = { open = false; actionEntry = null; onHideSource(target.page) },
                             )
                         }
                     }
                     is HomeTopEntry.Folder -> {
-                        DropdownMenuItem(
-                            text = { Text("编辑文件夹") },
-                            leadingIcon = { Icon(Icons.Outlined.Edit, null, modifier = Modifier.size(18.dp)) },
+                        GlassMenuItem(
+                            text = "编辑文件夹",
+                            icon = Icons.Outlined.Edit,
+                            staggerIndex = 0,
                             onClick = { open = false; actionEntry = null; onEditFolder(target.folder) },
                         )
                     }
@@ -446,11 +474,15 @@ internal fun HomeChannelsCapsule(
     Row(
         modifier
             .heightIn(min = 40.dp)
+            // 与另外两个胶囊等宽，但保证「频道」+ 图标 + 计数不被压没。
+            .widthIn(min = 88.dp)
             .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .pressClick(0.97f, label = "频道与文件夹", onClick = onClick)
             .semantics { contentDescription = "home.channels" }
             .padding(horizontal = 14.dp),
+        // 等宽后内容居中，避免「频道」两个字孤零零贴在左边。
+        horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.foundation.Canvas(Modifier.size(15.dp)) {

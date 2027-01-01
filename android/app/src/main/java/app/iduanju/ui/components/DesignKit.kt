@@ -196,8 +196,10 @@ fun frostedRim(alpha: Float = 1f): Color =
 fun Modifier.frostedSurface(shape: Shape, alphaScale: Float = 1f, haze: HazeState? = null): Modifier {
     if (currentGlassMaterial() != GlassMaterial.FROSTED) return this
     val c = IdjThemeColors
-    // 有模糊源就真磨砂下方内容；没有模糊源时退回纯填充（低端机 / 关闭模糊）。
-    val blur = haze != null && GlassRenderSafety.canUseHazeBlur
+    // 模糊源：显式传入优先，否则用当前页面提供的（见 LocalHazeState）。
+    // 这样底栏、卡片、胶囊都不必各自记着传参，毛玻璃才会真正磨砂。
+    val src = haze ?: LocalHazeState.current
+    val blur = src != null && GlassRenderSafety.canUseHazeBlur
     val fill = frostedFill(alphaScale)
     val sheen = Brush.verticalGradient(
         0f to Color.White.copy(alpha = if (c.dark) 0.06f else 0.30f),
@@ -212,7 +214,7 @@ fun Modifier.frostedSurface(shape: Shape, alphaScale: Float = 1f, haze: HazeStat
         .background(fill)
         .then(
             if (blur) Modifier.hazeEffect(
-                haze!!,
+                src!!,
                 HazeStyle(
                     if (c.dark) Color(0xFF16161C) else Color(0xFFF4F5F7),
                     emptyList(),
@@ -511,19 +513,32 @@ fun Modifier.ymControlSurface(
             .then(if (floating) Modifier.shadow(8.dp, shape, ambientColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f), spotColor = Color.Black.copy(alpha = if (isDark) 0.28f else 0.08f)) else Modifier)
             .frostedSurface(shape, alphaScale = if (onMedia) 0.55f else 1f, haze = haze)
     }
+    // 填充跟随主题色：底色仍然是深/浅中性玻璃，但染上一点 accent 的色相，
+    // 换主题色时胶囊、搜索框、频道条会一起变色，而不是永远一块灰黑。
+    // 需要「降低透明度」时直接给不透明实色，保证强光/投屏下文字可读。
+    val tinted = if (isDark) {
+        lerp(Color(0xFF121216), c.accent, 0.10f)
+    } else {
+        lerp(Color(0xFFFCFBF8), c.accent, 0.06f)
+    }
     val fill = when {
-        // 降低透明度：浮层控件也改成不透明实色，避免图标压在透明底上看不清。
         GlassStylePref.reduceTransparency && onMedia -> Color(0xFF0B0B0F)
         GlassStylePref.reduceTransparency -> if (isDark) Color(0xFF191A20) else Color(0xFFF7F8FA)
-        onMedia -> Color(0x990B0B0F)
-        onPinnedBar && isDark -> Color(0xF21E2026)
-        floating -> if (isDark) Color(0xD9121216) else Color(0xEBFCFBF8)
+        // 压在海报上的控件：**保持中性深色**，不染主题色。
+        // 它的场景就是压在花花绿绿的海报/背景图上，底一染色文字对比度立刻掉下来；
+        // 这里回到原来的不透明度和中性底色，只把透明度稍微提一点保证可读。
+        onMedia -> Color(0xE60B0B0F)
+        // 顶栏胶囊：透明玻璃，只留一点点底和一圈极细描边，内容直接透上来。
+        onPinnedBar -> tinted.copy(alpha = if (isDark) 0.58f else 0.72f)
+        floating -> tinted.copy(alpha = if (isDark) 0.86f else 0.92f)
         else -> c.card
     }
+    // 描边也带上主题色：玻璃边缘微微泛光，比纯白/纯黑更贴合整体色调。
+    val rimAccent = lerp(c.accent, Color.White, if (isDark) 0.35f else 0f)
     val rim = when {
-        onMedia -> Color.White.copy(alpha = 0.22f)
-        onPinnedBar && isDark -> Color.White.copy(alpha = 0.18f)
-        isDark -> Color.White.copy(alpha = if (floating) 0.13f else 0.15f)
+        onMedia -> Color.White.copy(alpha = 0.18f)
+        onPinnedBar -> rimAccent.copy(alpha = if (isDark) 0.30f else 0.20f)
+        isDark -> rimAccent.copy(alpha = if (floating) 0.20f else 0.15f)
         else -> Color.Black.copy(alpha = if (floating) 0.10f else 0.11f)
     }
     val shadowElev = when {

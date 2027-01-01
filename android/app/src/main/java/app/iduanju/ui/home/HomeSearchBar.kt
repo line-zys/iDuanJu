@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -65,7 +66,6 @@ internal fun HomeSearchBar(
     /** 当前片源对应的插件 id；热搜按它取。 */
     preferredPluginId: String?,
     onClick: () -> Unit,
-    onPickHotWord: (String) -> Unit,
     modifier: Modifier = Modifier,
     haze: dev.chrisbanes.haze.HazeState? = null,
 ) {
@@ -85,18 +85,17 @@ internal fun HomeSearchBar(
     Row(
         modifier
             .heightIn(min = 44.dp)
+            // 与另两个胶囊等宽，但至少留出一个热搜词的部分可见宽度。
+            .widthIn(min = 104.dp)
             .ymControlSurface(CircleShape, floating = true, onPinnedBar = true, haze = haze)
             .clip(CircleShape)
             .semantics {
-                contentDescription = scopeLabel?.let { "在「$it」内搜索，热搜：${current.orEmpty()}" }
-                    ?: "搜索，热搜：${current.orEmpty()}"
+                contentDescription = scopeLabel?.let { "在「$it」内搜索，正在热播：${current.orEmpty()}" }
+                    ?: "搜索，正在热播：${current.orEmpty()}"
             }
-            .pressClick(
-                0.97f,
-                label = if (current.isNullOrBlank()) "搜索" else "搜索「$current」",
-            ) {
-                if (current.isNullOrBlank()) onClick() else onPickHotWord(current)
-            }
+            // 点整条永远进搜索页。热搜词只是**占位提示**（告诉用户当前源在火什么），
+            // 不能替用户直接发起搜索 —— 之前点一下就带着轮到的词跳结果页，等于用户没输入就替他做了决定。
+            .pressClick(0.97f, label = "搜索") { onClick() }
             .padding(start = 14.dp, end = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

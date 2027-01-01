@@ -135,28 +135,42 @@ internal val HomeChannelSheetOpen = mutableStateOf(false)
 
 /** Sub-tab chosen from the 频道 sheet, per home page label. */
 object HomeSubSel { val map = androidx.compose.runtime.mutableStateMapOf<String, Int>() }
+
+/**
+ * 首页当前停在哪一页（源 key）。
+ *
+ * 榜单页要用它做两件事：切进榜单时默认选中**与首页同源**的插件；
+ * 首页切源时，如果榜单页还开着，也要跟着切过去。
+ * 放在这里而不是导航参数里，因为首页是常驻的，随时可能变化。
+ */
+internal object HomeActiveSource {
+    /** 当前源 key（如 "plugin:xxx" / "hongguo"）。 */
+    var key by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+
+    /** 当前源对应的插件 id（仅插件源有值）。 */
+    var pluginId: String? by androidx.compose.runtime.mutableStateOf<String?>(null)
+        private set
+
+    fun update(page: HomePageRef) {
+        key = page.key
+        pluginId = (page.target as? app.iduanju.plugin.PluginStore.Installed)?.id
+    }
+
+    /**
+     * 清空。插件被卸载 / 停用 / 清数据时调用：
+     * 否则 pluginId 会一直指向一个已经不存在的插件，榜单页的跟随逻辑靠「名单里没有」才知道要跳过，
+     * 属于碰巧正确，而不是显式保证。
+     */
+    fun clear() {
+        key = null
+        pluginId = null
+    }
+}
 /** One-shot request from another tab (我的 → Telegram 频道 / 漫画) to show a home source page. */
 object HomeJump {
     var label by androidx.compose.runtime.mutableStateOf<String?>(null)
 
-    /**
-     * 首页热搜词点击后带入搜索页的初始查询。
-     *
-     * 用「通道」而不是 kotlin object 字段：字段在「写入 → 导航 → 消费」之间是全局可见的，
-     * 导航被节流/失败时旧值会残留，下次从任何地方打开搜索页都会莫名其妙自动搜一次。
-     * 用 capacity=1 的 Channel 保证：只有真正进入搜索页的那一次被取走，取不到就是没有。
-     */
-    private val queryChannel = kotlinx.coroutines.channels.Channel<String>(
-        capacity = kotlinx.coroutines.channels.Channel.CONFLATED,
-    )
-
-    /** 投递一次待执行的搜索词（后写的覆盖先写的，符合用户「最后点的那条」预期）。 */
-    fun pushPendingQuery(q: String) {
-        if (q.isNotBlank()) queryChannel.trySend(q.trim())
-    }
-
-    /** 取走一次待执行的搜索词；没有则返回 null。 */
-    fun takePendingQuery(): String? = queryChannel.tryReceive().getOrNull()
 }
 
 private enum class HomeChannelBucket(val label: String) {
