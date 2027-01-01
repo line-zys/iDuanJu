@@ -262,7 +262,14 @@ internal val LocalFeedScrolled = staticCompositionLocalOf<(Boolean) -> Unit> { {
 internal fun ReportScrolled(scrolled: () -> Boolean) {
     val report = LocalFeedScrolled.current
     val latest by rememberUpdatedState(scrolled)
-    LaunchedEffect(report) { snapshotFlow { latest() }.collect { report(it) } }
+    LaunchedEffect(report) {
+        // 先同步一次：页面可见时就把真实状态报上去，不必等第一次滚动。
+        report(latest())
+        snapshotFlow { latest() }.collect { report(it) }
+    }
+    // 页面离开组合时要归零，否则它的 key 会一直保留 scrolled=true，
+    // 再次进入（同一 key 复用）时顶栏一上来就是吸顶态、内容却还在顶部。
+    DisposableEffect(report) { onDispose { report(false) } }
 }
 
 @Composable
@@ -646,11 +653,6 @@ fun HomeScreen(
                         }
                     },
                 )
-                if (showOnboarding) MobileOnboardingSheet(
-                    onDismiss = { dismissOnboarding() },
-                    onGoPlugins = { dismissOnboarding(); navGo("plugins") },
-                    onGoBackup = { dismissOnboarding(); navGo("webdav") },
-                )
             }
             HorizontalPager(
                 pager,
@@ -664,6 +666,12 @@ fun HomeScreen(
                 val primaryKey = pages.firstOrNull { it.kind != HomePageKind.FEATURE }?.key
                 val isPrimary = page.key == primaryKey
                 val report = remember(page.key) { { on: Boolean -> if ((scrolled[page.key] == true) != on) scrolled[page.key] = on } }
+                // 页面被 pager 回收时清掉它的吸顶标记：屏幕上的滚动位置已经丢了，
+                // 留着 true 会让下次进入该页时顶栏一上来就是吸顶态。
+                // 只处理"不是当前页"的情况——滑动过程中相邻页会被回收，那次不能动。
+                DisposableEffect(page.key) {
+                    onDispose { if (page.key != current.key) scrolled[page.key] = false }
+                }
                 CompositionLocalProvider(LocalFeedScrolled provides report) {
                     when (val target = page.target) {
                         "empty-plugins" -> HomePluginsEmptyPage()
@@ -678,6 +686,13 @@ fun HomeScreen(
                 }
             }
         }
+        // 引导层是覆盖式 UI，必须放在内容区之外：
+        // 之前它写在顶栏的 Column 里，全屏 Box 会参与顶栏的测量，干扰顶栏布局。
+        if (showOnboarding) MobileOnboardingSheet(
+            onDismiss = { dismissOnboarding() },
+            onGoPlugins = { dismissOnboarding(); navGo("plugins") },
+            onGoBackup = { dismissOnboarding(); navGo("webdav") },
+        )
     }
 }
 

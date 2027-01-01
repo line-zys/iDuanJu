@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
@@ -560,6 +561,17 @@ fun Modifier.dsBar(radius: Dp, haze: HazeState? = null): Modifier {
         .border(1.dp, c.glassBorder, s)
 }
 
+/**
+ * 吸顶顶栏的底色。
+ *
+ * 必须**与页面底色拉开一点**：`bg` 与 `pin` 在暗色/OLED 下都是同一个近黑值
+ * （默认 `#0B0B0F`+`#0B0B0F`，OLED 是 `#000`+`#000`），吸顶后顶栏与内容区同色，
+ * 看起来就是"顶栏没了"。这里在原底色上叠一层极淡的抬升色，只在吸顶时可见。
+ */
+@Composable
+private fun pinnedFill(c: app.iduanju.ui.theme.IdjColors): Color =
+    if (c.dark) lerp(c.bg, Color.White, 0.055f) else lerp(c.bg, Color.Black, 0.035f)
+
 /** Pinned header: page colour 80 % over blur + bottom hairline; fades in with [on]. */
 @Composable
 fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
@@ -569,7 +581,7 @@ fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
     // SOLID / FROSTED：不跑 Haze（之前毛砂下仍注册了 HazeSource，白跑一遍 GPU 模糊采样）。
     if (material != GlassMaterial.LIQUID) {
         val bg = if (material == GlassMaterial.SOLID) {
-            Modifier.background(solidSurfaceColor().copy(alpha = a))
+            Modifier.background(pinnedFill(c).copy(alpha = a))
         } else {
             Modifier.frostedSurface(RoundedCornerShape(0.dp)).graphicsLayer { alpha = a }
         }
@@ -581,10 +593,11 @@ fun Modifier.dsPinned(on: Boolean, haze: HazeState? = null): Modifier {
             }
     }
     val blur = haze != null && glassBlurAllowed() && GlassRenderSafety.canUseHazeBlur && on
+    val fill = pinnedFill(c)
     return this
         .then(if (blur) Modifier.hazeEffect(haze!!, HazeStyle(c.pin, emptyList(), 20.dp, noiseFactor = 0f)) else Modifier)
         .drawWithContent {
-            drawRect(if (blur) Color.Transparent else c.bg.copy(alpha = 0.96f * a))
+            drawRect(if (blur) Color.Transparent else fill.copy(alpha = 0.96f * a))
             drawRect(c.pin.copy(alpha = c.pin.alpha * a))
             drawRect(c.hairline.copy(alpha = c.hairline.alpha * a), topLeft = Offset(0f, size.height - 1.dp.toPx()), size = androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx()))
             drawContent()
