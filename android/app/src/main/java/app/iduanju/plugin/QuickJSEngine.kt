@@ -13,6 +13,14 @@ class QuickJSEngine : PluginEngine {
     init {
         synchronized(QuickJSEngine::class.java) { if (!loaded) { QuickJSLoader.init(); loaded = true } }
         ctx = QuickJSContext.create()
+            // 接管 QuickJS 内置 console.js：否则脚本调用 console.log 会因未设置 stdout 抛 QuickJSException。
+            ctx.setConsole(object : QuickJSContext.Console {
+                private fun msg(a: Array<out String>): String = a.joinToString(" ").take(500)
+                override fun log(s: String) { runCatching { android.util.Log.d("QuickJSSandbox", s.take(500)) } }
+                override fun info(s: String) { runCatching { android.util.Log.d("QuickJSSandbox", s.take(500)) } }
+                override fun warn(s: String) { runCatching { android.util.Log.w("QuickJSSandbox", s.take(500)) } }
+                override fun error(s: String) { runCatching { android.util.Log.w("QuickJSSandbox", s.take(500)) } }
+            })
         ctx.setMemoryLimit(64 * 1024 * 1024)
         ctx.setMaxStackSize(1024 * 1024)
     }

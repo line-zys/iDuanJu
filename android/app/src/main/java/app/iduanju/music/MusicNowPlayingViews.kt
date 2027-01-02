@@ -129,7 +129,7 @@ import app.iduanju.ui.components.LocalReduceMotion
 import app.iduanju.ui.components.Motion
 import app.iduanju.ui.components.continuitySharedBounds
 import app.iduanju.ui.components.continuitySharedElement
-import app.iduanju.ui.components.ymDockSurface
+import app.iduanju.ui.components.clearGlassSurface
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -168,8 +168,8 @@ private fun PhoneFloatingCapsuleMiniBar(
             .continuitySharedBounds("music-container-${track.id}")
             .graphicsLayer { translationX = if (reduceMotion) 0f else dragX }
             .height(56.dp)
-            .ymDockSurface(CircleShape, shadowElevation = 14.dp)
-            .background(if (CodaTheme.dark) Color(0xBA101016) else Color(0xCCFFFFFF), CircleShape)
+            // 与底栏/顶栏统一走真液态玻璃；之前这行后面又叠了 73% 不透明的 background 把玻璃盖成了死黑块。
+            .clearGlassSurface(CircleShape, shadowElevation = 14.dp)
             .pointerInput(track.id) {
                 detectDragGestures(
                     onDragEnd = {

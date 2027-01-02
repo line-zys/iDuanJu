@@ -1,5 +1,7 @@
 package app.iduanju.ui.home
 
+import app.iduanju.ui.components.rememberGlassBackdrop
+import app.iduanju.ui.components.glassBackdropSource
 import app.iduanju.ui.components.LocalHomeHeaderInset
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.drawBehind
@@ -139,8 +141,9 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
     // 修订号参与 key：同步重建了首页缓存后必须重新拉取，否则会一直停在骨架屏。
     LaunchedEffect(tab, HomeCacheRevision.value) { boards.firstOrNull()?.let { BoardCache.load(it) } }
 
+    val chipBackdrop = rememberGlassBackdrop(IdjThemeColors.bg)
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        ContinuityCapsuleTabs(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) }, m)
+        ContinuityCapsuleTabs(subs, tab, { it.subLabel }, { HomeSubSel.map[source.label] = subs.indexOf(it) }, m, backdrop = chipBackdrop)
     }
     if (tab == HomeTab.ActorRank) {
         app.iduanju.ui.profile.ActorRankList(rootBottomInset() + 16.dp, list) { subTabs(Modifier.padding(bottom = 6.dp)) }
@@ -162,7 +165,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
             refreshing = true
             try { boards.mapNotNull { BoardCache.load(it, force = true) }.joinAll() } finally { refreshing = false }
         }
-    }, Modifier.fillMaxSize()) {
+    }, Modifier.fillMaxSize().glassBackdropSource(chipBackdrop, IdjThemeColors.bg)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
             // 轮播在列表最上层，向下滚时让出位置给固定分类胶囊。
             item("hero", "hero") {
@@ -179,7 +182,7 @@ internal fun FeedPage(source: HomeSource, onOpen: (String) -> Unit) {
         if (subs.size > 1) {
             Box(
                 Modifier.align(Alignment.TopStart).fillMaxWidth()
-                    .padding(top = LocalHomeHeaderInset.current + 2.dp, start = metrics.pagePadding, end = 12.dp),
+                    .padding(top = LocalHomeHeaderInset.current + 6.dp, start = metrics.pagePadding, end = metrics.pagePadding),
             ) { subTabs(Modifier) }
         }
     }
@@ -238,9 +241,10 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
     val list = rememberSaveable("pl:${p.id}:${active.id}", saver = LazyListState.Saver) { LazyListState() }
     ReportScrolled(list)
 
+    val chipBackdrop = rememberGlassBackdrop(IdjThemeColors.bg)
     val subTabs: @Composable (Modifier) -> Unit = { m ->
-        // 统一走 ContinuityCapsuleTabs（与内置源同款玻璃胶囊），不再因 tabs 数量切换成 OptionChip。
-        ContinuityCapsuleTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m)
+        // 统一走 ContinuityCapsuleTabs（与内置源同款液态玻璃胶囊）。
+        ContinuityCapsuleTabs(tabs, active, { it.label }, { PluginEditorialCache.selectedTab[p.id] = tabs.indexOf(it).coerceAtLeast(0) }, m, backdrop = chipBackdrop)
     }
 
     if (active is PluginSubTab.ActorRank) {
@@ -269,7 +273,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
             // 刷新是用户「要最新数据」的明确意图：同时重建分类，否则插件更换榜单后永远看不到。
             try { feed.refreshAll(p, boards) } finally { refreshing = false }
         }
-    }, Modifier.fillMaxSize()) {
+    }, Modifier.fillMaxSize().glassBackdropSource(chipBackdrop, IdjThemeColors.bg)) {
         LazyColumn(Modifier.fillMaxSize(), list, PaddingValues(top = 0.dp, bottom = rootBottomInset() + 16.dp)) {
             item("hero", "hero") {
                 ImmersiveFeedHero(boards.firstOrNull(), onOpen = onOpen)
@@ -284,7 +288,7 @@ internal fun PluginEditorialPage(p: PluginStore.Installed, isPrimary: Boolean, o
         if (tabs.size > 1) {
             Box(
                 Modifier.align(Alignment.TopStart).fillMaxWidth()
-                    .padding(top = LocalHomeHeaderInset.current + 2.dp, start = metrics.pagePadding, end = 12.dp),
+                    .padding(top = LocalHomeHeaderInset.current + 6.dp, start = metrics.pagePadding, end = metrics.pagePadding),
             ) { subTabs(Modifier) }
         }
     }

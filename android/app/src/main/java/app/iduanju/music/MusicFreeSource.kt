@@ -754,6 +754,14 @@ object MusicFreeRuntime {
             }
             val ctx = QuickJSContext.create()
             try {
+            // 接管 QuickJS 内置 console.js：否则脚本调用 console.log 会因未设置 stdout 抛 QuickJSException。
+            ctx.setConsole(object : QuickJSContext.Console {
+                private fun msg(a: Array<out String>): String = a.joinToString(" ").take(500)
+                override fun log(s: String) { runCatching { android.util.Log.d("MusicFreeSandbox", s.take(500)) } }
+                override fun info(s: String) { runCatching { android.util.Log.d("MusicFreeSandbox", s.take(500)) } }
+                override fun warn(s: String) { runCatching { android.util.Log.w("MusicFreeSandbox", s.take(500)) } }
+                override fun error(s: String) { runCatching { android.util.Log.w("MusicFreeSandbox", s.take(500)) } }
+            })
                 ctx.setMemoryLimit(64 * 1024 * 1024)
                 ctx.setMaxStackSize(2 * 1024 * 1024)
                 val counter = intArrayOf(0)
@@ -857,7 +865,8 @@ object MusicFreeRuntime {
   }
   if (typeof g.atob === 'undefined') g.atob = (s) => mfCall('b64.dec', { b64: String(s || ''), enc: 'latin1' });
   if (typeof g.btoa === 'undefined') g.btoa = (s) => mfCall('b64.enc', { text: String(s || ''), enc: 'latin1' });
-  if (typeof g.console === 'undefined') g.console = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
+  // 无条件覆盖内置 console.js，防止脚本启动时打印日志抛异常。
+  g.console = { log() {}, warn() {}, error() {}, info() {}, debug() {} };
   if (typeof g.setTimeout === 'undefined') {
     let tid = 1; const live = new Set();
     g.setTimeout = (fn, ms) => { const id = tid++; if ((Number(ms) || 0) < 1000) { live.add(id); Promise.resolve().then(() => { if (live.delete(id) && typeof fn === 'function') fn(); }); } return id; };

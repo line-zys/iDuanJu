@@ -358,19 +358,17 @@ fun <T> ContinuityCapsuleTabs(
     label: (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: GlassBackdropState? = null,
 ) {
     if (items.isEmpty()) return
     val c = IdjThemeColors
     val haptics = rememberHaptics()
     val selectedIdx = items.indexOf(selected).coerceAtLeast(0)
-    // 分类芯片固定用同一套「烟熏玻璃」静态样式（liveLiquid = false）：
-    // 之前有时采样实时 backdrop，遇到深色海报或未就绪就淡到和背景融为一体，
-    // 看起来「有时有胶囊、有时只剩字」。固定底色+细亮边在任何源/海报上都完全一致。
 
     // Duanjuzhijia skin: independent glass pills in a wrapping row (iOS segmented look), no sliding track.
     Row(
         modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         items.forEachIndexed { idx, item ->
@@ -378,12 +376,14 @@ fun <T> ContinuityCapsuleTabs(
             val src = remember { MutableInteractionSource() }
             Box(
                 Modifier
-                    // 与顶栏胶囊/底栏统一成同一套玻璃：烟熏暗底 + 低亮边，选中态用主题色薄染。
+                    // 传入了 backdrop 时与顶栏胶囊走同一个液态玻璃入口（深色烟熏底保证在暗海报上仍可见）；
+                    // 无 backdrop 的其他页面走静态烟熏玻璃。
                     .clearGlassSurface(
                         shape = CircleShape,
-                        liveLiquid = false,
+                        backdrop = backdrop,
+                        liveLiquid = backdrop != null,
                         tint = if (isSelected) c.accent.copy(alpha = if (c.dark) 0.18f else 0.14f) else Color.Transparent,
-                        shadowElevation = 6.dp,
+                        shadowElevation = 8.dp,
                     )
                     .then(
                         if (isSelected) Modifier.border(
@@ -398,14 +398,15 @@ fun <T> ContinuityCapsuleTabs(
                             onSelect(item)
                         }
                     }
-                    .height(40.dp)
-                    .padding(horizontal = 16.dp),
+                    // 比原来 40dp 小一号：34dp 高、横向 13dp 内边距。
+                    .height(34.dp)
+                    .padding(horizontal = 13.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = label(item),
                     color = if (isSelected) c.accent else if (c.dark) Color.White.copy(alpha = 0.94f) else c.text,
-                    fontSize = 13.5.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     softWrap = false,

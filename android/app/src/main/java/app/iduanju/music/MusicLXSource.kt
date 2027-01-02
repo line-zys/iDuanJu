@@ -721,7 +721,8 @@ object LXMusicRuntime {
             g.setInterval = () => iid++;
             g.clearInterval = () => {};
           }
-          if (typeof g.console === 'undefined') g.console = { log: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {}, table: () => {}, trace: () => {} };
+          // QuickJS 自带 console.js（typeof 不为 undefined），必须无条件覆盖成静默实现，避免脚本 log 触发内置 stdout 异常。
+          g.console = { log: () => {}, warn: () => {}, error: () => {}, info: () => {}, debug: () => {}, table: () => {}, trace: () => {} };
           if (typeof g.fetch === 'undefined') {
             g.fetch = (url, init) => {
               init = init || {};
@@ -1031,6 +1032,13 @@ object LXMusicRuntime {
             }
             val ctx = QuickJSContext.create()
             try {
+            // 接管 QuickJS 内置 console.js：否则脚本调用 console.log 会因未设置 stdout 抛 QuickJSException。
+            ctx.setConsole(object : QuickJSContext.Console {
+                override fun log(s: String) { runCatching { android.util.Log.d("QuickJSSandbox", s.take(500)) } }
+                override fun info(s: String) { runCatching { android.util.Log.d("QuickJSSandbox", s.take(500)) } }
+                override fun warn(s: String) { runCatching { android.util.Log.w("QuickJSSandbox", s.take(500)) } }
+                override fun error(s: String) { runCatching { android.util.Log.w("QuickJSSandbox", s.take(500)) } }
+            })
                 ctx.setMemoryLimit(64 * 1024 * 1024)
                 ctx.setMaxStackSize(2 * 1024 * 1024)
                 val counter = intArrayOf(0)
