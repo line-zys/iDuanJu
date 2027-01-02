@@ -113,8 +113,8 @@ internal fun ImmersiveFeedHero(
                             onOpen(s.seriesId)
                         },
                     contentScale = ContentScale.Crop,
-                    // 焦点中下：海报自带剧名收进顶部暗部，人物脸落在顶栏/固定芯片下方。
-                    alignment = BiasAlignment(0f, 0.16f),
+                    // 从图片顶部开始裁切（TopCenter）：保留完整头顶与上半构图，不再把主体往上挤。
+                    alignment = Alignment.TopCenter,
                 )
             }
             Box(

@@ -281,6 +281,19 @@ class PlayerSession internal constructor(
     private var streamsJob: Job? = null
     private var pollJob: Job? = null
     private var completedJob: Job? = null
+    /** 无缝连播：提前把下一集作为 MediaItem 追加到 ExoPlayer 播放列表，由播放器自己衔接。 */
+    private var seamlessJob: Job? = null
+    private var queuedNext: SeamlessNext? = null
+
+    private class SeamlessNext(
+        val mediaId: String,
+        val index: Int,
+        val ep: HGEpisode,
+        val playable: Playable,
+        val streams: List<HGStream>,
+        val stream: HGStream?,
+        val danmakuUrl: String?,
+    )
     /** U17: the running long-video byte-budget prefetcher, if any. */
     private var longVideoPrefetch: LongVideoPrefetchDriver? = null
     private var mediaReady = false
@@ -343,6 +356,13 @@ class PlayerSession internal constructor(
         }
         // videoFormat / audioFormat are populated once the renderers start, after onTracksChanged
         override fun onRenderedFirstFrame() = frameShown()
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+            // 只有自动连播（播放列表里预加的下一集）走无缝切换；手动切集仍由 load/play 重建。
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
+                val q = queuedNext
+                if (q != null && mediaItem?.mediaId == q.mediaId) applySeamlessNext(q)
+            }
+        }
         override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
             if (mediaReady) {
                 clock.updateFromPlayer(
@@ -387,7 +407,8 @@ class PlayerSession internal constructor(
         recordProgress(force = true)
         longVideoPrefetch?.stop()
         longVideoPrefetch = null
-        listOf(loadJob, watchJob, stallJob, prefetchJob, streamsJob, pollJob, completedJob).forEach { it?.cancel() }
+        listOf(loadJob, watchJob, stallJob, prefetchJob, streamsJob, pollJob, completedJob, seamlessJob).forEach { it?.cancel() }
+        seamlessJob = null; queuedNext = null
         player.removeListener(listener)
         seekExtractor.release()
         // the next player may be loading already
@@ -613,6 +634,7 @@ class PlayerSession internal constructor(
         seamlessAuto: Boolean = false,
     ) {
         loadJob?.cancel(); watchJob?.cancel(); stallJob?.cancel(); prefetchJob?.cancel(); streamsJob?.cancel()
+        seamlessJob?.cancel(); seamlessJob = null; queuedNext = null
         val ep = episode ?: return
         EpisodeCache.abandon(ep.vid)
         mediaReady = false
@@ -726,6 +748,7 @@ class PlayerSession internal constructor(
         watchFirstFrame()
         prefetch(ep)
         startLongVideoPrefetch(p)
+        scheduleSeamlessNext(ep)
         if (channelList) recordProgress(force = true)
     }
 
@@ -753,6 +776,123 @@ class PlayerSession internal constructor(
         watchJob?.cancel()
         liveRetries = 0
         tags = TechTags.from(player, quality)
+    }
+
+    // ── seamless next episode (ExoPlayer playlist) ──────────────────────────────────────────────────────
+
+    private fun cancelSeamlessNext() {
+        seamlessJob?.cancel(); seamlessJob = null
+        val ci = player.currentMediaItemIndex
+        if (queuedNext != null && ci >= 0 && ci + 1 < player.mediaItemCount) {
+            runCatching { player.removeMediaItems(ci + 1, player.mediaItemCount) }
+        }
+        queuedNext = null
+    }
+
+    /**
+     * 短剧连播的真正无缝：当前集播到剩余约 1/3（最多提前 25 秒）时，把下一集解析成 MediaSource
+     * 追加进同一个 ExoPlayer 的播放列表。之后由 ExoPlayer 在当前集播完时自动衔接：
+     * 不 pause、不 setMediaSource、不 prepare、不重新起解码器/音频时钟，也没有任何过渡动画。
+     * 预加失败或遇到特殊源则什么都不加，当前集结束仍走原来的 onEnded 回退流程。
+     */
+    private fun scheduleSeamlessNext(ep: HGEpisode) {
+        seamlessJob?.cancel(); seamlessJob = null
+        if (queued || live || channelList || fixture || tvPlayback) return
+        if (isLongVideo) return
+        if (!autoNext || sleepMode == -1) return
+        if (!IdjApp.instance.settings.prefetchEnabled) return
+        val myIndex = epIndex
+        val myLine = lineIndex
+        if (myIndex < 0 || myIndex + 1 >= episodes.size) return
+        seamlessJob = scope.launch {
+            // 等本集时长与首帧就绪
+            while (isActive) {
+                if (epIndex != myIndex || lineIndex != myLine) return@launch
+                val dur = clock.dur.takeIf { it > 0L } ?: runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0L } ?: 0L
+                if (dur > 0L && firstFrame) break
+                delay(300)
+            }
+            // 等到接近结尾再追加：既给 ExoPlayer 足够时间预缓冲，又避免签名地址过早过期。
+            while (isActive) {
+                if (epIndex != myIndex || lineIndex != myLine) return@launch
+                if (!autoNext || sleepMode == -1) return@launch
+                val dur = clock.dur.takeIf { it > 0L } ?: runCatching { player.duration }.getOrDefault(0L).takeIf { it > 0L } ?: 0L
+                if (dur > 0L) {
+                    val pos = clock.activeSeekTargetMs() ?: runCatching { player.currentPosition }.getOrDefault(0L).coerceAtLeast(0L)
+                    val lead = minOf(25_000L, maxOf(8_000L, (dur * 0.4).toLong()))
+                    if (dur - pos <= lead) break
+                }
+                delay(400)
+            }
+            if (queuedNext != null) return@launch
+            val nextIndex = myIndex + 1
+            val nextEp = episodes.getOrNull(nextIndex) ?: return@launch
+            if (epIndex != myIndex || lineIndex != myLine) return@launch
+            if (player.currentMediaItemIndex < 0 || player.currentMediaItemIndex != player.mediaItemCount - 1) return@launch
+            val prefer = lib.preferredQuality(seriesId)
+            val p: Playable = app.iduanju.download.DownloadStore.localPlayable(seriesId, nextEp.ep)
+                ?: try { EpisodeCache.get(nextEp, prefer).await() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
+            if (epIndex != myIndex || lineIndex != myLine) return@launch
+            if (queuedNext != null) return@launch
+            val resolved = EpisodeCache.peekResolved(nextEp)
+            val mediaId = mediaIdFor(myLine, nextIndex, nextEp)
+            val source = PlayerSources.create(ctx, p, mediaId = mediaId, longVideo = false)
+            // 再确认时间线末尾仍是当前集，避免并发切换时把旧集数拼进去。
+            if (player.currentMediaItemIndex != player.mediaItemCount - 1) return@launch
+            val s = resolved?.streams?.firstOrNull { it.quality == p.quality && it.codec == p.codec } ?: resolved?.streams?.firstOrNull()
+            queuedNext = SeamlessNext(mediaId, nextIndex, nextEp, p, resolved?.streams.orEmpty(), s, resolved?.danmaku)
+            runCatching { player.addMediaSource(source) }.onFailure { queuedNext = null }
+        }
+    }
+
+    /** ExoPlayer 自动切到预加的下一集：只同步状态，不碰播放器/渲染管线/视频效果。 */
+    private fun applySeamlessNext(q: SeamlessNext) {
+        val prevIndex = epIndex
+        val prevEp = episode
+        val prevDurMs = clock.dur.takeIf { it > 0L } ?: ((prevEp?.duration ?: 0) * 1000L)
+        if (prevEp != null && prevIndex >= 0) {
+            recordEpisodeProgress(prevIndex, prevEp, prevDurMs, prevDurMs, force = true)
+        }
+        queuedNext = null
+        seamlessJob?.cancel(); seamlessJob = null
+        centerSuppressed = true
+        previousEpisodeDurationSec = (prevDurMs / 1000.0).takeIf { it > 0.5 } ?: 0.0
+        lastTransitionSeamless = true
+        transitionSeq++
+        epIndex = q.index
+        playable = q.playable
+        localCopyTried = false
+        quality = q.playable.quality
+        streams = q.streams
+        stream = q.stream
+        danmakuUrl = q.danmakuUrl
+        watchedMs[0] = 0L
+        resetAttempts()
+        cutAt = -1L
+        ended = false
+        status = ""
+        error = null
+        mediaReady = true
+        loadedAt = System.currentTimeMillis()
+        openedAt = loadedAt
+        startedAt = 0L
+        reused = true
+        if (!q.playable.uri.startsWith("$CENC_SCHEME://")) seekExtractor.setSource(q.playable.uri, q.playable.headers, q.playable.hls || channelList)
+        CencStore.focus(q.playable.uri.takeIf { it.startsWith("$CENC_SCHEME://") }?.removePrefix("$CENC_SCHEME://"))
+        clock.reset()
+        runCatching {
+            clock.updateFromPlayer(
+                rawPosMs = player.currentPosition,
+                rawDurMs = player.duration,
+                rawBufferedMs = player.bufferedPosition,
+                live = false,
+                buffering = false,
+            )
+        }
+        // 新一集已经开始由同一个 ExoPlayer 播放：首帧状态直接就绪，不留黑帧/遮罩。
+        frameShown()
+        prefetch(q.ep)
+        scheduleSeamlessNext(q.ep)
     }
 
     /** Next episodes: resolved, opened and their first bytes local, plus danmaku prefetch. */
@@ -1033,6 +1173,17 @@ class PlayerSession internal constructor(
         }
         // A late error of the previous episode while the next one is still being resolved.
         if (queued || !mediaReady) return
+        // 预加到播放列表的下一集在“还没轮到它播”时加载失败：只移除这一项，不打断当前集；
+        // 当前集播完会走 onEnded 的普通回退路径（重新取流/failover）。
+        val curEp = episode
+        val curId = if (curEp != null) mediaIdFor(lineIndex, epIndex, curEp) else null
+        val playingId = player.currentMediaItem?.mediaId
+        if (curId != null && playingId != null && playingId != curId) {
+            queuedNext = null
+            val ci = player.currentMediaItemIndex
+            if (ci >= 0 && ci + 1 < player.mediaItemCount) runCatching { player.removeMediaItems(ci + 1, player.mediaItemCount) }
+            return
+        }
         android.util.Log.w("IDJ", "playback error ${e.errorCodeName}", e)
         // 本地缓存播放失败：不换源、不重新取流，只尝试一次私有目录副本，仍失败就如实报错。
         // 复制涉及整集文件，必须在 IO 线程做（此回调在主线程）。
@@ -1226,11 +1377,13 @@ class PlayerSession internal constructor(
     fun applyAutoNext(on: Boolean) {
         autoNext = on
         PlayerPrefs.setAutoNext(ctx, on)
+        if (!on) cancelSeamlessNext() else episode?.let { scheduleSeamlessNext(it) }
     }
 
     fun setSleep(mode: Int, quiet: Boolean = false) {
         sleepMode = mode
         sleepEndMs = if (mode > 0) System.currentTimeMillis() + mode * 60_000L else 0L
+        if (mode == -1) cancelSeamlessNext()
         wakePoll()
         if (!quiet) hint = when (mode) {
             0 -> "定时关闭：已取消"
